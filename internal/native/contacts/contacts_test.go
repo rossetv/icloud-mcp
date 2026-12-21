@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakeBridge struct {
@@ -257,5 +259,50 @@ func TestBridgeNotFoundIsASentinel(t *testing.T) {
 	install(t, &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{"error":"contact not found"}` }})
 	if _, err := Get(context.Background(), "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestACallStuckInTheBridgeGivesUpWhenItsContextEnds(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{}` }}
+	install(t, f)
+	callFn = func(string, []byte) ([]byte, error) {
+		started <- struct{}{}
+		<-release
+		return []byte(`{}`), nil
+	}
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := Get(ctx, "x"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	<-started
+}
+
+func TestAnAbandonedCallFinishesBeforeTheNextOneStarts(t *testing.T) {
+	release := make(chan struct{})
+	var running, overlap atomic.Int32
+	f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{}` }}
+	install(t, f)
+	callFn = func(string, []byte) ([]byte, error) {
+		if running.Add(1) > 1 {
+			overlap.Add(1)
+		}
+		defer running.Add(-1)
+		<-release
+		return []byte(`{}`), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, _ = Get(ctx, "a")
+	second := make(chan struct{})
+	go func() { _, _ = Get(context.Background(), "b"); close(second) }()
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	<-second
+	if overlap.Load() != 0 {
+		t.Fatal("two calls were inside the contact store at once")
 	}
 }

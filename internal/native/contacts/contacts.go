@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // MaxLimit is the most contacts one search returns.
@@ -238,6 +239,31 @@ func one(ctx context.Context, op string, req any) (Contact, error) {
 	return *c, nil
 }
 
+// bridgeMu keeps one call in the contact store at a time, so a call abandoned
+// when its context ended cannot overlap the next one.
+var bridgeMu sync.Mutex
+
+// callSerial runs the bridge call off this goroutine and stops waiting when ctx ends.
+func callSerial(ctx context.Context, op string, body []byte) ([]byte, error) {
+	type result struct {
+		raw []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		bridgeMu.Lock()
+		defer bridgeMu.Unlock()
+		raw, err := callFn(op, body)
+		done <- result{raw, err}
+	}()
+	select {
+	case r := <-done:
+		return r.raw, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // call checks the permission, runs one bridge operation and decodes its reply into out.
 func call(ctx context.Context, op string, req, out any) error {
 	if err := ctx.Err(); err != nil {
@@ -250,7 +276,7 @@ func call(ctx context.Context, op string, req, out any) error {
 	if err != nil {
 		return err
 	}
-	raw, err := callFn(op, body)
+	raw, err := callSerial(ctx, op, body)
 	if err != nil {
 		return err
 	}
