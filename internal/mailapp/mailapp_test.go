@@ -551,7 +551,7 @@ func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	if strings.Contains(handlerOf(t, "sendDraft"), "my buildMessage(theSender") {
 		t.Error("sendDraft sends from the raw sender, not the address that was checked")
 	}
-	inOrder(t, "requireOwnSender", "extract address from pSender", "extract name from pSender", "is (contents of o)", "set listed to contents of o", `return n & " <" & listed & ">"`, "number 9012")
+	inOrder(t, "requireOwnSender", "extract address from pSender", "extract name from pSender", "is (contents of o)", "set listed to contents of o", "return my senderFor(n, listed)", "number 9012")
 	if strings.Contains(handlerOf(t, "requireOwnSender"), "return a") {
 		t.Error("requireOwnSender returns the draft's own spelling of the address, not the one Mail lists")
 	}
@@ -568,6 +568,33 @@ func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	f = &fake{err: &osa.Error{Kind: osa.KindScript, Number: errNotOwn}}
 	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); !errors.Is(err, ErrNotOwnSender) {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestADraftIsSentFromItsNameOnlyWhenTheNameIsPlain(t *testing.T) {
+	const addr = "me@example.com"
+	for _, c := range []struct{ name, want string }{
+		{"Alex Doe", "Alex Doe <me@example.com>"},
+		{"Jos\u00e9 O'Neil-Smith Jr.", "Jos\u00e9 O'Neil-Smith Jr. <me@example.com>"},
+		{"\u5c71\u7530 \u592a\u90ce 2", "\u5c71\u7530 \u592a\u90ce 2 <me@example.com>"},
+		{"", addr},
+		{addr, addr},
+		{"eve@evil.example, x", addr},
+		{"Doe, Alex", addr},
+		{`Alex "Al" Doe`, addr},
+		{"Alex\nDoe", addr},
+		{"Alex\tDoe", addr},
+		{"Alex (work)", addr},
+		{"Alex;Doe", addr},
+		{"Alex:Doe", addr},
+		{`Alex\Doe`, addr},
+		{"Alex <x@evil.example>", addr},
+		{"Alex\u202eDoe", addr},
+	} {
+		got, err := compiled.Call(context.Background(), "senderFor", c.name, addr)
+		if err != nil || got != c.want {
+			t.Errorf("name %q: got %v, %v; want %q", c.name, got, err, c.want)
+		}
 	}
 }
 

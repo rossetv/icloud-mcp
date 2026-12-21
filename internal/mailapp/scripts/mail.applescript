@@ -1,3 +1,6 @@
+use framework "Foundation"
+use scripting additions
+
 on listAccounts()
 	with timeout of 30 seconds
 		tell application "Mail"
@@ -95,13 +98,26 @@ on requireOwnSender(pSender, pOwn)
 		repeat with o in pOwn
 			if a is not "" and a is (contents of o) then
 				set listed to contents of o
-				if n is "" or n is listed or n contains "<" or n contains ">" then return listed
-				return n & " <" & listed & ">"
+				return my senderFor(n, listed)
 			end if
 		end repeat
 	end ignoring
 	error "sender is not one of Mail's addresses" number 9012
 end requireOwnSender
+
+-- A name is sent only when it is plain: letters of any script, digits, spaces and . - ' alone.
+-- Anything else (a comma, quote, @, <, >, brackets, a control character) could read as a
+-- second address, so the listed address is sent on its own.
+on senderFor(pName, pListed)
+	if pName is "" or pName is pListed then return pListed
+	set allowed to current application's NSCharacterSet's letterCharacterSet()'s mutableCopy()
+	allowed's formUnionWithCharacterSet:(current application's NSCharacterSet's decimalDigitCharacterSet())
+	allowed's addCharactersInString:" .-'"
+	set s to current application's NSString's stringWithString:pName
+	set r to s's rangeOfCharacterFromSet:(allowed's invertedSet())
+	if (r's |length|) is not 0 then return pListed
+	return pName & " <" & pListed & ">"
+end senderFor
 
 on setRead(pId, pAcct, pBox, pValue)
 	with timeout of 60 seconds
