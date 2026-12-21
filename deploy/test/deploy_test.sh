@@ -155,10 +155,12 @@ case "$*" in
 esac
 if [ "$1" = print ] && [ -e "$T/booted" ]; then
 	rolled="$(grep -c '^launchctl bootstrap gui/' "$T/calls")"
-	if [ -e "$T/ctl/agent-down" ] && { [ "$rolled" -lt 2 ] || [ -e "$T/ctl/old-down" ]; }; then echo "state = waiting"; else echo "pid = 99"; fi
+	if [ -e "$T/ctl/agent-down" ] && { [ "$rolled" -lt 2 ] || [ -e "$T/ctl/old-down" ]; }; then echo "state = waiting"; else echo "pid = $(cat "$T/ctl/pid-after" 2>/dev/null || echo 99)"; fi
 	exit 0
 fi
 if [ "$1" = print ]; then
+	# $T/ctl/old-pid: the pid the old service shows while it is still loaded.
+	[ ! -e "$T/ctl/old-pid" ] || echo "pid = $(cat "$T/ctl/old-pid")"
 	n="$(cat "$T/ctl/lingers" 2>/dev/null || echo 0)"
 	[ "$n" = forever ] && exit 0
 	[ "$n" -gt 0 ] || exit 1
@@ -283,6 +285,12 @@ called '^openssl rand' && fail "update: made a new secret"
 [ ! -e "$app/stale" ] || fail "update: old app not replaced"
 called "^launchctl bootout system/$label\\.rotate\$" || fail "update: old rotation job not stopped before it is replaced"
 
+old_agent_plist() { # the user's installed agent plist, which a rollback may start again
+	mkdir -p "$(dirname "$agent")"
+	plutil -create xml1 "$agent"
+	plutil -insert Label -string "$label" "$agent"
+}
+
 # --- an old service that takes a few polls to end does not stop the install.
 fresh
 echo 3 >"$T/ctl/lingers"
@@ -298,6 +306,7 @@ fresh
 mkdir -p "$app/Contents"
 echo old >"$app/Contents/marker"
 echo forever >"$T/ctl/lingers"
+old_agent_plist
 run install.sh "${install_args[@]}"
 [ "$status" = 5 ] || fail "service that never ends: exit $status, not 5: $out"
 [ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "service that never ends: the old app was replaced"
@@ -305,6 +314,34 @@ called '^launchctl bootstrap gui/' || fail "service that never ends: the old age
 case "$out" in *"did not stop"*) ;; *) fail "service that never ends: no plain message: $out" ;; esac
 case "$out" in *"nothing changed"*) ;; *) fail "service that never ends: not said nothing changed: $out" ;; esac
 [ ! -e "$config_dir/previous" ] || fail "service that never ends: the app was set aside"
+
+# --- the old process that lingers after the bootout is not a restart: only a different pid counts.
+fresh
+mkdir -p "$app/Contents"
+echo forever >"$T/ctl/lingers"
+echo 7 >"$T/ctl/old-pid"
+echo 7 >"$T/ctl/pid-after"
+old_agent_plist
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "same pid after the restart: exit $status, not 4: $out"
+fresh
+mkdir -p "$app/Contents"
+echo forever >"$T/ctl/lingers"
+echo 7 >"$T/ctl/old-pid"
+echo 8 >"$T/ctl/pid-after"
+old_agent_plist
+run install.sh "${install_args[@]}"
+[ "$status" = 5 ] || fail "fresh pid after the restart: exit $status, not 5: $out"
+
+# --- a plist path the owner made a FIFO is never given to launchctl when the old service will not stop.
+fresh
+mkdir -p "$app/Contents" "$(dirname "$agent")"
+mkfifo "$agent"
+echo forever >"$T/ctl/lingers"
+run_bounded_early() { out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 20; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"; status=$?; }
+run_bounded_early "${install_args[@]}"
+[ "$status" = 4 ] || fail "slow stop, FIFO plist: exit $status, not 4: $out"
+called "^launchctl bootstrap gui/4242 $agent\$" && fail "slow stop, FIFO plist: the FIFO was given to launchctl"
 
 # --- a wrong digest stops before anything changes.
 fresh
@@ -481,7 +518,7 @@ old_app
 mkdir -p "$(dirname "$agent")"
 mkfifo "$agent"
 run_bounded "${install_args[@]}"
-[ "$status" = 3 ] || fail "FIFO at the plist path: exit $status, not 3 (hang?): $out"
+[ "$status" = 4 ] || fail "FIFO at the plist path: exit $status, not 4 (hang?): $out"
 [ -p "$agent" ] || fail "FIFO at the plist path: the FIFO was replaced"
 fresh
 old_app
@@ -489,7 +526,7 @@ mkdir -p "$(dirname "$agent")"
 echo secret >"$T/target"
 ln -s "$T/target" "$agent"
 run_bounded "${install_args[@]}"
-[ "$status" = 3 ] || fail "link at the plist path: exit $status, not 3: $out"
+[ "$status" = 4 ] || fail "link at the plist path: exit $status, not 4: $out"
 [ -L "$agent" ] && [ "$(cat "$T/target")" = secret ] || fail "link at the plist path: the link was replaced or followed"
 
 # --- an old app that does not stay up after the rollback is reported as down.

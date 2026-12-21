@@ -63,6 +63,10 @@ wait_unloaded() {
 	die "the old service did not stop within 30 seconds: run the install again"
 }
 
+pid_of() { # launchctl print output; the pid, or nothing
+	printf '%s\n' "$1" | awk '$1 == "pid" && $2 == "=" {print $3; exit}'
+}
+
 # The owner's files are read and written as the owner, and only when they are plain files: a link
 # to /dev/zero or a FIFO there would fill the disk or hang the install while it holds the lock.
 # owner_read: the file's bytes, at most 1 MiB; fails on anything else.
@@ -212,13 +216,29 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status="" slow_stop=0
+stopped=0 final_status="" slow_stop=0 old_pid=""
+# The plist to start the old agent from: the user's own if root can trust it, else the global one.
+# A FIFO or link the owner placed is never handed to launchctl.
+rollback_plist() { # prints the path; fails when there is none
+	local p
+	for p in "$home/Library/LaunchAgents/$label.plist" "$prefix/Library/LaunchAgents/$label.plist"; do
+		if [ -f "$p" ] && [ ! -L "$p" ]; then
+			echo "$p"
+			return 0
+		fi
+	done
+	return 1
+}
 rollback() {
-	local ok=1 agents_plist="$home/Library/LaunchAgents/$label.plist"
+	local ok=1 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
 	local global="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$slow_stop" = 1 ]; then
 		# Nothing was changed: the old app and its plist are as they were.
-		launchctl bootstrap "gui/$uid" "$agents_plist" 2>/dev/null || true
+		if plist="$(rollback_plist)"; then
+			launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || true
+		else
+			ok=0
+		fi
 	else
 		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 		if [ -e "$aside/$app_name" ]; then
@@ -231,18 +251,25 @@ rollback() {
 			# The old agent was the global one, still in place: drop the new per-user plist.
 			sudo -u "#$uid" /bin/rm -f "$agents_plist" || ok=0
 		fi
-		[ -e "$agents_plist" ] || agents_plist="$global"
-		[ "$ok" = 1 ] && launchctl bootstrap "gui/$uid" "$agents_plist" || ok=0
+		if [ "$ok" = 1 ] && plist="$(rollback_plist)"; then
+			launchctl bootstrap "gui/$uid" "$plist" || ok=0
+		else
+			ok=0
+		fi
 	fi
 	if [ "$ok" = 1 ]; then
 		launchctl kickstart -k "gui/$uid/$label" || ok=0
 	fi
 	if [ "$ok" = 1 ]; then
 		sleep 10
-		case "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)" in
+		local now
+		now="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
+		case "$now" in
 		*"pid = "*) ;;
 		*) ok=0 ;;
 		esac
+		# A process that outlived the bootout is not a fresh start: launchd drops the service when it exits.
+		if [ "$slow_stop" = 1 ] && [ -n "$old_pid" ] && [ "$(pid_of "$now")" = "$old_pid" ]; then ok=0; fi
 	fi
 	if [ "$ok" = 1 ] && [ "$slow_stop" = 1 ]; then
 		echo "install.sh: the old app did not stop in time; it was started again and nothing changed" >&2
@@ -448,6 +475,7 @@ install_release() {
 	fi
 	# A first install has no old app to put back; from here a failure with one rolls back.
 	[ ! -e "$app" ] || stopped=1
+	old_pid="$(pid_of "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)")"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
 	no_link "$app"
