@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -772,6 +773,31 @@ func TestMailFailedDestructiveCallsStillRecordTheirTarget(t *testing.T) {
 		}
 		if e := r.lastAudit(t); e.Tool != tool || !slices.Equal(e.ItemIDs, []string{"5"}) {
 			t.Errorf("%s: audit %+v", tool, e)
+		}
+	}
+}
+
+func TestAFailureToStageAFileIsLoggedByKindWithoutItsPath(t *testing.T) {
+	var logs bytes.Buffer
+	missing := filepath.Join(t.TempDir(), "secret-folder")
+	d := testDeps(&fakeAudit{}, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, missing),
+		MessageTools(&fakeMessages{}, &fakeSender{}, nil, func(name string, data []byte) (string, func(), error) {
+			return mailapp.Stage(missing, name, data)
+		}))
+	d.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	h := newHandler(t, d)
+	data := base64.StdEncoding.EncodeToString([]byte("x"))
+	for tool, args := range map[string]map[string]any{
+		"mail_draft_new":     {"attachments": []map[string]any{{"name": "secret-name.txt", "data_base64": data}}},
+		"messages_send_file": {"to": "a@example.com", "name": "secret-name.txt", "base64": data},
+	} {
+		logs.Reset()
+		res := callTool(t, h, tool, args)
+		if !res.IsError || !strings.HasPrefix(res.text(), "could not prepare the") || strings.Contains(res.text(), "secret") {
+			t.Errorf("%s: got %q", tool, res.text())
+		}
+		if l := logs.String(); !strings.Contains(l, "no such file or directory") || strings.Contains(l, "secret") {
+			t.Errorf("%s: logged %s", tool, l)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
@@ -133,6 +134,10 @@ func errorAttrs(err error) []any {
 	var oe *osa.Error
 	if errors.As(err, &oe) {
 		attrs = append(attrs, "osa_kind", string(oe.Kind), "osa_number", oe.Number)
+	}
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		attrs = append(attrs, "errno", no.Error())
 	}
 	var se *sqlite.Error
 	if errors.As(err, &se) {

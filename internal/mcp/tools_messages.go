@@ -291,7 +291,7 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			}
 			path, cleanup, err := stage(in.Name, data)
 			if err != nil {
-				return messageSentOut{}, Problem("could not prepare the file")
+				return messageSentOut{}, errors.Join(Problem("could not prepare the file"), err)
 			}
 			sent, err := snd.SendFile(ctx, target(in.To, in.Chat), path)
 			if ctx.Err() != nil {

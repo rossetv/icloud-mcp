@@ -431,7 +431,7 @@ func (m *mailTools) stage(ctx context.Context, f mailFilesIn) (paths []string, c
 		room -= len(data)
 		p, done, err := mailapp.Stage(m.stageDir, name, data)
 		if err != nil {
-			return Problem("could not prepare the attachment")
+			return errors.Join(Problem("could not prepare the attachment"), err)
 		}
 		undo = append(undo, done)
 		paths = append(paths, p)
