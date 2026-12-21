@@ -44,10 +44,23 @@ on refuseUnrecoverable(nid)
 	if my trashedIds() contains nid then error "already in Recently Deleted" number 9011
 end refuseUnrecoverable
 
-on sameText(a, b)
+-- Exact: "is" alone takes か and カ, A and Ａ, x² and x2, and the kinds of space as equal. The
+-- character codes are compared in slices, since one compare of a whole 330,000-character text takes
+-- 16 seconds and slices of this size take about one.
+on sameText(x, y)
 	considering case, diacriticals, hyphens, punctuation and white space
-		return a is b
+		if x is not y then return false
 	end considering
+	set total to count of x
+	if total is not (count of y) then return false
+	set i to 1
+	repeat while i ≤ total
+		set j to i + 19999
+		if j > total then set j to total
+		if (id of (text i thru j of x)) is not (id of (text i thru j of y)) then return false
+		set i to j + 1
+	end repeat
+	return true
 end sameText
 
 on listFolders()
@@ -166,6 +179,7 @@ on changeNote(nid, oldBody, copyBody, newBody)
 			my refuseUnrecoverable(id of n)
 			set cur to body of n
 			if not my sameText(cur, oldBody) then error "the note changed" number 9014
+			if (count of attachments of n) is not 0 then error "the note has attachments" number 9017
 			set c to container of n
 			set failNum to 9015
 			try
@@ -179,6 +193,7 @@ on changeNote(nid, oldBody, copyBody, newBody)
 				if isLeft then set cur to body of (first note whose id is kid)
 				set cur to body of n
 				if not my sameText(cur, oldBody) then error "the note changed"
+				if (count of attachments of n) is not 0 then error "the note has attachments"
 				set failNum to 9016
 				set body of n to newBody
 				return {nid:(id of n), nname:(name of n), fname:(my containerName(n)), copyleft:isLeft}
@@ -194,6 +209,8 @@ on deleteNote(nid)
 		tell application "Notes"
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
+			-- A note someone else shared may not come back for the owner from Recently Deleted.
+			if shared of n then error "the note is shared" number 9018
 			set noteLocked to password protected of n
 			set theName to name of n
 			set theFolder to ""

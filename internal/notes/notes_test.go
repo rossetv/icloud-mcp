@@ -539,3 +539,54 @@ func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestSameTextIsExact(t *testing.T) {
+	s, err := osa.Compile("Notes", Source())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "<div>か x² A b c</div>"
+	for _, other := range []string{"<div>カ x² A b c</div>", "<div>か x2 A b c</div>", "<div>か x² Ａ b c</div>",
+		"<div>か x² A b\u00a0c</div>", "<div>か x² A b c\u200b</div>", "<div>か x² A b\u200bc</div>"} {
+		if v, err := s.Call(context.Background(), "sameText", base, other); err != nil || v != false {
+			t.Errorf("%q is taken for the same: %v %v", other, v, err)
+		}
+	}
+	// The difference sits past the first slice.
+	long := strings.Repeat("a", 45_000)
+	for _, other := range []string{long, long[:44_999] + "ａ", long + "\u200b"} {
+		if v, err := s.Call(context.Background(), "sameText", long, other); err != nil || v != (other == long) {
+			t.Errorf("long text: got %v %v", v, err)
+		}
+	}
+}
+
+func TestChangeRefusesANoteWithAttachmentsAtBothComparisons(t *testing.T) {
+	inOrder(t, "changeNote",
+		"if not my sameText(cur, oldBody) then error \"the note changed\" number 9014",
+		"if (count of attachments of n) is not 0 then error \"the note has attachments\" number 9017",
+		"make new note at c",
+		"if not my sameText(cur, oldBody) then error \"the note changed\"\n",
+		"if (count of attachments of n) is not 0 then error",
+		"set body of n to newBody")
+	if !errors.Is(scriptErrors[9017], ErrRich) || !errors.Is(scriptErrors[9018], ErrShared) {
+		t.Error("error numbers not mapped")
+	}
+}
+
+func TestDeleteRefusesASharedNoteBeforeDeleting(t *testing.T) {
+	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "if shared of n then error", "delete n")
+}
+
+func TestReadSaysWhenTheTextWasCut(t *testing.T) {
+	long := "<div>" + strings.Repeat("a", maxTextLen+10) + "</div>"
+	got, err := New(&fake{reply: noteReply(long, false)}).Read(context.Background(), "1")
+	if err != nil || !got.Truncated || len([]rune(got.Text)) != maxTextLen {
+		t.Fatalf("got truncated=%v len=%d, %v", got.Truncated, len([]rune(got.Text)), err)
+	}
+	short := strings.Repeat("a", maxTextLen)
+	got, err = New(&fake{reply: noteReply("<div>"+short+"</div>", false)}).Read(context.Background(), "1")
+	if err != nil || got.Truncated || got.Text != short {
+		t.Fatalf("a text of the limit is cut: %v %v", got.Truncated, err)
+	}
+}

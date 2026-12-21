@@ -27,7 +27,8 @@ Notes and Drive put the item in the Trash or Recently Deleted, where you can res
 Mail and Notes do that by themselves after a while. `drive_replace_file` moves the old file to the Trash before
 the new one takes its place, and `notes_change` leaves the old text in Recently Deleted as "Previous version of
 ...". Nothing here erases mail, notes or files for good: what is already in the Trash or Recently Deleted is
-left alone, and so are notes in an account that has no Recently Deleted folder.
+left alone, and so are notes in an account that has no Recently Deleted folder. A shared note is refused too,
+since for one someone else shared it cannot be shown to be restorable: delete it in the Notes app itself.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
 it may return only notes whose names match, marked partial.

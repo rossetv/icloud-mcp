@@ -45,6 +45,8 @@ var (
 	ErrTrashFolder = errors.New("that folder is Recently Deleted")
 	// ErrNoTrash means the note's account may keep no deleted notes, so deleting could erase it.
 	ErrNoTrash = errors.New("the note's account has no Recently Deleted folder, so nothing was done")
+	// ErrShared means the note is shared, so it cannot be shown to be restorable.
+	ErrShared = errors.New("the note is shared, so nothing was done")
 	// ErrChanged means the note was edited after it was read, before anything was done.
 	ErrChanged = errors.New("the note changed meanwhile, so nothing was done")
 	// ErrCopyMade means the note was not changed, but a copy of it may have been made.
@@ -62,6 +64,8 @@ var scriptErrors = map[int]error{
 	9014: ErrChanged,
 	9015: ErrCopyMade,
 	9016: ErrUnfinished,
+	9017: ErrRich,
+	9018: ErrShared,
 }
 
 // Client talks to Notes through a Runner.
@@ -97,6 +101,7 @@ type Found struct {
 type Content struct {
 	Note
 	Text        string
+	Truncated   bool
 	Attachments []string
 }
 
@@ -216,7 +221,13 @@ func (c *Client) Read(ctx context.Context, id string) (Content, error) {
 		return Content{}, ErrLocked
 	}
 	n := toNote(m)
-	return Content{Note: n, Text: mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), Attachments: strs(m, "files")}, nil
+	// One more than the limit shows whether the text was cut.
+	text := []rune(mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen+1))
+	cut := len(text) > maxTextLen
+	if cut {
+		text = text[:maxTextLen]
+	}
+	return Content{Note: n, Text: string(text), Truncated: cut, Attachments: strs(m, "files")}, nil
 }
 
 // Create makes a note whose first line is title and whose body is plain text.

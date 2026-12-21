@@ -53,6 +53,7 @@ system, which could hold your data; a missing macOS permission is named.
   and the move.
 - A send that times out may have gone out, and a note change cut short may have been made. Claude is told to
   check before retrying, and the audit line says only `error`.
+- `notes_move_to_trash` refuses a shared note, which cannot be shown to be restorable: it is deleted in Notes itself.
 - Notes has no way to refuse a write when a note has just changed. The program checks right before it writes,
   so an edit that syncs in at that very moment can still be overwritten.
 - The local signing certificate is trusted for code signing on the whole Mac. Its key sits in a locked,

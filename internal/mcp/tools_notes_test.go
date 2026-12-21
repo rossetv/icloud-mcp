@@ -267,3 +267,24 @@ func TestNotesMoveToTrashNamesWhatWentToRecentlyDeleted(t *testing.T) {
 		}
 	}
 }
+
+func TestNotesReadSaysWhenTheTextWasCut(t *testing.T) {
+	f := &fakeNotes{content: notes.Content{Note: notes.Note{ID: "n1"}, Text: "start", Truncated: true}}
+	_, call := noteHandler(t, f)
+	s := string(call("notes_read", map[string]any{"id": "n1"}).StructuredContent)
+	if !strings.Contains(s, `"truncated":true`) || !strings.Contains(s, "do not rewrite") {
+		t.Fatalf("result %s", s)
+	}
+	f.content.Truncated = false
+	if s = string(call("notes_read", map[string]any{"id": "n1"}).StructuredContent); strings.Contains(s, "truncated") {
+		t.Errorf("an uncut note says it was cut: %s", s)
+	}
+}
+
+func TestNotesTrashOfASharedNoteSaysToUseTheNotesApp(t *testing.T) {
+	_, call := noteHandler(t, &fakeNotes{err: notes.ErrShared})
+	r := call("notes_move_to_trash", map[string]any{"id": "n1"})
+	if !r.IsError || !strings.Contains(r.text(), "shared") || !strings.Contains(r.text(), "Notes app") {
+		t.Fatalf("result %+v", r)
+	}
+}
