@@ -3,6 +3,7 @@ package drive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -765,5 +766,71 @@ func TestPathThroughAFileIsNotAFolder(t *testing.T) {
 	}
 	if _, err := e.d.Write(ctx, "a.txt/new", []byte("x"), false); !errors.Is(err, ErrNotFolder) {
 		t.Fatalf("write: %v", err)
+	}
+}
+
+func TestSearchKeepsLookingInOtherRootsAfterAnUnreadableFolder(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.base, "locked", "x.txt"), "x")
+	write(t, filepath.Join(e.home, "Desktop", "match-desk.txt"), "x")
+	write(t, filepath.Join(e.home, "Documents", "match-doc.txt"), "x")
+	denied(t, filepath.Join(e.base, "locked"))
+	f, err := e.d.Search(ctx, "match", "", 0)
+	if err != nil || !f.Partial || len(f.Entries) != 2 {
+		t.Fatalf("err=%v partial=%v entries=%d", err, f.Partial, len(f.Entries))
+	}
+}
+
+func TestSearchKeepsLookingInDocumentsWhenDesktopIsRefused(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.home, "Documents", "match-doc.txt"), "x")
+	denied(t, filepath.Join(e.home, "Desktop"))
+	f, err := e.d.Search(ctx, "match", "", 0)
+	if err != nil || !f.Partial || len(f.Entries) != 1 {
+		t.Fatalf("err=%v partial=%v entries=%d", err, f.Partial, len(f.Entries))
+	}
+}
+
+func TestDesktopIsNotReachedAfterTheSyncIsTurnedOff(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.home, "Desktop", "a.txt"), "x")
+	if _, err := e.d.Read(ctx, "Desktop/a.txt"); err != nil {
+		t.Fatalf("while synced: %v", err)
+	}
+	link := filepath.Join(e.base, "Desktop")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(link, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Read(ctx, "Desktop/a.txt"); err == nil {
+		t.Fatal("still reached the home Desktop")
+	}
+}
+
+func BenchmarkListLargeFolder(b *testing.B) {
+	home := b.TempDir()
+	base := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < 20000; i++ {
+		f, err := os.Create(filepath.Join(base, fmt.Sprintf("file-%05d", i)))
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	d, err := New(home)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := d.List(ctx, "", 50, "100"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
