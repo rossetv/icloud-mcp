@@ -279,6 +279,19 @@ static void needOccurrence(EKEvent *e, NSDictionary *a) {
 		fail(@"this event repeats; say which occurrence");
 }
 
+static BOOL containsText(NSString *text, NSString *a, NSString *b, NSString *c) {
+	if (text.length == 0) return YES;
+	for (NSString *f in @[a ?: @"", b ?: @"", c ?: @""])
+		if ([f rangeOfString:text options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+	return NO;
+}
+
+static NSDate *dueDate(EKReminder *r) {
+	NSDateComponents *c = r.dueDateComponents;
+	if (!c) return nil;
+	return [(c.calendar ?: [NSCalendar currentCalendar]) dateFromComponents:c];
+}
+
 static NSDictionary *reminderDict(EKReminder *r) {
 	NSDateComponents *c = r.dueDateComponents;
 	NSString *due = @"";
@@ -357,8 +370,21 @@ static id run(NSString *op, NSDictionary *a) {
 		NSDate *from = parseTime(str(a[@"from"])), *to = parseTime(str(a[@"to"]));
 		if (!from || !to) fail(@"bad time range");
 		NSPredicate *p = [store() predicateForEventsWithStartDate:from endDate:to calendars:calendarsFor(a[@"calendarIds"])];
+		NSString *text = str(a[@"text"]);
+		NSMutableArray *hits = [NSMutableArray new];
+		for (EKEvent *e in [store() eventsMatchingPredicate:p]) {
+			if (text && !containsText(text, e.title, e.location, e.notes)) continue;
+			[hits addObject:e];
+		}
+		[hits sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(EKEvent *x, EKEvent *y) {
+			return [x.startDate compare:y.startDate];
+		}];
+		NSUInteger cap = [a[@"limit"] isKindOfClass:NSNumber.class] ? [a[@"limit"] unsignedIntegerValue] : NSUIntegerMax;
 		NSMutableArray *out = [NSMutableArray new];
-		for (EKEvent *e in [store() eventsMatchingPredicate:p]) [out addObject:eventDict(e)];
+		for (EKEvent *e in hits) {
+			if (out.count >= cap) break;
+			[out addObject:eventDict(e)];
+		}
 		return out;
 	}
 	if ([op isEqualToString:@"event"]) return eventDict(findEvent(str(a[@"id"]), str(a[@"occurrence"])));
@@ -406,12 +432,27 @@ static id run(NSString *op, NSDictionary *a) {
 		[store() fetchRemindersMatchingPredicate:p completion:^(NSArray *rs) { found = rs; dispatch_semaphore_signal(sem); }];
 		if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFetchTimeout * NSEC_PER_SEC))) != 0) fail(@"reminders took too long");
 		NSString *text = str(a[@"text"]);
-		NSMutableArray *out = [NSMutableArray new];
+		NSDate *dueFrom = parseTime(str(a[@"dueFrom"])), *dueTo = parseTime(str(a[@"dueTo"]));
+		NSMutableArray *hits = [NSMutableArray new];
 		BOOL truncated = NO;
 		for (EKReminder *r in found) {
-			if (text && [(r.title ?: @"") rangeOfString:text options:NSCaseInsensitiveSearch].location == NSNotFound
-				&& [(r.notes ?: @"") rangeOfString:text options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
-			if (out.count >= kMaxReminders) { truncated = YES; break; }
+			if (text && !containsText(text, r.title, r.notes, nil)) continue;
+			if (dueFrom || dueTo) {
+				NSDate *d = dueDate(r);
+				if (!d || (dueFrom && [d compare:dueFrom] == NSOrderedAscending) || (dueTo && [d compare:dueTo] == NSOrderedDescending)) continue;
+			}
+			if (hits.count >= kMaxReminders) { truncated = YES; break; }
+			[hits addObject:r];
+		}
+		[hits sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(EKReminder *x, EKReminder *y) {
+			NSDate *dx = dueDate(x), *dy = dueDate(y);
+			if (!dx || !dy) return dx ? NSOrderedAscending : (dy ? NSOrderedDescending : NSOrderedSame);
+			return [dx compare:dy];
+		}];
+		NSUInteger cap = [a[@"limit"] isKindOfClass:NSNumber.class] ? [a[@"limit"] unsignedIntegerValue] : NSUIntegerMax;
+		NSMutableArray *out = [NSMutableArray new];
+		for (EKReminder *r in hits) {
+			if (out.count >= cap) break;
 			[out addObject:reminderDict(r)];
 		}
 		return @{@"reminders": out, @"truncated": @(truncated)};

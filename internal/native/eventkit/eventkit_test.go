@@ -24,7 +24,7 @@ type fakeBridge struct {
 
 func newFake(replies map[string]string) (*fakeBridge, *Store) {
 	f := &fakeBridge{status: allowed, replies: replies, args: map[string]map[string]any{}}
-	return f, &Store{invoke: f.invoke}
+	return f, newStore(f.invoke)
 }
 
 func (f *fakeBridge) invoke(raw string) string {
@@ -299,12 +299,12 @@ func TestReminderInputIsChecked(t *testing.T) {
 
 func TestCancelledContextStopsWaiting(t *testing.T) {
 	block := make(chan string)
-	s := &Store{invoke: func(raw string) string {
+	s := newStore(func(raw string) string {
 		if strings.Contains(raw, `"status"`) {
 			return allowed
 		}
 		return <-block
-	}}
+	})
 	defer close(block)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -347,13 +347,13 @@ func TestBridgeConditionsAreSentinels(t *testing.T) {
 func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
-	s := &Store{invoke: func(raw string) string {
+	s := newStore(func(raw string) string {
 		if strings.Contains(raw, `"status"`) {
 			return allowed
 		}
 		<-release
 		return `{"result":null}`
-	}}
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	start := day(3, 1, 9)
@@ -458,7 +458,7 @@ func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
 	gate := make(chan struct{})
 	var mu sync.Mutex
 	var ran []string
-	s := &Store{invoke: func(raw string) string {
+	s := newStore(func(raw string) string {
 		var r struct{ Op string }
 		_ = json.Unmarshal([]byte(raw), &r)
 		mu.Lock()
@@ -468,7 +468,7 @@ func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
 			<-gate
 		}
 		return `{"result":null}`
-	}}
+	})
 	firstDone := make(chan struct{})
 	go func() { _ = s.call(context.Background(), "first", nil, nil); close(firstDone) }()
 	for { // wait until the first call is inside the store
@@ -502,7 +502,7 @@ func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
 
 func TestCallsReachTheEventStoreOneAtATime(t *testing.T) {
 	var inside, overlap atomic.Int32
-	s := &Store{invoke: func(raw string) string {
+	s := newStore(func(raw string) string {
 		if strings.Contains(raw, `"status"`) {
 			return allowed
 		}
@@ -512,7 +512,7 @@ func TestCallsReachTheEventStoreOneAtATime(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		inside.Add(-1)
 		return `{"result":[]}`
-	}}
+	})
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Add(1)
@@ -592,5 +592,52 @@ func TestBadURLFromTheBridgeIsInvalid(t *testing.T) {
 	var inv Invalid
 	if !errors.As(err, &inv) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestOnlyAPageIsAskedOfTheBridge(t *testing.T) {
+	f, s := newFake(map[string]string{"events": `{"result":[]}`, "reminders": `{"result":{"reminders":[]}}`})
+	if _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, " dentist ", 5); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.args["events"]; a["text"] != "dentist" || a["limit"] != float64(6) {
+		t.Errorf("events args = %v", a)
+	}
+	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.args["reminders"]; a["limit"] != float64(defaultLimit+1) {
+		t.Errorf("reminders args = %v", a)
+	}
+	if _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, "", 1000); err != nil {
+		t.Fatal(err)
+	}
+	if f.args["events"]["limit"] != float64(maxLimit+1) {
+		t.Errorf("limit not capped: %v", f.args["events"])
+	}
+}
+
+func TestACallWaitingForTheStoreLeavesWhenItsContextEndsAndStartsNothing(t *testing.T) {
+	var calls atomic.Int32
+	s := newStore(func(string) string { calls.Add(1); return `{"result":null}` })
+	s.slot <- struct{}{} // another call holds the event store
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() { errc <- s.call(ctx, "calendars", nil, nil) }()
+	runtime.Gosched()
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("goroutines went from %d to %d", before, n)
+	}
+	<-s.slot
+	if err := s.call(t.Context(), "calendars", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("bridge ran %d times, want only the live call", calls.Load())
 	}
 }
