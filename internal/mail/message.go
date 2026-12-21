@@ -449,9 +449,18 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		last := items[len(items)-1]
 		// With more to come, the time stays put so the next page's window still
 		// reaches every message this one left behind.
-		next := marker.Position{Time: last.Date, ID: last.ID}
+		next := marker.Position{ID: last.ID}
 		if page.More {
 			next.Time = floor
+		} else {
+			// The time never moves back: a late unread message with an old date must not
+			// widen the window to weeks, or read mail moved later would be reported again.
+			next.Time = pos.Time
+			for _, it := range items {
+				if it.Date.After(next.Time) {
+					next.Time = it.Date
+				}
+			}
 		}
 		if err := markers.Set(markerName, next); err != nil {
 			return Page{}, err
