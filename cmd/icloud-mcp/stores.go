@@ -80,6 +80,10 @@ func (m lazyMail) Message(ctx context.Context, id int64) (mail.Message, error) {
 	return use(m.lazy, func(s *mail.Store) (mail.Message, error) { return s.Message(ctx, id) })
 }
 
+func (m lazyMail) Lookup(ctx context.Context, id int64) (mail.Summary, error) {
+	return use(m.lazy, func(s *mail.Store) (mail.Summary, error) { return s.Lookup(ctx, id) })
+}
+
 func (m lazyMail) Thread(ctx context.Context, id int64) ([]mail.Summary, error) {
 	return use(m.lazy, func(s *mail.Store) ([]mail.Summary, error) { return s.Thread(ctx, id) })
 }
