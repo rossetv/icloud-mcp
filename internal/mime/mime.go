@@ -444,7 +444,7 @@ func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byt
 			body = data[end+sep:]
 		} else {
 			// A part whose body is empty ends at its last header's line break.
-			complete = bytes.HasSuffix(data, []byte("\n"))
+			complete = len(data) == 0 || bytes.HasSuffix(data, []byte("\n"))
 		}
 	}
 	if len(hdr) > maxHeader {

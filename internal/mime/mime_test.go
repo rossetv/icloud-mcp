@@ -347,3 +347,28 @@ func TestClosingDelimiterWithoutNewlineEndsTheMessage(t *testing.T) {
 		t.Errorf("incomplete %v parts %+v", m.Incomplete, m.Parts)
 	}
 }
+
+func TestEmptyPartDoesNotHideTheParts(t *testing.T) {
+	for _, nl := range []string{"\n", "\r\n"} {
+		hdr := "From: a@example.com" + nl + "Content-Type: multipart/mixed; boundary=b" + nl + nl
+		text := "Content-Type: text/plain" + nl + nl
+		cases := map[string]string{
+			"first":  "--b" + nl + nl + "--b" + nl + text + "hi" + nl + "--b--" + nl,
+			"middle": "--b" + nl + text + "hi" + nl + "--b" + nl + nl + "--b" + nl + text + "yo" + nl + "--b--" + nl,
+		}
+		for name, body := range cases {
+			m, err := Parse(strings.NewReader(hdr+body), Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "hi"
+			if name == "middle" {
+				if !strings.Contains(m.Text, "yo") {
+					t.Errorf("%s %q: text %q lost the part after the empty one", name, nl, m.Text)
+				}
+			} else if strings.TrimSpace(m.Text) != want {
+				t.Errorf("%s %q: text = %q, want %q", name, nl, m.Text, want)
+			}
+		}
+	}
+}
