@@ -210,7 +210,9 @@ on eraseMsg(m)
 		set mid to message id of m
 		if mid is missing value or mid is "" then error "no message id" number 9006
 		set tb to my trashOf(m)
-		if (mailbox of m) is tb then
+		set cur to mailbox of m
+		-- Mail object references can differ in form, so mailboxes are compared by name and account.
+		if (name of cur) is (name of tb) and (name of (account of cur)) is (name of (account of tb)) then
 			set target to id of m
 		else
 			set known to id of (messages of tb whose message id is mid)
