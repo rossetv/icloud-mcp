@@ -221,7 +221,8 @@ on eraseMsg(m)
 			repeat 20 times
 				delay 0.5
 				set fresh to {}
-				repeat with x in (id of (messages of tb whose message id is mid))
+				set inTrash to id of (messages of tb whose message id is mid)
+				repeat with x in inTrash
 					if known does not contain (contents of x) then set end of fresh to (contents of x)
 				end repeat
 				if (count of fresh) > 1 then return false

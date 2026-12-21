@@ -344,3 +344,11 @@ func TestHandlerArgumentsAreNotMailTerms(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptNeverLoopsOverAPropertyOfAFilteredReference(t *testing.T) {
+	// Mail cannot resolve "item 1 of id of (messages whose …)" and fails with -1700;
+	// the property list must be read into a variable first.
+	if m := regexp.MustCompile(`repeat with \w+ in \(\w[\w ]* of \(`).FindString(source); m != "" {
+		t.Errorf("loop over an unread property list: %q", m)
+	}
+}
