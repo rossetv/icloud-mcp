@@ -498,3 +498,7 @@ func TestSavedAttachmentsNeverShareAName(t *testing.T) {
 		}
 	}
 }
+
+func TestEachSavedAttachmentTakesItsNameFromFreeName(t *testing.T) {
+	inOrder(t, "saveAttachments", "set n to my safeName(name of a)", "set n to my freeName(n, used, i)", "set end of used to n", "save a in")
+}
