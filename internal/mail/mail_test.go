@@ -939,3 +939,24 @@ func TestNewSinceMessageDatedInTheFutureDoesNotPushTheMarkerPastNow(t *testing.T
 		t.Errorf("marker time %v is past now", pos.Time)
 	}
 }
+
+func TestNewSinceMarkerStoredInTheFutureStillReportsRecentReadMail(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "before the marker", read: true, date: noon.Add(-5 * time.Hour)})
+	f.add(msg{id: 2, subject: "recent", read: true, date: noon.Add(-3 * time.Hour)})
+	s := f.open()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markers.Set("mail", marker.Position{Time: noon.Add(48 * time.Hour), ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.NewSince(context.Background(), markers, 5)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Fatalf("got %v %v", ids(p.Items), err)
+	}
+	if pos, _, _ := markers.Get("mail"); pos.Time.After(noon) {
+		t.Errorf("marker time %v is past now", pos.Time)
+	}
+}
