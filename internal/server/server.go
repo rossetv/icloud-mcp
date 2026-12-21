@@ -30,9 +30,9 @@ const (
 	maxFailing       = 32
 	failDelay        = time.Second
 	maxLoggedNameLen = 64
-	// callMargin lets the MCP handler's own call timeout fire first and write
+	// CallMargin lets the MCP handler's own call timeout fire first and write
 	// its answer; a deadline here first would leave Claude an empty reply.
-	callMargin = 10 * time.Second
+	CallMargin = 10 * time.Second
 )
 
 // AccessChecker verifies a Cloudflare Access assertion and returns the email it names.
@@ -49,7 +49,7 @@ type Options struct {
 
 	MaxRequestBytes  int64
 	MaxResponseBytes int64
-	// CallTimeout is the MCP handler's timeout for one call; the front waits callMargin longer.
+	// CallTimeout is the MCP handler's timeout for one call; the front waits CallMargin longer.
 	CallTimeout       time.Duration
 	RequestsPerMinute int
 
@@ -201,7 +201,7 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	rpc = peekRPC(body)
 
-	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+callMargin)
+	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+CallMargin)
 	defer cancel()
 	f.mcp.ServeHTTP(rec, req.WithContext(ctx))
 }
