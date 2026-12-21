@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -304,5 +307,45 @@ func TestAnAbandonedCallFinishesBeforeTheNextOneStarts(t *testing.T) {
 	<-second
 	if overlap.Load() != 0 {
 		t.Fatal("two calls were inside the contact store at once")
+	}
+}
+
+func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
+	f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{}` }}
+	install(t, f)
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	var ran []string
+	var mu sync.Mutex
+	callFn = func(op string, _ []byte) ([]byte, error) {
+		mu.Lock()
+		ran = append(ran, op)
+		mu.Unlock()
+		if op == "first" {
+			close(entered)
+			<-gate
+		}
+		return []byte(`{}`), nil
+	}
+	firstDone := make(chan struct{})
+	go func() { _, _ = callSerial(context.Background(), "first", nil); close(firstDone) }()
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() { _, err := callSerial(ctx, "late", nil); waiter <- err }()
+	runtime.Gosched()
+	cancel()
+	if err := <-waiter; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	close(gate)
+	<-firstDone
+	if _, err := callSerial(context.Background(), "last", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(ran, ",") != "first,last" {
+		t.Errorf("bridge ran %v", ran)
 	}
 }

@@ -253,6 +253,9 @@ func callSerial(ctx context.Context, op string, body []byte) ([]byte, error) {
 	go func() {
 		bridgeMu.Lock()
 		defer bridgeMu.Unlock()
+		if ctx.Err() != nil { // the caller was told this timed out, so it must not run later
+			return
+		}
 		raw, err := callFn(op, body)
 		done <- result{raw, err}
 	}()
