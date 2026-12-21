@@ -43,6 +43,16 @@ die() {
 	exit 1
 }
 
+# bootout can return while the old service is still ending; replacing the app or bootstrapping
+# before it is gone fails.
+wait_unloaded() {
+	for _ in $(seq 1 30); do
+		launchctl print "gui/$uid/$label" >/dev/null 2>&1 || return 0
+		sleep 1
+	done
+	die "the old service did not stop within 30 seconds; the installed app is unchanged"
+}
+
 mode=install_release version="" sha256="" identity="" keychain="" user=""
 label="io.github.rossetv.icloud-mcp"
 repo="rossetv/icloud-mcp"
@@ -277,6 +287,7 @@ install_release() {
 	chown -R root:wheel "$new_app"
 	chmod -R go-w "$new_app"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+	wait_unloaded
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	no_link "$app"

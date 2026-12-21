@@ -101,9 +101,18 @@ stub sudo <<'EOF'
 [ "$1" = -u ] && shift 2
 exec "$@"
 EOF
-for tool in launchctl chown chflags; do
+for tool in chown chflags sleep; do
 	stub "$tool" </dev/null
 done
+# print finds the service for as many polls as $T/ctl/lingers holds; "forever" never lets go.
+stub launchctl <<'EOF'
+if [ "$1" = print ]; then
+	n="$(cat "$T/ctl/lingers" 2>/dev/null || echo 0)"
+	[ "$n" = forever ] && exit 0
+	[ "$n" -gt 0 ] || exit 1
+	echo $((n - 1)) >"$T/ctl/lingers"
+fi
+EOF
 
 # --- releases: the shipped one, and one that asks for an extra entitlement.
 ents="$repo/packaging/icloud-mcp.entitlements"
@@ -207,6 +216,27 @@ run install.sh "${install_args[@]}"
 [ "$(cat "$config_dir/gateway-secret")" = old-secret ] || fail "update: secret overwritten"
 called '^openssl rand' && fail "update: made a new secret"
 [ ! -e "$app/stale" ] || fail "update: old app not replaced"
+
+# --- an old service that takes a few polls to end does not stop the install.
+fresh
+echo 3 >"$T/ctl/lingers"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "lingering service: exit $status: $out"
+[ "$(grep -c '^launchctl print ' "$T/calls")" = 4 ] || fail "lingering service: not polled until gone"
+last_print="$(grep -nE '^launchctl print ' "$T/calls" | tail -1 | cut -d: -f1)"
+boot_at="$(grep -nE '^launchctl bootstrap ' "$T/calls" | cut -d: -f1)"
+[ "$last_print" -lt "$boot_at" ] || fail "lingering service: bootstrapped before it ended"
+
+# --- one that never ends stops the install with the old app still in place.
+fresh
+mkdir -p "$app/Contents"
+echo old >"$app/Contents/marker"
+echo forever >"$T/ctl/lingers"
+run install.sh "${install_args[@]}"
+expect_refused "service that never ends"
+[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "service that never ends: the old app was replaced"
+called '^launchctl bootstrap ' && fail "service that never ends: bootstrapped anyway"
+case "$out" in *"did not stop"*) ;; *) fail "service that never ends: no plain message: $out" ;; esac
 
 # --- a wrong digest stops before anything changes.
 fresh
