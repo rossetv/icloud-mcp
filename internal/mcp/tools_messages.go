@@ -387,6 +387,7 @@ var messageErrors = []plainError{
 	{messages.ErrNoFile, "could not prepare the file"},
 	{messages.ErrOutside, "attachment is outside the Messages attachments folder"},
 	{messages.ErrNoAttachment, "no such attachment"},
+	{messages.ErrNotFile, "attachment is not a regular file"},
 	{messages.ErrCursor, "invalid cursor; list again from the start"},
 	{messages.ErrEmptySearch, "text is required"},
 }

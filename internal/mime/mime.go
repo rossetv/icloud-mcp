@@ -13,6 +13,7 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
+
+	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 // Limits bound every resource a message can make the parser use. A zero field
@@ -128,7 +131,7 @@ type Message struct {
 // Parse parses a raw RFC 5322 message.
 func Parse(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
-	data, err := io.ReadAll(io.LimitReader(r, int64(lim.MaxMessageBytes)+1))
+	data, err := readlimit.ReadUpTo(r, int64(lim.MaxMessageBytes), sizeHint(r))
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +160,7 @@ func parseBytes(data []byte, lim Limits) (*Message, error) {
 // that is ignored. A file shorter than its count yields what is there.
 func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 	lim = lim.withDefaults()
+	hint := sizeHint(r) // before the peek takes bytes off an in-memory reader
 	br := bufio.NewReaderSize(r, 64)
 	line, err := br.Peek(32)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
@@ -174,7 +178,8 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 	if n > lim.MaxMessageBytes {
 		n = lim.MaxMessageBytes
 	}
-	return io.ReadAll(io.LimitReader(br, int64(n)))
+	// n is only what the file claims; the file's real size caps the buffer.
+	return readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
@@ -643,4 +648,18 @@ func invisible(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// sizeHint is how many bytes r holds, where it says so: a file or an
+// in-memory reader. Zero means unknown.
+func sizeHint(r io.Reader) int64 {
+	switch v := r.(type) {
+	case interface{ Len() int }:
+		return int64(v.Len())
+	case interface{ Stat() (os.FileInfo, error) }:
+		if fi, err := v.Stat(); err == nil && fi.Mode().IsRegular() {
+			return fi.Size()
+		}
+	}
+	return 0
 }

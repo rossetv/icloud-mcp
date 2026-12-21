@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -11,9 +12,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/marker"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
@@ -263,7 +266,9 @@ insert into attachment values (1,'~/Library/Messages/Attachments/ab/note.txt','n
  (2,'~/Library/Messages/Attachments/ab/gone.png','gone.png','image/png',99),
  (3,'~/Library/Messages/Attachments/../../.ssh/id_ed25519','key','text/plain',1),
  (4,'~/Library/Messages/Attachments/ab/link.txt','link.txt','text/plain',1),
- (5,'/etc/hosts','hosts','text/plain',1);
+ (5,'/etc/hosts','hosts','text/plain',1),
+ (6,'~/Library/Messages/Attachments/ab/pipe','pipe','text/plain',1),
+ (7,'~/Library/Messages/Attachments/ab/big.bin','big.bin','application/octet-stream',12582912);
 insert into message_attachment_join values (1,1),(1,2);`
 	home := newHome(t, 1_000_000_000, extra, msg{id: 1, chat: 1, handle: 1, text: "pic", at: base, att: true})
 	root := filepath.Join(home, "Library", "Messages", "Attachments")
@@ -275,6 +280,9 @@ insert into message_attachment_join values (1,1),(1,2);`
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "ab", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "ab", "pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return open(t, home), home
@@ -295,6 +303,23 @@ func TestAttachmentOpensInsideFenceAndReportsMissing(t *testing.T) {
 	a := p.Messages[0].Attachments
 	if len(a) != 2 || !a[0].Available || a[1].Available {
 		t.Fatalf("%+v", a)
+	}
+}
+
+func TestAttachmentRefusesAFileThatIsNotRegular(t *testing.T) {
+	s, _ := attachHome(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Attachment(context.Background(), 6)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNotFile) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("opening a pipe blocked")
 	}
 }
 
@@ -482,6 +507,34 @@ func TestOutgoingFindsTheFirstMessageSentToTheTargetSinceTheSend(t *testing.T) {
 				t.Errorf("got %v id %d %q, want id %d %q", ok, m.ID, m.Status, c.wantID, c.status)
 			}
 		})
+	}
+}
+
+// allocated returns the bytes allocated while f runs.
+func allocated(f func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	f()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+func TestOpeningAnAttachmentAllocatesAboutItsSizeOnce(t *testing.T) {
+	const size = 12 << 20
+	s, home := attachHome(t)
+	big := filepath.Join(home, "Library", "Messages", "Attachments", "ab", "big.bin")
+	if err := os.WriteFile(big, bytes.Repeat([]byte{0}, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var r attach.Result
+	var err error
+	got := allocated(func() { r, err = s.Attachment(context.Background(), 7) })
+	if err != nil || r.Size != size {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if got > size+size/5 {
+		t.Errorf("allocated %d bytes for a %d byte file", got, size)
 	}
 }
 

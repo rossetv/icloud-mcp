@@ -1,11 +1,13 @@
 package drive
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -862,5 +864,32 @@ func TestARootInUseStaysOpenWhenTheLinkIsRemoved(t *testing.T) {
 	}
 	if _, err := held.Stat("a.txt"); err != nil {
 		t.Fatalf("a root held by a call in flight was closed: %v", err)
+	}
+}
+
+// allocated returns the bytes allocated while f runs.
+func allocated(f func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	f()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+func TestReadingAFileAllocatesAboutItsSizeOnce(t *testing.T) {
+	const size = 12 << 20
+	e := newEnv(t, false)
+	if err := os.WriteFile(filepath.Join(e.base, "big.bin"), bytes.Repeat([]byte("x"), size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var b []byte
+	var err error
+	got := allocated(func() { b, err = e.d.readFile(ctx, target{root: e.d.main, rel: "big.bin"}, false) })
+	if err != nil || len(b) != size {
+		t.Fatalf("read %d bytes, %v", len(b), err)
+	}
+	if got > size+size/10 {
+		t.Errorf("allocated %d bytes for a %d byte file", got, size)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
+	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 const (
@@ -447,10 +447,11 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 			return nil, mapErr(err)
 		}
 		defer func() { _ = f.Close() }()
-		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
 			return nil, ErrNotFile
 		}
-		b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+		b, err := readlimit.ReadUpTo(f, maxFileBytes, fi.Size())
 		if err == nil && len(b) > maxFileBytes {
 			err = ErrTooBig
 		}
