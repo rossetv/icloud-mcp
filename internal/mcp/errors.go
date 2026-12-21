@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
@@ -146,6 +147,11 @@ func errorAttrs(err error) []any {
 	return attrs
 }
 
+// oldFileTrashed reports whether a call failed after it had moved the old file to the Trash.
+func oldFileTrashed(err error) bool {
+	return errors.Is(err, drive.ErrTaken) || errors.Is(err, drive.ErrNotPlaced)
+}
+
 // outcome is the audit outcome for a call's error.
 func outcome(err error) string {
 	_, plain := problemOf(err)
@@ -153,7 +159,7 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
-	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed):
+	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), oldFileTrashed(err):
 		return audit.OutcomeError
 	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":
 		return audit.OutcomeRefused

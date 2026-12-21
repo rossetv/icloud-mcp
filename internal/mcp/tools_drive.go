@@ -129,7 +129,9 @@ type driveWriteOut struct {
 	Note      string `json:"note,omitempty"`
 }
 
-func (o driveWriteOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.Path}} }
+func (o driveWriteOut) Audit() audit.Entry {
+	return audit.Entry{ItemIDs: []string{o.Path}, Deleted: o.Replaced}
+}
 
 type driveFolderOut struct {
 	Path string `json:"path"`

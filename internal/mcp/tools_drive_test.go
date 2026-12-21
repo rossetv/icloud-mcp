@@ -226,12 +226,30 @@ func TestDriveReplaceOverwritesAndIsAudited(t *testing.T) {
 	if r.IsError || !f.overwrite || !strings.Contains(s, `"replaced":true`) || !strings.Contains(s, "the old version is in the Trash") || !strings.Contains(s, `"trashed_to":".Trash/a.txt"`) {
 		t.Fatalf("result %+v overwrite %v", r, f.overwrite)
 	}
-	if e := lastAudit(a); e.Tool != "drive_replace_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" {
+	if e := lastAudit(a); e.Tool != "drive_replace_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" || !e.Deleted {
 		t.Errorf("audit %+v", e)
 	}
 	for _, tool := range listTools(t, DriveTools(f)) {
 		if tool.Name == "drive_replace_file" && !strings.Contains(tool.Description, "Trash") {
 			t.Errorf("description %q", tool.Description)
+		}
+	}
+}
+
+func TestAReplaceThatOnlyTrashedTheOldFileIsAuditedAsAnErrorThatDeleted(t *testing.T) {
+	for _, tt := range []struct {
+		err     error
+		outcome string
+		deleted bool
+	}{
+		{drive.ErrTaken, audit.OutcomeError, true},
+		{drive.ErrNotPlaced, audit.OutcomeError, true},
+		{drive.ErrNoTrash, audit.OutcomeRefused, false},
+	} {
+		a, call := driveHandler(t, &fakeDrive{err: fmt.Errorf("write: %w", tt.err)})
+		r := call("drive_replace_file", map[string]any{"path": "a.txt", "text": "new"})
+		if e := lastAudit(a); !r.IsError || e.Outcome != tt.outcome || e.Deleted != tt.deleted || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" {
+			t.Errorf("%v: audit %+v", tt.err, e)
 		}
 	}
 }

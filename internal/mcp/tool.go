@@ -148,6 +148,9 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	if c, ok := any(in).(Counted); ok && err != nil && e.Recipients == 0 {
 		_ = guard(func() { e.Recipients = c.AuditRecipients() })
 	}
+	if oldFileTrashed(err) {
+		e.Deleted = true
+	}
 	e.Tool, e.Outcome = name, outcome(err)
 	auditErr := ts.deps.Audit.Record(e)
 	attrs := []any{"tool", name, "outcome", e.Outcome, "duration", ts.deps.Now().Sub(start), "audited", auditErr == nil}
