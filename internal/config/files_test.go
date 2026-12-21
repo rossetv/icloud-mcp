@@ -29,16 +29,17 @@ func TestFileCheckSecret(t *testing.T) {
 		want string // empty means accepted
 	}{
 		{"owner 0600", fakeInfo{0o600, 501}, ""},
-		{"root 0640", fakeInfo{0o640, 0}, ""},
+		{"root 0640", fakeInfo{0o640, 0}, "owner"},
+		{"owner group read", fakeInfo{0o640, 501}, "too open"},
 		{"directory", fakeInfo{fs.ModeDir | 0o700, 501}, "regular"},
-		{"other user", fakeInfo{0o600, 502}, "owned by"},
+		{"other user", fakeInfo{0o600, 502}, "owner"},
 		{"group write", fakeInfo{0o620, 501}, "too open"},
 		{"other read", fakeInfo{0o604, 501}, "too open"},
 		{"other write", fakeInfo{0o602, 501}, "too open"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := fileCheck{uid: 501}.checkInfo(tc.info, secretForbidden)
+			err := fileCheck{uid: 501}.checkFile(tc.info, 501, secretForbidden)
 			if tc.want == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -51,11 +52,11 @@ func TestFileCheckSecret(t *testing.T) {
 
 func TestFileCheckConfigAllowsGroupReadButNotWrite(t *testing.T) {
 	c := fileCheck{uid: 501}
-	if err := c.checkInfo(fakeInfo{0o644, 501}, configForbidden); err != nil {
+	if err := c.checkFile(fakeInfo{0o644, 501}, 501, configForbidden); err != nil {
 		t.Fatalf("0644 refused: %v", err)
 	}
 	for _, m := range []fs.FileMode{0o664, 0o646} {
-		if err := c.checkInfo(fakeInfo{m, 501}, configForbidden); err == nil {
+		if err := c.checkFile(fakeInfo{m, 501}, 501, configForbidden); err == nil {
 			t.Fatalf("mode %o accepted", m)
 		}
 	}
@@ -63,7 +64,7 @@ func TestFileCheckConfigAllowsGroupReadButNotWrite(t *testing.T) {
 
 func TestFileCheckMissingFile(t *testing.T) {
 	c := realFileCheck()
-	if _, err := c.readChecked(filepath.Join(t.TempDir(), "nope"), secretForbidden, 10); err == nil {
+	if _, err := c.readChecked(filepath.Join(t.TempDir(), "nope"), 0, secretForbidden, 10); err == nil {
 		t.Fatal("missing file accepted")
 	}
 }
@@ -78,7 +79,7 @@ func TestFileCheckRealSymlinkRefused(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := realFileCheck().readChecked(link, secretForbidden, 10); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if _, err := realFileCheck().readChecked(link, 0, secretForbidden, 10); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatal("symlink accepted")
 	}
 }

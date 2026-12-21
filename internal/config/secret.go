@@ -6,6 +6,9 @@ import "log/slog"
 // placeholder; only Reveal gives the value.
 type Secret struct{ value string }
 
+// NewSecret wraps a value; the loader is the only production source of one.
+func NewSecret(v string) Secret { return Secret{v} }
+
 const redacted = "[redacted]"
 
 // Reveal returns the secret itself, for comparing or sending, never for logs.

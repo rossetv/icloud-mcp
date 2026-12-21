@@ -16,7 +16,10 @@ import (
 )
 
 // DefaultPath is where the service looks for its configuration.
-const DefaultPath = "/Library/Application Support/icloud-mcp/config.json"
+const DefaultPath = SecretDir + "/config.json"
+
+// SecretDir is the folder, owned by root, that holds the config and the secret files.
+const SecretDir = "/Library/Application Support/icloud-mcp"
 
 const (
 	minSecretLen   = 32
@@ -83,6 +86,7 @@ var defaultLimits = Limits{
 const (
 	maxRequestBytesCap  = 256 << 20
 	maxResponseBytesCap = 64 << 20
+	minResponseBytes    = 1 << 20
 	callTimeoutCap      = 600
 	requestsPerMinCap   = 100000
 )
@@ -94,7 +98,10 @@ func Load(path string) (Config, error) {
 }
 
 func load(path string, fc fileCheck) (Config, error) {
-	data, err := fc.readChecked(path, configForbidden, maxConfigBytes)
+	if err := fc.checkDir(filepath.Dir(path)); err != nil {
+		return Config{}, fmt.Errorf("config file: %w", err)
+	}
+	data, err := fc.readChecked(path, fc.configUID, configForbidden, maxConfigBytes)
 	if err != nil {
 		return Config{}, fmt.Errorf("config file: %w", err)
 	}
@@ -111,14 +118,14 @@ func load(path string, fc fileCheck) (Config, error) {
 
 	errs := cfg.validate()
 	if cfg.Auth.Mode == ModeToken && cfg.Auth.TokenFile != "" && filepath.IsAbs(cfg.Auth.TokenFile) {
-		s, err := fc.readSecret(cfg.Auth.TokenFile, minSecretLen)
+		s, err := fc.readSecretIn(cfg.Auth.TokenFile)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("auth.token_file: %w", err))
 		}
 		cfg.Auth.Token = s
 	}
 	if cfg.GatewaySecretFile != "" && filepath.IsAbs(cfg.GatewaySecretFile) {
-		s, err := fc.readSecret(cfg.GatewaySecretFile, minSecretLen)
+		s, err := fc.readSecretIn(cfg.GatewaySecretFile)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("gateway_secret_file: %w", err))
 		}
@@ -128,6 +135,15 @@ func load(path string, fc fileCheck) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// readSecretIn reads a secret file that must lie in the secret folder, so a
+// secret is never kept where the Drive tools could read it.
+func (c fileCheck) readSecretIn(path string) (Secret, error) {
+	if !c.inSecretDir(path) {
+		return Secret{}, fmt.Errorf("must be inside %s", c.secretDir)
+	}
+	return c.readSecret(path, minSecretLen)
 }
 
 func (c *Config) validate() []error {
@@ -198,12 +214,12 @@ func (cf *Cloudflare) validate() []error {
 func (l limitsFile) resolve() (Limits, []error) {
 	out := defaultLimits
 	var errs []error
-	i64 := func(name string, in *int64, cap int64, dst *int64) {
+	i64 := func(name string, in *int64, min, cap int64, dst *int64) {
 		if in == nil {
 			return
 		}
-		if *in <= 0 || *in > cap {
-			errs = append(errs, fmt.Errorf("limits.%s: must be between 1 and %d", name, cap))
+		if *in < min || *in > cap {
+			errs = append(errs, fmt.Errorf("limits.%s: must be between %d and %d", name, min, cap))
 			return
 		}
 		*dst = *in
@@ -218,8 +234,8 @@ func (l limitsFile) resolve() (Limits, []error) {
 		}
 		*dst = *in
 	}
-	i64("max_request_bytes", l.MaxRequestBytes, maxRequestBytesCap, &out.MaxRequestBytes)
-	i64("max_response_bytes", l.MaxResponseBytes, maxResponseBytesCap, &out.MaxResponseBytes)
+	i64("max_request_bytes", l.MaxRequestBytes, 1, maxRequestBytesCap, &out.MaxRequestBytes)
+	i64("max_response_bytes", l.MaxResponseBytes, minResponseBytes, maxResponseBytesCap, &out.MaxResponseBytes)
 	i("call_timeout_seconds", l.CallTimeoutSeconds, callTimeoutCap, &out.CallTimeoutSeconds)
 	i("requests_per_minute", l.RequestsPerMinute, requestsPerMinCap, &out.RequestsPerMinute)
 	return out, errs

@@ -52,7 +52,13 @@ func (e env) load(t *testing.T, body string) (Config, error) {
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return Load(p)
+	return load(p, e.check())
+}
+
+// check treats the test's own folder as the root-owned one.
+func (e env) check() fileCheck {
+	uid := uint32(os.Getuid())
+	return fileCheck{uid: uid, configUID: uid, secretDir: e.dir}
 }
 
 func TestLoadValidCloudflare(t *testing.T) {
@@ -193,8 +199,52 @@ func TestLoadRefusesWritableConfigFile(t *testing.T) {
 	if err := os.Chmod(p, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(p); err == nil {
+	if _, err := load(p, e.check()); err == nil {
 		t.Fatal("world-writable config accepted")
+	}
+}
+
+func TestLoadRefusesConfigAndFolderNotOwnedByTheConfigOwner(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.dir, "config.json")
+	if err := os.WriteFile(p, []byte(e.cf(nil)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fc := e.check()
+	fc.configUID++
+	if _, err := load(p, fc); err == nil || !strings.Contains(err.Error(), "owner") {
+		t.Fatalf("config owned by someone else: %v", err)
+	}
+	fc = e.check()
+	if err := os.Chmod(e.dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(p, fc); err == nil || !strings.Contains(err.Error(), "folder") {
+		t.Fatalf("writable folder: %v", err)
+	}
+}
+
+func TestLoadRefusesSecretFilesOutsideTheSecretFolder(t *testing.T) {
+	e := newEnv(t)
+	other := filepath.Join(t.TempDir(), "gw")
+	if err := os.WriteFile(other, []byte(secretB), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.load(t, e.cf(map[string]string{"gateway": fmt.Sprintf("%q", other)}))
+	if err == nil || !strings.Contains(err.Error(), "must be inside") {
+		t.Fatalf("gateway secret outside: %v", err)
+	}
+	dotted := e.dir + "/../" + filepath.Base(filepath.Dir(other)) + "/gw"
+	auth := fmt.Sprintf(`{"mode":"token","token_file":%q}`, dotted)
+	if _, err := e.load(t, e.cf(map[string]string{"auth": auth})); err == nil || !strings.Contains(err.Error(), "must be inside") {
+		t.Fatalf("token file reached by dots: %v", err)
+	}
+}
+
+func TestLoadRefusesTooSmallResponseCap(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.load(t, e.cf(map[string]string{"limits": `{"max_response_bytes":1000}`})); err == nil || !strings.Contains(err.Error(), "max_response_bytes") {
+		t.Fatalf("tiny response cap: %v", err)
 	}
 }
 
