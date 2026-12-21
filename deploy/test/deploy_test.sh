@@ -1,129 +1,367 @@
 #!/bin/bash
-# Checks deploy/install.sh and deploy/uninstall.sh without root, network or a keychain: every
-# system tool they call is replaced by a stub that records the call, and only --dry-run and
-# refused runs are exercised. Run: deploy/test/deploy_test.sh
+# Runs deploy/install.sh and deploy/uninstall.sh for real against a temporary folder that stands
+# in for the Mac, without root, network or a keychain: id says root, stat shows this user's files
+# as root's, and the tools that need root, the network or a keychain are stubs that record their
+# calls. Run: deploy/test/deploy_test.sh
 set -uo pipefail
 
 deploy="$(cd "$(dirname "$0")/.." && pwd)"
-tmp="$(mktemp -d)"
+repo="$(dirname "$deploy")"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
-
-stubs="$tmp/bin"
-calls="$tmp/calls"
-mkdir "$stubs"
-for tool in curl cosign codesign security openssl launchctl chflags ditto install chown sudo; do
-	printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$tool" "$calls" >"$stubs/$tool"
-	chmod +x "$stubs/$tool"
-done
-: >"$calls"
-
-keychain="$tmp/signing.keychain-db"
-: >"$keychain"
-me="$(id -un)"
-uid="$(id -u)"
-sha="$(printf '%064d' 0 | tr 0 a)"
 failures=0
+label=io.github.rossetv.icloud-mcp
 
 fail() {
 	echo "FAIL: $*" >&2
 	failures=$((failures + 1))
 }
 
-# Runs a script with the stubs first in PATH; output in $out, status in $status.
-run_script() {
-	out="$(PATH="$stubs:$PATH" "$@" 2>&1)"
+# --- stubs: each test's folder is $T; stubs read their settings from $T/ctl and log to $T/calls.
+stubs="$tmp/bin"
+mkdir "$stubs"
+stub() { # name; the body comes on stdin
+	{
+		echo '#!/bin/bash'
+		echo "echo \"$1 \$*\" >>\"\$T/calls\""
+		cat
+	} >"$stubs/$1"
+	chmod +x "$stubs/$1"
+}
+stub id <<'EOF'
+case "$*" in
+-u) cat "$T/ctl/uid" ;;
+"-u root") echo 0 ;;
+"-u no-such-user") exit 1 ;;
+-u\ *) echo 4242 ;;
+*) exit 1 ;;
+esac
+EOF
+stub stat <<'EOF'
+/usr/bin/stat "$@" | awk -v me="$(/usr/bin/id -u)" '$1 == me { $1 = 0 } 1'
+exit "${PIPESTATUS[0]}"
+EOF
+stub dscl <<'EOF'
+echo "<plist version=\"1.0\"><dict><key>dsAttrTypeStandard:NFSHomeDirectory</key><array><string>$T/home</string></array></dict></plist>"
+EOF
+stub sysctl <<'EOF'
+echo 1
+EOF
+stub curl <<'EOF'
+while [ $# -gt 0 ]; do
+	[ "$1" = -o ] && { out="$2"; shift; }
+	url="$1"
+	shift
+done
+case "$url" in
+*.sigstore.json) echo '{}' >"$out" ;;
+*) cp "$(cat "$T/ctl/release")" "$out" ;;
+esac
+EOF
+stub cosign <<'EOF'
+case "$1" in
+version) echo "GitVersion:    $(cat "$T/ctl/cosign-version")" ;;
+verify-blob) exit "$(cat "$T/ctl/cosign-status")" ;;
+esac
+EOF
+stub codesign <<'EOF'
+case " $* " in
+*" -d "*) cat "$T/ctl/signed.plist" ;;
+esac
+EOF
+stub security <<'EOF'
+case "$1" in
+create-keychain) : >"$2" ;;
+delete-keychain) rm -f "$2" ;;
+import) [ ! -e "$T/ctl/fail-import" ] ;;
+find-certificate) echo CERT ;;
+esac
+EOF
+stub openssl <<'EOF'
+if [ "$1" = rand ]; then
+	echo fresh >"$3"
+	exit
+fi
+while [ $# -gt 0 ]; do
+	case "$1" in -keyout | -out) : >"$2" ;; esac
+	shift
+done
+EOF
+stub install <<'EOF'
+args=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o | -g) shift 2 ;;
+	*) args+=("$1"); shift ;;
+	esac
+done
+exec /usr/bin/install "${args[@]}"
+EOF
+stub sudo <<'EOF'
+[ "$1" = -u ] && shift 2
+exec "$@"
+EOF
+for tool in launchctl chown chflags; do
+	stub "$tool" </dev/null
+done
+
+# --- releases: the shipped one, and one that asks for an extra entitlement.
+ents="$repo/packaging/icloud-mcp.entitlements"
+broad="$tmp/broad.entitlements"
+sed 's|<dict>|<dict><key>com.apple.security.files.downloads.read-write</key><true/>|' "$ents" >"$broad"
+make_release() { # name, entitlements
+	local d="$tmp/fx/$1/icloud-mcp-1.2.3-darwin-arm64"
+	mkdir -p "$d/iCloud MCP.app/Contents/MacOS"
+	cp "$repo/packaging/Info.plist" "$d/iCloud MCP.app/Contents/Info.plist"
+	cp "$repo/packaging/Info.plist" "$d/Info.plist"
+	printf '#!/bin/sh\n' >"$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
+	chmod +x "$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
+	cp "$2" "$d/entitlements.plist"
+	tar -czf "$tmp/fx/$1.tar.gz" -C "$tmp/fx/$1" "icloud-mcp-1.2.3-darwin-arm64"
+	shasum -a 256 "$tmp/fx/$1.tar.gz" | awk '{print $1}'
+}
+sha="$(make_release good "$ents")"
+broad_sha="$(make_release broad "$broad")"
+
+# --- each test gets a fresh Mac in its own folder.
+n=0
+fresh() {
+	n=$((n + 1))
+	T="$tmp/t$n"
+	mac="$T/mac"
+	app="$mac/Applications/iCloud MCP.app"
+	config_dir="$mac/Library/Application Support/icloud-mcp"
+	log_dir="$mac/Library/Logs/icloud-mcp"
+	agent="$T/home/Library/LaunchAgents/$label.plist"
+	keychain="$mac/Library/Keychains/signing.keychain-db"
+	mkdir -p "$T/ctl" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/Keychains" "$mac/Library/Logs"
+	: >"$T/calls"
+	echo 0 >"$T/ctl/uid"
+	echo "$tmp/fx/good.tar.gz" >"$T/ctl/release"
+	echo v3.1.5 >"$T/ctl/cosign-version"
+	echo 0 >"$T/ctl/cosign-status"
+	cp "$ents" "$T/ctl/signed.plist"
+	: >"$keychain"
+	chmod 0600 "$keychain"
+	install_args=(--version 1.2.3 --sha256 "$sha" --identity "Local Signer" --keychain "$keychain" --user testowner)
+}
+
+run() { # script, then its arguments; output in $out, status in $status
+	local script="$1"
+	shift
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$deploy/$script" "$@" 2>&1)"
 	status=$?
 }
 
-expect_line() { # pattern, test name
-	grep -qE -- "$1" <<<"$out" || fail "$2: no line matching $1"
+called() { grep -qE -- "$1" "$T/calls"; }
+
+expect_refused() { # test name
+	[ "$status" != 0 ] || fail "$1: accepted"
 }
 
-line_of() {
-	grep -nE -- "$1" <<<"$out" | head -1 | cut -d: -f1
+# Nothing on the Mac changed: no app, configuration, logs or agent, and no tool that changes state ran.
+expect_untouched() { # test name
+	local p
+	for p in "$app" "$app.new" "$config_dir" "$log_dir" "$agent"; do
+		[ ! -e "$p" ] || fail "$1: $p was made"
+	done
+	if grep -E '^(codesign|security|launchctl|chown|chflags|install|sudo|openssl) ' "$T/calls" >/dev/null; then
+		fail "$1: changed the Mac: $(grep -E '^(codesign|security|launchctl|chown|chflags|install|sudo|openssl) ' "$T/calls" | head -1)"
+	fi
 }
 
-install_args=(--version 1.2.3 --sha256 "$sha" --identity "Local Signer" --keychain "$keychain" --user "$me")
+# --- a full install puts every piece in place.
+fresh
+echo old >"$mac/Library/LaunchAgents/$label.plist"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "install: exit $status: $out"
+[ -x "$app/Contents/MacOS/icloud-mcp" ] || fail "install: app not in place"
+[ ! -e "$app.new" ] || fail "install: staged app left behind"
+cmp -s "$deploy/config.example.json" "$config_dir/config.json" || fail "install: config not written"
+[ "$(cat "$config_dir/gateway-secret" 2>/dev/null)" = fresh ] || fail "install: secret not made"
+[ -f "$log_dir/audit.log" ] && [ -f "$log_dir/stderr.log" ] || fail "install: logs not made"
+[ "$(plutil -extract Label raw -o - "$agent" 2>/dev/null)" = "$label" ] || fail "install: agent not in the user's LaunchAgents"
+[ "$(stat -f %Lp "$agent" 2>/dev/null)" = 644 ] || fail "install: agent not mode 0644"
+[ ! -e "$mac/Library/LaunchAgents/$label.plist" ] || fail "install: agent for every user left in /Library/LaunchAgents"
+called "^sudo -u #4242 " || fail "install: agent not written as the user"
+called "^launchctl bootstrap gui/4242 $agent\$" || fail "install: agent not bootstrapped in the user's session"
+called '^cosign verify-blob .*--certificate-identity https://github\.com/rossetv/icloud-mcp/\.github/workflows/release\.yml@refs/heads/main --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com ' ||
+	fail "install: signature not checked against the main-branch workflow"
+called "^codesign --force .*--entitlements $ents -s Local Signer " || fail "install: not signed with the checkout's entitlements"
+called '^chown -R root:wheel .*/iCloud MCP\.app\.new$' || fail "install: app not root-owned"
+called "^install -m 0600 -o 4242 -g wheel /dev/null .*/gateway-secret\$" || fail "install: secret not the user's alone"
+called "^chflags -h sappnd $log_dir/audit\.log\$" || fail "install: audit log not append-only"
+called "^install -m 0600 -o 4242 -g wheel /dev/null $log_dir/stderr\.log\$" || fail "install: error log not the user's alone"
+lock="$(grep -nE '^security lock-keychain' "$T/calls" | head -1 | cut -d: -f1)"
+chown_at="$(grep -nE '^chown ' "$T/calls" | head -1 | cut -d: -f1)"
+[ -n "$lock" ] && [ -n "$chown_at" ] && [ "$lock" -lt "$chown_at" ] || fail "install: keychain still unlocked when the app is replaced"
 
-# --- install --dry-run prints the whole install and runs none of it.
-run_script "$deploy/install.sh" "${install_args[@]}" --dry-run
-[ "$status" = 0 ] || fail "dry-run install: exit $status: $out"
-expect_line '^\+ cosign verify-blob .*--certificate-identity https://github\.com/rossetv/icloud-mcp/\.github/workflows/release\.yml@refs/heads/main .*--certificate-oidc-issuer https://token\.actions\.githubusercontent\.com ' "signature checked against the main-branch workflow"
-expect_line "check sha256 of .* is $sha" "pinned digest checked"
-expect_line '^\+ codesign --force --options runtime .*--entitlements .*entitlements\.plist -s Local\\ Signer --keychain ' "re-signed with the local identity"
-expect_line '^\+ security unlock-keychain [^ ]+$' "keychain unlocked with no password argument"
-expect_line '^\+ security lock-keychain ' "keychain locked again"
-expect_line 'check codesign -d --entitlements' "entitlements compared"
-expect_line '^\+ chown -R root:wheel /Applications/iCloud\\ MCP\.app$' "app root-owned"
-expect_line '^\+ chflags sappnd /Library/Logs/icloud-mcp/audit\.log$' "audit log append-only"
-expect_line "^\\+ install -m 0600 -o $me -g wheel /dev/null .*gateway-secret\$" "secret readable by the user alone"
-expect_line '^\+ install -m 0644 -o root -g wheel .* /Library/LaunchAgents/io\.github\.rossetv\.icloud-mcp\.plist$' "launch agent root-owned"
-expect_line "^\\+ launchctl bootstrap gui/$uid /Library/LaunchAgents/" "agent bootstrapped in the user's session"
-grep -q -- '-p ' <<<"$(grep -E '^\+ security (unlock|create)-keychain' <<<"$out")" && fail "a keychain password on the command line"
-verify="$(line_of '^\+ cosign verify-blob')"
-digest="$(line_of 'check sha256')"
-for step in '^\+ codesign --force' '^\+ rm -rf /Applications/' '^\+ ditto ' '^\+ launchctl bootstrap'; do
-	at="$(line_of "$step")"
-	{ [ -n "$at" ] && [ "$at" -gt "$verify" ] && [ "$at" -gt "$digest" ]; } || fail "$step comes before the release is verified"
+# --- an update replaces the app and keeps the configuration and the secret.
+echo mine >"$config_dir/config.json"
+echo old-secret >"$config_dir/gateway-secret"
+touch "$app/stale"
+: >"$T/calls"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "update: exit $status: $out"
+[ "$(cat "$config_dir/config.json")" = mine ] || fail "update: config overwritten"
+[ "$(cat "$config_dir/gateway-secret")" = old-secret ] || fail "update: secret overwritten"
+called '^openssl rand' && fail "update: made a new secret"
+[ ! -e "$app/stale" ] || fail "update: old app not replaced"
+
+# --- a wrong digest stops before anything changes.
+fresh
+run install.sh "${install_args[@]/$sha/$broad_sha}"
+expect_refused "wrong sha256"
+expect_untouched "wrong sha256"
+
+# --- a signature that does not check stops before anything changes.
+fresh
+echo 1 >"$T/ctl/cosign-status"
+run install.sh "${install_args[@]}"
+expect_refused "bad signature"
+expect_untouched "bad signature"
+
+# --- a cosign too old for the release's bundle is refused before the download.
+fresh
+echo v2.4.1 >"$T/ctl/cosign-version"
+run install.sh "${install_args[@]}"
+expect_refused "cosign 2"
+called '^curl ' && fail "cosign 2: downloaded"
+
+# --- a release that asks for more entitlements than the checkout's is refused.
+fresh
+echo "$tmp/fx/broad.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]/$sha/$broad_sha}"
+expect_refused "broadened release"
+expect_untouched "broadened release"
+
+# --- a signature that carries more entitlements than the checkout's is refused.
+fresh
+cp "$broad" "$T/ctl/signed.plist"
+run install.sh "${install_args[@]}"
+expect_refused "broadened signature"
+[ ! -e "$app" ] && [ ! -e "$app.new" ] || fail "broadened signature: app installed"
+
+# --- a symbolic link at any path the install writes is refused, and its target left alone.
+for rel in "Applications/iCloud MCP.app" "Applications/iCloud MCP.app.new" \
+	"Library/Application Support/icloud-mcp/gateway-secret" \
+	"Library/Application Support/icloud-mcp/config.json" "Library/Logs/icloud-mcp/audit.log"; do
+	fresh
+	mkdir -p "$(dirname "$mac/$rel")" "$T/target"
+	echo keep >"$T/target/file"
+	ln -s "$T/target/file" "$mac/$rel"
+	run install.sh "${install_args[@]}"
+	expect_refused "link at $rel"
+	[ "$(cat "$T/target/file")" = keep ] || fail "link at $rel: target changed"
+	[ ! -e "$app/Contents" ] || fail "link at $rel: app installed"
+	called '^(codesign|launchctl|chown|install) ' && fail "link at $rel: changed the Mac"
 done
-[ "$(line_of 'lock-keychain')" -lt "$(line_of '^\+ rm -rf /Applications/')" ] || fail "keychain still unlocked when the app is replaced"
-[ -s "$calls" ] && fail "dry-run install called: $(cat "$calls")"
 
-# --- a custom label reaches the agent file and launchctl.
-run_script "$deploy/install.sh" "${install_args[@]}" --label org.example.mcp --dry-run
-expect_line '^\+ plutil -replace Label -string org\.example\.mcp ' "custom label written into the agent"
-expect_line "^\\+ launchctl kickstart -k gui/$uid/org\\.example\\.mcp\$" "custom label started"
+# --- the signing keychain must be root's alone.
+fresh
+chmod 0644 "$keychain"
+run install.sh "${install_args[@]}"
+expect_refused "keychain readable by others"
+fresh
+chmod 0775 "$mac/Library/Keychains"
+run install.sh "${install_args[@]}"
+expect_refused "keychain in a group-writable folder"
+chmod 0755 "$mac/Library/Keychains"
+fresh
+mv "$keychain" "$T/real.keychain-db"
+ln -s "$T/real.keychain-db" "$keychain"
+run install.sh "${install_args[@]}"
+expect_refused "keychain is a link"
 
-# --- bad arguments are refused before anything runs.
-refuse() { # test name, then the arguments
+# --- bad arguments are refused before anything runs. Each changes one argument of a good install.
+refuse() { # test name, then the arguments that override the good ones
 	local name="$1"
 	shift
-	run_script "$deploy/install.sh" "$@"
-	[ "$status" != 0 ] || fail "$name: accepted"
-	grep -q '^+ ' <<<"$out" && fail "$name: printed commands before refusing"
+	fresh
+	run install.sh "${install_args[@]}" "$@"
+	expect_refused "$name"
+	expect_untouched "$name"
 }
-refuse "short digest" --version 1.2.3 --sha256 abc --identity X --keychain "$keychain" --user "$me" --dry-run
-refuse "upper-case digest" --version 1.2.3 --sha256 "$(tr a A <<<"$sha")" --identity X --keychain "$keychain" --user "$me" --dry-run
-refuse "version with v" --version v1.2.3 --sha256 "$sha" --identity X --keychain "$keychain" --user "$me" --dry-run
-refuse "relative keychain" --version 1.2.3 --sha256 "$sha" --identity X --keychain signing.keychain-db --user "$me" --dry-run
-refuse "keychain without -db" --version 1.2.3 --sha256 "$sha" --identity X --keychain "$tmp/signing.keychain" --user "$me" --dry-run
-refuse "missing keychain" --version 1.2.3 --sha256 "$sha" --identity X --keychain "$tmp/none.keychain-db" --user "$me" --dry-run
-refuse "identity with a slash" --version 1.2.3 --sha256 "$sha" --identity "X/CN=Y" --keychain "$keychain" --user "$me" --dry-run
-refuse "unknown user" --version 1.2.3 --sha256 "$sha" --identity X --keychain "$keychain" --user no-such-user-x9 --dry-run
-refuse "root as the user" --version 1.2.3 --sha256 "$sha" --identity X --keychain "$keychain" --user root --dry-run
-refuse "label with a slash" "${install_args[@]}" --label ../evil --dry-run
-refuse "repo with a path" "${install_args[@]}" --repo a/b/c --dry-run
-refuse "unknown option" "${install_args[@]}" --force --dry-run
-refuse "not root" "${install_args[@]}"
-[ -s "$calls" ] && fail "a refused install called: $(cat "$calls")"
+refuse "short digest" --sha256 abc
+refuse "upper-case digest" --sha256 "$(tr a-f A-F <<<"$sha")"
+refuse "version with v" --version v1.2.3
+refuse "relative keychain" --keychain signing.keychain-db
+refuse "identity with a slash" --identity "X/CN=Y"
+refuse "unknown user" --user no-such-user
+refuse "root as the user" --user root
+refuse "user that looks like an option" --user -u
+refuse "label with a slash" --label ../evil
+refuse "repo with a path" --repo a/b/c
+refuse "two modes" --make-identity --rotate-audit
+fresh
+echo 501 >"$T/ctl/uid"
+run install.sh "${install_args[@]}"
+expect_refused "not root"
+expect_untouched "not root"
 
-# --- --make-identity --dry-run: ten-year code-signing certificate, trusted for codeSign.
-run_script "$deploy/install.sh" --make-identity --identity "Local Signer" --keychain "$keychain" --dry-run
-[ "$status" = 0 ] || fail "dry-run make-identity: exit $status: $out"
-expect_line '^\+ openssl req -x509 .*-days 3650 .*extendedKeyUsage=critical.?,codeSigning' "ten-year code-signing certificate"
-expect_line "^\\+ security create-keychain ${keychain//./\\.}\$" "keychain created at the absolute path with a prompted password"
-expect_line '^\+ security add-trusted-cert -d -r trustRoot -p codeSign ' "certificate trusted for code signing"
-expect_line '^\+ security lock-keychain ' "keychain locked at the end"
-refuse "make-identity with install arguments" --make-identity --identity X --keychain "$keychain" --user "$me" --dry-run
-[ -s "$calls" ] && fail "dry-run make-identity called: $(cat "$calls")"
+# --- --make-identity: a failure part-way removes the half-made keychain, so it can run again.
+fresh
+rm "$keychain"
+touch "$T/ctl/fail-import"
+run install.sh --make-identity --identity "Local Signer" --keychain "$keychain"
+expect_refused "make-identity with a failing import"
+[ ! -e "$keychain" ] || fail "make-identity: half-made keychain left behind"
+rm "$T/ctl/fail-import"
+run install.sh --make-identity --identity "Local Signer" --keychain "$keychain"
+[ "$status" = 0 ] || fail "make-identity after a failure: exit $status: $out"
+called '^openssl req -x509 .*-days 3650 .*extendedKeyUsage=critical,codeSigning' || fail "make-identity: not a ten-year code-signing certificate"
+called '^security add-trusted-cert -d -r trustRoot -p codeSign ' || fail "make-identity: certificate not trusted for code signing"
+called '^security (create|unlock)-keychain .*-p' && fail "make-identity: a keychain password on the command line"
 
-# --- uninstall keeps the configuration and the audit log unless --purge.
-run_script "$deploy/uninstall.sh" --user "$me" --dry-run
-[ "$status" = 0 ] || fail "dry-run uninstall: exit $status: $out"
-expect_line "^\\+ launchctl bootout gui/$uid/io\\.github\\.rossetv\\.icloud-mcp\$" "agent stopped"
-expect_line '^\+ rm -rf /Applications/iCloud\\ MCP\.app$' "app removed"
-grep -qE 'Application\\ Support|Logs/icloud-mcp' <<<"$out" && fail "uninstall without --purge touches the configuration or the log"
-run_script "$deploy/uninstall.sh" --user "$me" --purge --dry-run
-nosappnd="$(line_of 'chflags nosappnd')"
-removed="$(line_of '^\+ rm -rf /Library/Logs/icloud-mcp$')"
-{ [ -n "$nosappnd" ] && [ -n "$removed" ] && [ "$nosappnd" -lt "$removed" ]; } || fail "purge does not clear the append-only flag before removing the log"
-run_script "$deploy/uninstall.sh" --user "$me"
-[ "$status" != 0 ] || fail "uninstall ran without root"
-[ -s "$calls" ] && fail "uninstall called: $(cat "$calls")"
+# --- --rotate-audit moves the log aside, both append-only, and starts a new one for the user.
+fresh
+mkdir -p "$log_dir"
+echo entry >"$log_dir/audit.log"
+run install.sh --rotate-audit --user testowner
+[ "$status" = 0 ] || fail "rotate-audit: exit $status: $out"
+old="$(ls "$log_dir"/audit-*.log 2>/dev/null)"
+[ -n "$old" ] && [ "$(cat "$old")" = entry ] || fail "rotate-audit: old entries not kept"
+[ -f "$log_dir/audit.log" ] && [ ! -s "$log_dir/audit.log" ] || fail "rotate-audit: no new empty log"
+called "^chflags -h sappnd $old\$" || fail "rotate-audit: old log not append-only"
+called "^install -m 0600 -o 4242 -g wheel /dev/null $log_dir/audit\.log\$" || fail "rotate-audit: new log not the user's"
+called "^chflags -h sappnd $log_dir/audit\.log\$" || fail "rotate-audit: new log not append-only"
+called "^launchctl kickstart -k gui/4242/$label\$" || fail "rotate-audit: service not restarted onto the new log"
+fresh
+mkdir -p "$log_dir" "$T/target"
+echo keep >"$T/target/file"
+ln -s "$T/target/file" "$log_dir/audit.log"
+run install.sh --rotate-audit --user testowner
+expect_refused "rotate-audit of a link"
+called '^chflags ' && fail "rotate-audit of a link: changed flags"
+
+# --- uninstall removes the app and the user's agent, and keeps configuration and logs.
+fresh
+mkdir -p "$app" "$config_dir" "$log_dir" "$(dirname "$agent")"
+touch "$agent" "$mac/Library/LaunchAgents/$label.plist"
+run uninstall.sh --user testowner
+[ "$status" = 0 ] || fail "uninstall: exit $status: $out"
+[ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$mac/Library/LaunchAgents/$label.plist" ] || fail "uninstall: app or agent left"
+[ -d "$config_dir" ] && [ -d "$log_dir" ] || fail "uninstall: removed configuration or logs without --purge"
+called "^launchctl bootout gui/4242/$label\$" || fail "uninstall: agent not stopped"
+called '^security ' && fail "uninstall: touched the signing identity without --remove-identity"
+run uninstall.sh --user testowner --purge
+[ ! -e "$config_dir" ] && [ ! -e "$log_dir" ] || fail "uninstall --purge: configuration or logs left"
+called "^chflags -R nosappnd $log_dir\$" || fail "uninstall --purge: append-only flags not cleared"
+run uninstall.sh --user testowner --remove-identity --identity "Local Signer" --keychain "$keychain"
+[ "$status" = 0 ] || fail "uninstall --remove-identity: exit $status: $out"
+called '^security remove-trusted-cert -d ' || fail "uninstall --remove-identity: trust not removed"
+called "^security delete-keychain $keychain\$" || fail "uninstall --remove-identity: keychain not removed"
+grep -q "$keychain" <<<"$out" || fail "uninstall --remove-identity: does not say what it removes"
+fresh
+echo 501 >"$T/ctl/uid"
+mkdir -p "$app"
+run uninstall.sh --user testowner
+expect_refused "uninstall without root"
+[ -d "$app" ] || fail "uninstall without root: removed the app"
 
 # --- the shipped examples parse.
 plutil -lint -s "$deploy/launchagent.plist.example" || fail "launch agent example does not parse"
-plutil -lint -s "$deploy/config.example.json" 2>/dev/null || python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$deploy/config.example.json" || fail "config example does not parse"
+python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$deploy/config.example.json" || fail "config example does not parse"
 
 if command -v shellcheck >/dev/null; then
 	shellcheck "$deploy/install.sh" "$deploy/uninstall.sh" "$0" || fail "shellcheck"
