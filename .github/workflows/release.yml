@@ -40,14 +40,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
+          # No cache: a release is built from a clean slate, not from what earlier runs left.
+          cache: false
 
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z" >&2; exit 1; }
-          # A local tag only, so the build stamps this version; the release job creates the real one.
-          git tag "v$VERSION"
 
       - name: Build the bundle
         env:
