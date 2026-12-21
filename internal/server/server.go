@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -35,6 +34,9 @@ const (
 	// CallMargin lets the MCP handler's own call timeout fire first and write
 	// its answer; a deadline here first would leave Claude an empty reply.
 	CallMargin = 10 * time.Second
+	// BusyWait is how long a request waits for room in the bytes-in-flight bound
+	// before it is told to retry; it must stay well under the read timeout.
+	BusyWait = 5 * time.Second
 )
 
 // AccessChecker verifies a Cloudflare Access assertion and returns the email it names.
@@ -57,8 +59,10 @@ type Options struct {
 
 	Logger *slog.Logger
 
-	now       func() time.Time // tests only
-	failDelay time.Duration    // tests only
+	now        func() time.Time // tests only
+	failDelay  time.Duration    // tests only
+	callMargin time.Duration    // tests only
+	busyWait   time.Duration    // tests only
 }
 
 type emailKey struct{}
@@ -85,6 +89,12 @@ type front struct {
 	refWindow             time.Time
 	refLogged, refSkipped int
 
+	// inFlight is the weight of the request bodies being read or answered; a
+	// request waits when its weight would take it past twice the request limit.
+	flightMu sync.Mutex
+	inFlight int64
+	wake     chan struct{} // closed and replaced each time weight is released
+
 	mu       sync.Mutex
 	tokens   float64
 	refilled time.Time
@@ -105,6 +115,12 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	if opts.now == nil {
 		opts.now = time.Now
 	}
+	if opts.callMargin == 0 {
+		opts.callMargin = CallMargin
+	}
+	if opts.busyWait == 0 {
+		opts.busyWait = BusyWait
+	}
 	if opts.failDelay == 0 {
 		opts.failDelay = failDelay
 	}
@@ -118,6 +134,7 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		tokens:   float64(opts.RequestsPerMinute),
 		refilled: opts.now(),
 		fails:    make(chan struct{}, failSlots),
+		wake:     make(chan struct{}),
 	}, nil
 }
 
@@ -155,7 +172,7 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 type held struct {
 	header http.Header
 	status int
-	body   bytes.Buffer
+	body   []byte
 	limit  int64
 	over   bool
 }
@@ -172,33 +189,62 @@ func (h *held) Write(p []byte) (int, error) {
 	if h.status == 0 {
 		h.status = http.StatusOK
 	}
-	if h.over || int64(h.body.Len()+len(p)) > h.limit {
+	if h.over || int64(len(h.body)+len(p)) > h.limit {
 		h.over = true
 		return len(p), nil
 	}
-	return h.body.Write(p)
+	// append grows a large slice by a quarter, where a bytes.Buffer doubles it.
+	h.body = append(h.body, p...)
+	return len(p), nil
 }
 
-// tooLarge answers a call whose result did not fit, in the shape of the request:
-// a tool result Claude can read, or a JSON-RPC error for any other method.
-func (r *recorder) tooLarge(body []byte) {
+// rpcInfo is all the front keeps of a request body: what it needs to answer in
+// the request's shape and to name the call in the log. Never arguments.
+type rpcInfo struct {
+	id     json.RawMessage
+	method string
+	tool   string
+}
+
+func peekRPC(body []byte) rpcInfo {
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
 	}
 	_ = json.Unmarshal(body, &m)
-	if len(m.ID) == 0 {
-		m.ID = json.RawMessage("null")
+	return rpcInfo{id: m.ID, method: m.Method, tool: m.Params.Name}
+}
+
+// label names the JSON-RPC method, and the tool for a tool call.
+func (i rpcInfo) label() string {
+	out := i.method
+	if i.method == "tools/call" && i.tool != "" {
+		out += " " + i.tool
 	}
-	const text = "result too large; nothing was cut off and delivered"
-	out := map[string]any{"jsonrpc": "2.0", "id": m.ID}
-	if m.Method == "tools/call" {
+	if len(out) > maxLoggedNameLen {
+		out = out[:maxLoggedNameLen]
+	}
+	return out
+}
+
+// answer sends a refusal of a call in the shape of the request: a tool result
+// Claude can read, or a JSON-RPC error for any other method.
+func (r *recorder) answer(i rpcInfo, kind, text string) {
+	id := i.id
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	out := map[string]any{"jsonrpc": "2.0", "id": id}
+	if i.method == "tools/call" {
 		out["result"] = map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": text}}}
 	} else {
 		out["error"] = map[string]any{"code": -32000, "message": text}
 	}
 	b, _ := json.Marshal(out)
-	r.kind = "response_too_large"
+	r.kind = kind
 	r.Header().Set("Content-Type", "application/json")
 	r.WriteHeader(http.StatusOK)
 	_, _ = r.Write(b)
@@ -246,8 +292,28 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	req.Body = http.MaxBytesReader(rec, req.Body, f.opts.MaxRequestBytes)
-	body, err := io.ReadAll(req.Body)
+	limit := f.opts.MaxRequestBytes
+	if req.ContentLength > limit {
+		rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	// A known length is charged as it is; an unknown one is charged in full
+	// until it has been read. An empty body costs nothing.
+	weight := req.ContentLength
+	if weight < 0 {
+		weight = limit
+	}
+	if weight > 0 {
+		if !f.acquire(req.Context(), weight) {
+			rec.Header().Set("Retry-After", strconv.Itoa(max(1, int((f.opts.busyWait+time.Second-1)/time.Second))))
+			rec.refuse(http.StatusServiceUnavailable, "busy")
+			return
+		}
+		defer func() { f.release(weight) }()
+	}
+
+	req.Body = http.MaxBytesReader(rec, req.Body, limit)
+	body, err := readBody(req.Body, req.ContentLength, limit)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		var ne net.Error
@@ -261,20 +327,102 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	rpc = peekRPC(body)
+	if real := int64(len(body)); real < weight {
+		f.release(weight - real)
+		weight = real
+	}
+	info := peekRPC(body)
+	rpc = info.label()
+	req.Body = &sliceBody{b: body}
 
-	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+CallMargin)
+	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+f.opts.callMargin)
 	defer cancel()
 	h := &held{header: http.Header{}, limit: f.opts.MaxResponseBytes}
 	f.mcp.ServeHTTP(h, req.WithContext(ctx))
-	if h.over {
-		rec.tooLarge(body)
+	switch {
+	case h.over:
+		rec.answer(info, "response_too_large", "result too large; nothing was cut off and delivered")
+		return
+	case ctx.Err() != nil && len(h.body) == 0 && h.status <= http.StatusOK:
+		if req.Context().Err() != nil {
+			// The caller hung up; there is nobody to answer.
+			rec.kind = "client_gone"
+			return
+		}
+		// The work outlived even the margin and nothing was said; the work may have been done.
+		rec.answer(info, "timeout", "timed out; check whether it was done before trying again")
 		return
 	}
 	maps.Copy(rec.Header(), h.header)
 	rec.WriteHeader(max(h.status, http.StatusOK))
-	_, _ = rec.Write(h.body.Bytes())
+	_, _ = rec.Write(h.body)
+}
+
+// sliceBody serves a request body from memory and lets go of the bytes once
+// they have all been read, so a long call does not keep them alive.
+type sliceBody struct{ b []byte }
+
+func (s *sliceBody) Read(p []byte) (int, error) {
+	if len(s.b) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.b)
+	s.b = s.b[n:]
+	if len(s.b) == 0 {
+		s.b = nil
+	}
+	return n, nil
+}
+
+func (s *sliceBody) Close() error { s.b = nil; return nil }
+
+// readBody reads the whole body. With a known length it fills one buffer of
+// that size, where io.ReadAll would double its way up and leave a copy behind.
+func readBody(r io.Reader, length, limit int64) ([]byte, error) {
+	if length <= 0 || length > limit {
+		return io.ReadAll(r)
+	}
+	buf := make([]byte, length)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return buf, nil
+}
+
+// acquire waits until weight fits in the bytes-in-flight bound, or ctx ends, or
+// the busy wait runs out: a wait must end well inside the read timeout.
+// The bound is by bytes, so a small request waits only while it is full.
+func (f *front) acquire(ctx context.Context, weight int64) bool {
+	wait := time.NewTimer(f.opts.busyWait)
+	defer wait.Stop()
+	for {
+		f.flightMu.Lock()
+		if f.inFlight+weight <= 2*f.opts.MaxRequestBytes {
+			f.inFlight += weight
+			f.flightMu.Unlock()
+			return true
+		}
+		wake := f.wake
+		f.flightMu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return false
+		case <-wait.C:
+			return false
+		}
+	}
+}
+
+func (f *front) release(weight int64) {
+	f.flightMu.Lock()
+	f.inFlight -= weight
+	close(f.wake)
+	f.wake = make(chan struct{})
+	f.flightMu.Unlock()
 }
 
 // quietKinds are refusals any local process can cause before it signs in; only a
@@ -429,25 +577,4 @@ func (f *front) slow(ctx context.Context) {
 func equal(a, b []byte) bool {
 	ha, hb := sha256.Sum256(a), sha256.Sum256(b)
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
-}
-
-// peekRPC names the JSON-RPC method, and the tool for a tool call; never arguments.
-func peekRPC(body []byte) string {
-	var m struct {
-		Method string `json:"method"`
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
-	}
-	if json.Unmarshal(body, &m) != nil {
-		return ""
-	}
-	out := m.Method
-	if m.Method == "tools/call" && m.Params.Name != "" {
-		out += " " + m.Params.Name
-	}
-	if len(out) > maxLoggedNameLen {
-		out = out[:maxLoggedNameLen]
-	}
-	return out
 }

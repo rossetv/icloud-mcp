@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -591,5 +592,261 @@ func TestCutOffFloodWritesOnlyAFewLogLines(t *testing.T) {
 	wg.Wait()
 	if got > 2*refusedLogsPerSecond {
 		t.Errorf("%d cut-off requests wrote %d log lines", extra, got)
+	}
+}
+
+func TestACallThatOutlivesTheMarginIsNotAnEmptyAnswer(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.CallTimeout, o.callMargin = 10*time.Millisecond, 10*time.Millisecond })
+	e.reply = func(http.ResponseWriter) { time.Sleep(60 * time.Millisecond) }
+	r := rpcReq(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"x"}}`)
+	w := e.do(r)
+	var resp struct {
+		ID     int `json:"id"`
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("status %d, body %q: %v", w.Code, w.Body, err)
+	}
+	if resp.ID != 7 || !resp.Result.IsError || !strings.Contains(resp.Result.Content[0].Text, "check whether it was done") {
+		t.Fatalf("body %q", w.Body)
+	}
+
+	e.reply = func(http.ResponseWriter) { time.Sleep(60 * time.Millisecond) }
+	w = e.do(rpcReq(`{"jsonrpc":"2.0","id":8,"method":"ping"}`))
+	if !strings.Contains(w.Body.String(), `"error"`) {
+		t.Fatalf("body %q", w.Body)
+	}
+}
+
+func rpcReq(body string) *http.Request {
+	r := httptest.NewRequest("POST", "http://"+host+"/mcp", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+goodToken)
+	return r
+}
+
+func bigReq(size int) *http.Request {
+	r := httptest.NewRequest("POST", "http://"+host+"/mcp", bytes.NewReader(bytes.Repeat([]byte(" "), size)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+goodToken)
+	return r
+}
+
+func TestLargeRequestsInFlightAreBounded(t *testing.T) {
+	release := make(chan struct{})
+	var started atomic.Int32
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.RequestsPerMinute = 600 })
+	e.h.(*front).mcp = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started.Add(1)
+		<-release
+	})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.do(bigReq(1000)) }()
+	}
+	waitFor(t, func() bool { return started.Load() == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if n := started.Load(); n != 2 {
+		t.Fatalf("%d large requests running, want 2", n)
+	}
+	// The bound is by bytes: with it full, even a small request waits its turn.
+	small := make(chan struct{})
+	go func() { e.do(bigReq(10)); close(small) }()
+	time.Sleep(50 * time.Millisecond)
+	if n := started.Load(); n != 2 {
+		t.Fatalf("%d requests running with the bound full, want 2", n)
+	}
+	close(release)
+	wg.Wait()
+	<-small
+	if n := started.Load(); n != 4 {
+		t.Fatalf("%d requests ran, want 4", n)
+	}
+}
+
+func TestASmallRequestRunsBesideALargeOneWhileTheBoundHasRoom(t *testing.T) {
+	release := make(chan struct{})
+	var started atomic.Int32
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.RequestsPerMinute = 600 })
+	e.h.(*front).mcp = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started.Add(1)
+		<-release
+	})
+	// 990 held leaves room for one large request, then for a small one only
+	// if the small one is charged its real size and not the limit.
+	e.h.(*front).acquire(context.Background(), 990)
+	var wg sync.WaitGroup
+	for i, size := range []int{1000, 10} {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.do(bigReq(size)) }()
+		waitFor(t, func() bool { return started.Load() == int32(i+1) })
+	}
+	close(release)
+	wg.Wait()
+}
+
+func TestAWaitingRequestIsAnsweredBusyBeforeTheReadTimeout(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = 20 * time.Millisecond })
+	e.h.(*front).acquire(context.Background(), 2000)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- e.do(bigReq(1000)) }()
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a waiting request was not answered busy")
+	}
+	if w.Code != http.StatusServiceUnavailable || e.calls != 0 || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("code %d, calls %d, retry-after %q", w.Code, e.calls, w.Header().Get("Retry-After"))
+	}
+	if !strings.Contains(e.logs.String(), "outcome=busy") {
+		t.Fatalf("logs %q", e.logs)
+	}
+}
+
+func TestWeightFollowsTheRealSizeOfTheBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		length int64
+		body   string
+		want   int64
+	}{
+		"empty body":   {0, "", 0},
+		"chunked body": {-1, strings.Repeat(" ", 10), 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000 })
+			f := e.h.(*front)
+			var held int64 = -2
+			f.mcp = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				f.flightMu.Lock()
+				held = f.inFlight
+				f.flightMu.Unlock()
+			})
+			w := e.do(req(func(r *http.Request) {
+				r.Body = io.NopCloser(strings.NewReader(tc.body))
+				r.ContentLength = tc.length
+			}))
+			if w.Code != http.StatusOK || held != tc.want {
+				t.Fatalf("code %d, %d bytes held during the call, want %d", w.Code, held, tc.want)
+			}
+			if f.inFlight != 0 {
+				t.Fatalf("%d bytes still held after the call", f.inFlight)
+			}
+		})
+	}
+}
+
+func TestAnEmptyBodyIsNotHeldUpByAFullBound(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Second })
+	e.h.(*front).acquire(context.Background(), 2000)
+	w := e.do(req(func(r *http.Request) { r.Body = http.NoBody; r.ContentLength = 0 }))
+	if w.Code != http.StatusOK {
+		t.Fatalf("code %d", w.Code)
+	}
+}
+
+func TestARequestOverTheLimitIsRefusedAtOnce(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Second })
+	e.h.(*front).acquire(context.Background(), 2000)
+	w := e.do(bigReq(1001))
+	if w.Code != http.StatusRequestEntityTooLarge || e.calls != 0 {
+		t.Fatalf("code %d, calls %d", w.Code, e.calls)
+	}
+	if f := e.h.(*front); f.inFlight != 2000 {
+		t.Fatalf("in flight %d", f.inFlight)
+	}
+}
+
+// genBody makes n bytes as they are read, holding none of them.
+type genBody struct{ n int }
+
+func (g *genBody) Read(p []byte) (int, error) {
+	if g.n == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), g.n)
+	clear(p[:n])
+	g.n -= n
+	return n, nil
+}
+
+func TestTheBodyBufferIsCollectableWhileTheCallRuns(t *testing.T) {
+	const size = 16 << 20
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 2 * size; o.RequestsPerMinute = 600 })
+	var heap uint64
+	e.h.(*front).mcp = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		heap = m.HeapAlloc
+	})
+	w := e.do(req(func(r *http.Request) { r.Body = io.NopCloser(&genBody{size}); r.ContentLength = size }))
+	if w.Code != http.StatusOK || heap == 0 {
+		t.Fatalf("code %d", w.Code)
+	}
+	if heap > size/2 {
+		t.Fatalf("%d bytes of heap live after the body was read, the %d byte buffer is still held", heap, size)
+	}
+}
+
+func TestAClientThatHangsUpIsNotAnsweredAsATimeout(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	e.h.(*front).mcp = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	})
+	w := e.do(req(nil).WithContext(ctx))
+	if strings.Contains(w.Body.String(), "check whether it was done") || strings.Contains(e.logs.String(), "outcome=timeout") {
+		t.Fatalf("body %q, logs %q", w.Body, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), "outcome=client_gone") {
+		t.Fatalf("logs %q", e.logs)
+	}
+}
+
+func TestAWaitingRequestGivesUpWhenItsContextEnds(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000 })
+	f := e.h.(*front)
+	f.acquire(context.Background(), 2000)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	w := e.do(bigReq(1000).WithContext(ctx))
+	if w.Code != http.StatusServiceUnavailable || e.calls != 0 {
+		t.Fatalf("code %d, calls %d", w.Code, e.calls)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("condition not reached")
+}
+
+func BenchmarkLargeBody(b *testing.B) {
+	e := &env{logs: &bytes.Buffer{}, clk: &clock{time.Now()}}
+	o := baseOpts(e.logs, e.clk)
+	o.MaxRequestBytes, o.RequestsPerMinute = 64<<20, 1_000_000
+	h, _ := New(o, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	payload := bytes.Repeat([]byte(" "), 40<<20)
+	b.ReportAllocs()
+	for b.Loop() {
+		r := httptest.NewRequest("POST", "http://"+host+"/mcp", bytes.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+goodToken)
+		h.ServeHTTP(httptest.NewRecorder(), r)
 	}
 }

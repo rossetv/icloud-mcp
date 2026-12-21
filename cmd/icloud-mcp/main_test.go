@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -326,5 +327,27 @@ func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("serve after cancel = %v", err)
+	}
+}
+
+func TestSetMemoryLimit(t *testing.T) {
+	prev := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(prev) })
+
+	debug.SetMemoryLimit(1 << 40)
+	setMemoryLimit(func(string) (string, bool) { return "512MiB", true })
+	if got := debug.SetMemoryLimit(-1); got != 1<<40 {
+		t.Errorf("limit with GOMEMLIMIT set = %d, want it left alone", got)
+	}
+
+	setMemoryLimit(func(string) (string, bool) { return "", false })
+	if got := debug.SetMemoryLimit(-1); got != defaultMemoryLimit {
+		t.Errorf("limit with GOMEMLIMIT unset = %d, want %d", got, defaultMemoryLimit)
+	}
+
+	debug.SetMemoryLimit(1 << 40)
+	setMemoryLimit(func(string) (string, bool) { return "", true })
+	if got := debug.SetMemoryLimit(-1); got != defaultMemoryLimit {
+		t.Errorf("limit with GOMEMLIMIT empty = %d, want %d", got, defaultMemoryLimit)
 	}
 }

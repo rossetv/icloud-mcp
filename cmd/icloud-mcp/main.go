@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
@@ -47,6 +48,20 @@ func parseArgs(args []string) (command, error) {
 	return command{name}, nil
 }
 
+// defaultMemoryLimit is the soft heap limit used when GOMEMLIMIT is unset: the
+// server shares a small machine, and a large call would otherwise leave its
+// garbage near twice the live heap. It is soft, so bigger calls still finish.
+const defaultMemoryLimit = 256 << 20
+
+// setMemoryLimit applies defaultMemoryLimit unless GOMEMLIMIT is set to a value,
+// in which case the runtime has already applied the operator's. An empty value
+// counts as unset, as the runtime treats it.
+func setMemoryLimit(lookupEnv func(string) (string, bool)) {
+	if v, ok := lookupEnv("GOMEMLIMIT"); !ok || v == "" {
+		debug.SetMemoryLimit(defaultMemoryLimit)
+	}
+}
+
 func main() {
 	cmd, err := parseArgs(os.Args[1:])
 	if err != nil {
@@ -59,6 +74,7 @@ func main() {
 		return
 	}
 
+	setMemoryLimit(os.LookupEnv)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	code := 0
 	// AppleScript needs the main thread's run loop, so the work runs beside it.
