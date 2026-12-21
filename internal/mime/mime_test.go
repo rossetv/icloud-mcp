@@ -272,12 +272,21 @@ func FuzzParse(f *testing.F) {
 }
 
 func TestNestedLinksStayLinear(t *testing.T) {
-	const n = 200_000
-	src := strings.Repeat(`<a href="https://example.com/x">word `, n) + strings.Repeat(`</a>`, n)
-	start := time.Now()
-	HTMLToText(strings.NewReader(src), 1<<30)
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("took %v", d)
+	// Time for 4x the links is compared with time for 1x, so machine load cancels out:
+	// linear work gives about 4, quadratic about 16.
+	best := func(n int) time.Duration {
+		src := strings.Repeat(`<a href="https://example.com/x">word `, n) + strings.Repeat(`</a>`, n)
+		lowest := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			HTMLToText(strings.NewReader(src), 1<<30)
+			lowest = min(lowest, time.Since(start))
+		}
+		return lowest
+	}
+	small, large := best(20_000), best(80_000)
+	if large > 8*small {
+		t.Fatalf("4x the links took %v against %v", large, small)
 	}
 }
 
