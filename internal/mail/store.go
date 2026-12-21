@@ -113,6 +113,53 @@ func (s *Store) Mailboxes(ctx context.Context) ([]Mailbox, error) {
 	return out, rows.Err()
 }
 
+// Lookup reads a message's row from the database alone: its mailbox, sender and
+// recipients. It never opens the message file, so it costs the same for a message
+// of any size. ErrNotFound means the database has no such message.
+func (s *Store) Lookup(ctx context.Context, id int64) (Summary, error) {
+	sum, err := s.summary(ctx, id)
+	if err != nil {
+		return Summary{}, err
+	}
+	if sum.To, err = s.recipients(ctx, id, 100); err != nil {
+		return Summary{}, err
+	}
+	return sum, nil
+}
+
+// RecipientCount counts a message's To and Cc rows, however many there are.
+// Bcc is left out: it is not stored where it can be read.
+func (s *Store) RecipientCount(ctx context.Context, id int64) (int, error) {
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM recipients WHERE message = ?1 AND type IN (0, 1)`, id)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var n int64
+	if rows.Next() {
+		if err := rows.Scan(&n); err != nil {
+			return 0, err
+		}
+	}
+	return int(n), rows.Err()
+}
+
+// NewestID is the highest message row id in the database, 0 when it holds none.
+func (s *Store) NewestID(ctx context.Context) (int64, error) {
+	rows, err := s.db.Query(ctx, `SELECT COALESCE(MAX(ROWID), 0) FROM messages`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var id int64
+	if rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+	}
+	return id, rows.Err()
+}
+
 func isLocalURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && strings.EqualFold(u.Scheme, "local")

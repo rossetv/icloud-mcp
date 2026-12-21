@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -334,7 +335,11 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	if err != nil {
 		return nil, mime.Part{}, ErrNotDownloaded
 	}
-	msg, err := parseEMLX(path)
+	raw, err := readEMLX(path)
+	if err != nil {
+		return nil, mime.Part{}, err
+	}
+	msg, err := mime.Parse(bytes.NewReader(raw), mime.Limits{})
 	if err != nil {
 		return nil, mime.Part{}, err
 	}
@@ -351,10 +356,6 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 		}
 	}
 	if data == nil {
-		raw, err := readEMLX(path)
-		if err != nil {
-			return nil, mime.Part{}, err
-		}
 		data, _, err = mime.Attachment(raw, part.Index, mime.Limits{})
 		if errors.Is(err, mime.ErrMissing) {
 			data = nil
@@ -421,10 +422,20 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		return Page{}, nil
 	}
 	var after, since int64
+	var floor time.Time // the marker time that reproduces this query's lower bound
 	if ok {
 		after = pos.ID
+		// Mail gives a moved message a new row id but keeps its date, so an old
+		// message that was only moved is not new. The window is a whole day because
+		// an account that syncs late gives its older mail higher row ids: a message
+		// moved within a day may be reported again, but real mail is never hidden.
+		floor = pos.Time
+		if !floor.IsZero() {
+			since = floor.Add(-newSinceAge).Unix()
+		}
 	} else {
-		since = s.now().Add(-newSinceAge).Unix()
+		floor = s.now()
+		since = floor.Add(-newSinceAge).Unix()
 	}
 	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1, idList(skipped))
 	if err != nil {
@@ -441,7 +452,13 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 			return Page{}, err
 		}
 		last := items[len(items)-1]
-		if err := markers.Set(markerName, marker.Position{Time: last.Date, ID: last.ID}); err != nil {
+		// With more to come, the time stays put so the next page's window still
+		// reaches every message this one left behind.
+		next := marker.Position{Time: last.Date, ID: last.ID}
+		if page.More {
+			next.Time = floor
+		}
+		if err := markers.Set(markerName, next); err != nil {
 			return Page{}, err
 		}
 	}
