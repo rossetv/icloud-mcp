@@ -453,6 +453,18 @@ func TestRefusedRequestsLogAFewLinesASecondAndThenASummary(t *testing.T) {
 	}
 }
 
+func TestHeldBackRefusalsAreReportedWhenAnyLaterRequestArrives(t *testing.T) {
+	e := newEnv(t, nil)
+	for range 50 {
+		e.do(req(func(r *http.Request) { r.URL.Path = "/other" }))
+	}
+	e.clk.t = e.clk.t.Add(2 * time.Second)
+	e.do(req(nil))
+	if !strings.Contains(e.logs.String(), "suppressed=45") {
+		t.Fatalf("no summary:\n%s", e.logs)
+	}
+}
+
 func TestPanicRecovered(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reply = func(http.ResponseWriter) { panic(errors.New("boom with SECRETSTACK")) }

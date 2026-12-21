@@ -213,6 +213,7 @@ func (r *recorder) refuse(code int, kind string) {
 
 func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	start := f.opts.now()
+	f.flushRefused()
 	rec := &recorder{ResponseWriter: w, kind: "ok"}
 	rec.Header().Set("Cache-Control", "no-store")
 	var rpc string
@@ -282,25 +283,37 @@ var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "ga
 
 const refusedLogsPerSecond = 5
 
-// mayLogRefused counts a refused request and says whether its line may be
-// written. When a new second starts, the ones held back in the last are
-// reported in one line.
+// mayLogRefused counts a refused request and says whether its line may be written.
 func (f *front) mayLogRefused() bool {
 	f.refMu.Lock()
 	defer f.refMu.Unlock()
-	now := f.opts.now()
-	if now.Sub(f.refWindow) >= time.Second {
-		if f.refSkipped > 0 {
-			f.log.Warn("refused requests not logged", "suppressed", f.refSkipped)
-		}
-		f.refWindow, f.refLogged, f.refSkipped = now, 0, 0
-	}
+	f.rollRefused()
 	if f.refLogged < refusedLogsPerSecond {
 		f.refLogged++
 		return true
 	}
 	f.refSkipped++
 	return false
+}
+
+// rollRefused starts a new second when the last one is over, and reports the
+// refusals held back in it in one line. Called under refMu.
+func (f *front) rollRefused() {
+	now := f.opts.now()
+	if now.Sub(f.refWindow) < time.Second {
+		return
+	}
+	if f.refSkipped > 0 {
+		f.log.Warn("refused requests not logged", "suppressed", f.refSkipped)
+	}
+	f.refWindow, f.refLogged, f.refSkipped = now, 0, 0
+}
+
+// flushRefused reports held-back refusals when any request arrives after the window.
+func (f *front) flushRefused() {
+	f.refMu.Lock()
+	defer f.refMu.Unlock()
+	f.rollRefused()
 }
 
 // check runs every refusal in order and reports whether the request may proceed.
