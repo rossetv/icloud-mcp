@@ -513,20 +513,16 @@ func (d *Drive) Delete(ctx context.Context, p string) (Deleted, error) {
 	if fi.Mode()&fs.ModeSymlink != 0 {
 		return Deleted{}, errLinks
 	}
-	dest, err := d.trashFenced(t)
+	dest, err := d.trashFenced(t, fi)
 	if err != nil {
 		return Deleted{}, err
 	}
 	return Deleted{Path: t.show(t.rel), Folder: fi.IsDir(), TrashedTo: dest}, nil
 }
 
-// trashFenced trashes t only while it is still the same file it was a moment ago and sits inside its root.
-func (d *Drive) trashFenced(t target) (string, error) {
+// trashFenced trashes t only while it is still the file that was checked (want) and sits inside its root.
+func (d *Drive) trashFenced(t target, want fs.FileInfo) (string, error) {
 	rootPath, _, err := openPath(t.root, ".")
-	if err != nil {
-		return "", mapErr(err)
-	}
-	want, err := t.root.Lstat(t.rel)
 	if err != nil {
 		return "", mapErr(err)
 	}
@@ -538,6 +534,7 @@ func (d *Drive) trashFenced(t target) (string, error) {
 	if !sameFile(want, opened) || !strings.HasPrefix(got, rootPath+"/") {
 		return "", errChanged
 	}
+	// Trashing by path after the check leaves a small race that NSFileManager cannot close.
 	return d.trash(got)
 }
 

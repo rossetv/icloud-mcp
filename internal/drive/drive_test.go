@@ -343,7 +343,8 @@ func TestTrashRefusesAFolderSwappedForALink(t *testing.T) {
 	write(t, filepath.Join(e.base, "b", "f.txt"), "other")
 	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
 	// Built by hand: the swap happens after resolve has checked the path.
-	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "out/f.txt"}); err == nil {
+	want, _ := os.Lstat(filepath.Join(outside, "f.txt"))
+	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "out/f.txt"}, want); err == nil {
 		t.Error("trashed a file outside the root")
 	}
 	if len(e.trashed) != 0 {
@@ -355,7 +356,8 @@ func TestTrashFollowsALinkThatStaysInsideTheRoot(t *testing.T) {
 	e := newEnv(t, false)
 	write(t, filepath.Join(e.base, "b", "f.txt"), "x")
 	_ = os.Symlink("b", filepath.Join(e.base, "in"))
-	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "in/f.txt"}); err != nil {
+	want, _ := os.Lstat(filepath.Join(e.base, "b", "f.txt"))
+	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "in/f.txt"}, want); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.trashed) != 1 || filepath.Base(e.trashed[0]) != "f.txt" {
