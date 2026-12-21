@@ -39,6 +39,8 @@ const (
 var (
 	ErrLocked = errors.New("This note is locked; it can't be read.") //nolint:staticcheck // shown to the user as a sentence
 	ErrRich   = errors.New("this note has attachments, checklists, tables or drawings that a change would lose")
+	// ErrNoCopy means the old version could not be kept, so the note was not changed.
+	ErrNoCopy = errors.New("the old version of the note could not be kept, so nothing was changed")
 	errShape  = errors.New("unexpected answer from Notes")
 )
 
@@ -195,17 +197,27 @@ func (c *Client) Create(ctx context.Context, folderID, title, body string) (Note
 	return toNote(m), nil
 }
 
-// Update rewrites a note's title and/or body; a nil argument keeps that part.
-func (c *Client) Update(ctx context.Context, id string, title, body *string) (Note, error) {
+// Updated is a changed note and where its old version went. A copy of the old
+// version is made first and moved to Recently Deleted; CopyLeft means that move
+// failed and the copy, named CopyName, is still in the note's folder.
+type Updated struct {
+	Note
+	CopyName string
+	CopyLeft bool
+}
+
+// Update rewrites a note's title and/or body; a nil argument keeps that part. The
+// old version is kept in Recently Deleted first, and without that nothing changes.
+func (c *Client) Update(ctx context.Context, id string, title, body *string) (Updated, error) {
 	m, err := c.get(ctx, "readNote", id)
 	if err != nil {
-		return Note{}, err
+		return Updated{}, err
 	}
 	if boolean(m, "islocked") {
-		return Note{}, ErrLocked
+		return Updated{}, ErrLocked
 	}
 	if isRich(str(m, "body"), len(strs(m, "files"))) {
-		return Note{}, ErrRich
+		return Updated{}, ErrRich
 	}
 	curTitle, curBody, _ := strings.Cut(mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), "\n")
 	if title == nil {
@@ -215,12 +227,24 @@ func (c *Client) Update(ctx context.Context, id string, title, body *string) (No
 		curBody = strings.TrimLeft(curBody, "\n")
 		body = &curBody
 	}
+	out := Updated{CopyName: previousVersionPrefix + oneLine(str(m, "nname"))}
+	oldBody := str(m, "body")
+	kept, err := c.get(ctx, "copyNote", id, "<div><h1>"+html.EscapeString(out.CopyName)+"</h1></div>"+oldBody)
+	if err != nil {
+		return Updated{}, fmt.Errorf("%w: %w", ErrNoCopy, err)
+	}
+	if _, err := c.get(ctx, "deleteNote", str(kept, "nid")); err != nil {
+		out.CopyLeft = true
+	}
 	m, err = c.get(ctx, "updateNote", id, textToHTML(*title, *body))
 	if err != nil {
-		return Note{}, err
+		return Updated{}, err
 	}
-	return toNote(m), nil
+	out.Note = toNote(m)
+	return out, nil
 }
+
+const previousVersionPrefix = "Previous version of "
 
 func (c *Client) Delete(ctx context.Context, id string) (Deleted, error) {
 	m, err := c.get(ctx, "deleteNote", id)

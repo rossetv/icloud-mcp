@@ -15,7 +15,7 @@ type NoteStore interface {
 	Find(ctx context.Context, text, folderID string, limit int) (notes.Found, error)
 	Read(ctx context.Context, id string) (notes.Content, error)
 	Create(ctx context.Context, folderID, title, body string) (notes.Note, error)
-	Update(ctx context.Context, id string, title, body *string) (notes.Note, error)
+	Update(ctx context.Context, id string, title, body *string) (notes.Updated, error)
 	Delete(ctx context.Context, id string) (notes.Deleted, error)
 }
 
@@ -90,7 +90,10 @@ type noteChangeIn struct {
 
 func (in noteChangeIn) AuditTargets() []string { return []string{in.ID} }
 
-type noteChangeOut struct{ noteInfo }
+type noteChangeOut struct {
+	noteInfo
+	OldVersion string `json:"old_version"`
+}
 
 func (o noteChangeOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.ID}} }
 
@@ -186,7 +189,8 @@ func NoteTools(n NoteStore) Register {
 
 		Destructive(ts, Tool{
 			Name: "notes_change",
-			Description: "Replace a note's title and/or text with new plain text. The old text is overwritten and cannot be restored by this server. " +
+			Description: "Replace a note's title and/or text with new plain text. The old version is first copied to a note named \"Previous version of ...\" and that copy is moved to Recently Deleted, " +
+				"where the owner can restore it in the Notes app; if it cannot be kept, nothing is changed. " +
 				"Refused for locked notes and for notes with attachments, checklists, tables or drawings, which a change would lose.",
 		}, func(ctx context.Context, in noteChangeIn) (noteChangeOut, error) {
 			switch {
@@ -203,7 +207,11 @@ func NoteTools(n NoteStore) Register {
 			if err != nil {
 				return noteChangeOut{}, err
 			}
-			return noteChangeOut{toNoteInfo(changed)}, nil
+			old := "the old version is in Recently Deleted in the Notes app, named \"" + changed.CopyName + "\""
+			if changed.CopyLeft {
+				old = "the old version could not be moved to Recently Deleted: it is a note named \"" + changed.CopyName + "\" in the same folder"
+			}
+			return noteChangeOut{toNoteInfo(changed.Note), old}, nil
 		})
 
 		Destructive(ts, Tool{
@@ -233,4 +241,5 @@ func needNoteID(id string) error {
 var noteErrors = []plainError{
 	{notes.ErrLocked, "That note is locked."},
 	{notes.ErrRich, "this note has attachments, checklists, tables or drawings that a change would lose"},
+	{notes.ErrNoCopy, "the old version of the note could not be kept, so nothing was changed"},
 }

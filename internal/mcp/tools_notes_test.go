@@ -16,6 +16,8 @@ type fakeNotes struct {
 	found   notes.Found
 	content notes.Content
 	err     error
+	// copyLeft makes Update say the old version's copy stayed in the folder.
+	copyLeft bool
 
 	calls  []string
 	text   string
@@ -48,10 +50,10 @@ func (f *fakeNotes) Create(_ context.Context, folderID, title, body string) (not
 	return notes.Note{ID: "n-new", Name: title, Folder: "Notes"}, f.err
 }
 
-func (f *fakeNotes) Update(_ context.Context, id string, title, body *string) (notes.Note, error) {
+func (f *fakeNotes) Update(_ context.Context, id string, title, body *string) (notes.Updated, error) {
 	f.calls = append(f.calls, "update")
 	f.title, f.body = title, body
-	return notes.Note{ID: id, Name: "Changed", Folder: "Notes"}, f.err
+	return notes.Updated{Note: notes.Note{ID: id, Name: "Changed", Folder: "Notes"}, CopyName: "Previous version of Plan", CopyLeft: f.copyLeft}, f.err
 }
 
 func (f *fakeNotes) Delete(context.Context, string) (notes.Deleted, error) {
@@ -196,6 +198,26 @@ func TestNotesChangeKeepsWhatWasNotGivenAndIsAudited(t *testing.T) {
 	got := a.all()
 	if e := got[len(got)-1]; e.Tool != "notes_change" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n1" {
 		t.Errorf("audit %+v", e)
+	}
+}
+
+func TestNotesChangeSaysWhereTheOldVersionIs(t *testing.T) {
+	_, call := noteHandler(t, &fakeNotes{})
+	r := call("notes_change", map[string]any{"id": "n1", "body": "new"})
+	s := string(r.StructuredContent)
+	if r.IsError || !strings.Contains(s, "in Recently Deleted") || !strings.Contains(s, "Previous version of Plan") {
+		t.Fatalf("result %s", s)
+	}
+	_, call = noteHandler(t, &fakeNotes{copyLeft: true})
+	r = call("notes_change", map[string]any{"id": "n1", "body": "new"})
+	s = string(r.StructuredContent)
+	if r.IsError || !strings.Contains(s, "could not be moved to Recently Deleted") || !strings.Contains(s, "same folder") || !strings.Contains(s, "Previous version of Plan") {
+		t.Fatalf("result %s", s)
+	}
+	for _, tool := range listTools(t, NoteTools(&fakeNotes{})) {
+		if tool.Name == "notes_change" && !strings.Contains(tool.Description, "Recently Deleted") {
+			t.Errorf("description %q", tool.Description)
+		}
 	}
 }
 

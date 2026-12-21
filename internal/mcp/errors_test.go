@@ -45,6 +45,7 @@ var sentinelWords = map[string]map[error]string{
 	"notes": {
 		notes.ErrLocked: "That note is locked.",
 		notes.ErrRich:   "this note has attachments, checklists, tables or drawings that a change would lose",
+		notes.ErrNoCopy: "the old version of the note could not be kept, so nothing was changed",
 	},
 	"drive": {
 		drive.ErrLinks:        "links aren't followed",

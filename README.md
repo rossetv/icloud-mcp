@@ -24,7 +24,8 @@ whenever it is asked. Scheduling that is up to you, in Claude.
 The right-hand column is marked destructive to Claude, so its connector settings can hold those tools back
 for your approval. The `delete` tools in Calendars, Reminders and Contacts are permanent. The `move_to_trash` tools in Mail,
 Notes and Drive put the item in the Trash or Recently Deleted, where you can restore it. `drive_replace_file`
-moves the old file to the Trash before the new one takes its place. Nothing here
+moves the old file to the Trash before the new one takes its place, and `notes_change` leaves the old
+text in Recently Deleted as "Previous version of ...". Nothing here
 erases mail for good; do that in the Mail app.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes

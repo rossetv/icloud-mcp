@@ -107,6 +107,18 @@ on updateNote(nid, html)
 	end timeout
 end updateNote
 
+-- A new note in the same folder as note nid, for keeping its old version.
+on copyNote(nid, html)
+	with timeout of 60 seconds
+		tell application "Notes"
+			set n to first note whose id is nid
+			set c to container of n
+			set k to make new note at c with properties {body:html}
+			return {nid:(id of k), nname:(name of k), fname:(my containerName(k))}
+		end tell
+	end timeout
+end copyNote
+
 on deleteNote(nid)
 	with timeout of 60 seconds
 		tell application "Notes"

@@ -204,7 +204,9 @@ func TestIsRich(t *testing.T) {
 
 func noteReply(html string, locked bool, files ...any) map[string]func([]any) (any, error) {
 	return map[string]func([]any) (any, error){
-		"readNote": ret(map[string]any{"nid": "1", "nname": "T", "fname": "Notes", "islocked": locked, "body": html, "files": files}),
+		"readNote":   ret(map[string]any{"nid": "1", "nname": "T", "fname": "Notes", "islocked": locked, "body": html, "files": files}),
+		"copyNote":   ret(map[string]any{"nid": "copy1", "nname": "Previous version of T", "fname": "Notes"}),
+		"deleteNote": ret(map[string]any{"nname": "Previous version of T", "fname": "Notes"}),
 		"updateNote": func([]any) (any, error) {
 			return map[string]any{"nid": "1", "nname": "T2", "fname": "Notes"}, nil
 		},
@@ -244,9 +246,51 @@ func TestUpdate(t *testing.T) {
 		if _, err := New(f).Update(context.Background(), "1", str("New"), nil); err != nil {
 			t.Fatal(err)
 		}
-		got := f.calls[1]
+		got := f.calls[len(f.calls)-1]
 		if got.handler != "updateNote" || got.args[0] != "1" || got.args[1] != "<div><h1>New</h1></div><div>old body</div>" {
 			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("keeps the old version in Recently Deleted before overwriting", func(t *testing.T) {
+		f := &fake{reply: noteReply("<div><h1>Old</h1></div><div>old body</div>", false)}
+		got, err := New(f).Update(context.Background(), hostile, str("New"), nil)
+		if err != nil || got.CopyLeft || got.CopyName != "Previous version of T" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+		var order []string
+		for _, c := range f.calls {
+			order = append(order, c.handler)
+		}
+		if !slices.Equal(order, []string{"readNote", "copyNote", "deleteNote", "updateNote"}) {
+			t.Fatalf("calls %v", order)
+		}
+		cp := f.calls[1]
+		if cp.args[0] != hostile || cp.args[1] != "<div><h1>Previous version of T</h1></div><div><h1>Old</h1></div><div>old body</div>" {
+			t.Errorf("copy args %+v", cp.args)
+		}
+		if f.calls[2].args[0] != "copy1" {
+			t.Errorf("deleted %v, not the copy", f.calls[2].args)
+		}
+	})
+	t.Run("refuses and changes nothing when the old version cannot be kept", func(t *testing.T) {
+		r := noteReply("<div>Old</div>", false)
+		r["copyNote"] = func([]any) (any, error) { return nil, errors.New("no") }
+		f := &fake{reply: r}
+		if _, err := New(f).Update(context.Background(), "1", str("New"), nil); !errors.Is(err, ErrNoCopy) {
+			t.Fatalf("got %v", err)
+		}
+		for _, c := range f.calls {
+			if c.handler == "updateNote" || c.handler == "deleteNote" {
+				t.Fatalf("went on to %s", c.handler)
+			}
+		}
+	})
+	t.Run("still changes the note when the copy cannot be moved to Recently Deleted", func(t *testing.T) {
+		r := noteReply("<div>Old</div>", false)
+		r["deleteNote"] = func([]any) (any, error) { return nil, errors.New("no") }
+		got, err := New(&fake{reply: r}).Update(context.Background(), "1", str("New"), nil)
+		if err != nil || !got.CopyLeft || got.Name != "T2" {
+			t.Fatalf("got %+v, %v", got, err)
 		}
 	})
 }
