@@ -52,7 +52,7 @@ func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, b
 		return SearchResult{}, err
 	}
 
-	rows, err = s.db.Query(ctx, msgSelect+searchFilter+`AND m.text IS NULL AND m.attributedBody IS NOT NULL ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
+	rows, err = s.db.Query(ctx, msgSelect+searchFilter+`AND (m.text IS NULL OR m.text = '') AND m.attributedBody IS NOT NULL ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
 		chat, chat, lo, lo, hi, hi, maxBlobScan)
 	if err != nil {
 		return SearchResult{}, err
