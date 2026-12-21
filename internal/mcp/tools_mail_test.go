@@ -34,8 +34,11 @@ type fakeMailStore struct {
 	partial func(id int64, index int) ([]byte, string, error)
 	err     error
 
-	newItems []mail.Summary // NewSince serves these, oldest first
-	newLimit int
+	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
+	lookups    int
+	fullParses int
+	newItems   []mail.Summary // NewSince serves these, oldest first
+	newLimit   int
 }
 
 func (f *fakeMailStore) Mailboxes(context.Context) ([]mail.Mailbox, error) { return f.boxes, f.err }
@@ -46,7 +49,18 @@ func (f *fakeMailStore) Search(_ context.Context, q mail.Query) (mail.Page, erro
 }
 
 func (f *fakeMailStore) Message(context.Context, int64) (mail.Message, error) {
+	f.fullParses++
 	return f.message, f.err
+}
+
+func (f *fakeMailStore) Lookup(context.Context, int64) (mail.Summary, error) {
+	f.lookups++
+	if f.lookupErr != nil {
+		return mail.Summary{}, f.lookupErr
+	}
+	s := f.message.Summary
+	s.To = append(slices.Clone(s.To), f.message.Cc...)
+	return s, f.err
 }
 
 func (f *fakeMailStore) Thread(context.Context, int64) ([]mail.Summary, error) {
@@ -120,6 +134,8 @@ type fakeMailApp struct {
 	acted    mailapp.Acted
 	err      error
 	accounts []mailapp.Account
+	asked    int // times Accounts was called
+	sentOwn  []string
 
 	calls    []string
 	ref      mailapp.Ref
@@ -149,6 +165,7 @@ func (f *fakeMailApp) read(paths []string) {
 }
 
 func (f *fakeMailApp) Accounts(context.Context) ([]mailapp.Account, error) {
+	f.asked++
 	return f.accounts, nil
 }
 
@@ -170,7 +187,8 @@ func (f *fakeMailApp) Forward(_ context.Context, r mailapp.Ref, o mailapp.Forwar
 	return f.record("forward", r)
 }
 
-func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref) (mailapp.Acted, error) {
+func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref, own []string) (mailapp.Acted, error) {
+	f.sentOwn = own
 	return f.record("senddraft", r)
 }
 
@@ -984,5 +1002,103 @@ func TestNewMailTellsClaudeWhenTheAuditEntryCannotBeWritten(t *testing.T) {
 	res := r.call(t, "mail_new_since", map[string]any{"limit": 5})
 	if !strings.Contains(string(res.StructuredContent), "audit log") {
 		t.Errorf("no note about the audit log: %s", res.StructuredContent)
+	}
+}
+
+func TestMailMoveRefusesDraftsByNameAndByRole(t *testing.T) {
+	r := newMailRig(t)
+	r.store.boxes = []mail.Mailbox{{ID: 1, Account: "A", Name: "Entwuerfe/Alt", Role: mail.RoleDrafts}}
+	for _, name := range []string{"Drafts", "drafts", "Work/Drafts", "Alt"} {
+		res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name})
+		if !res.IsError || !strings.Contains(res.text(), "Drafts") {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	if len(r.app.calls) != 0 {
+		t.Errorf("Mail was called: %v", r.app.calls)
+	}
+}
+
+func TestMailMoveToALocalisedDraftsSaysItIsRefused(t *testing.T) {
+	r := newMailRig(t)
+	r.app.err = mailapp.ErrIsDrafts
+	res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": "Entwuerfe"})
+	if !res.IsError || !strings.Contains(res.text(), "does not file into Drafts") {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestMailSendDraftRefusesASenderThatIsNotMailsOwn(t *testing.T) {
+	r := newMailRig(t)
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", Addresses: []string{"me@example.com"}}}
+	r.store.message = mail.Message{Summary: mail.Summary{From: "Eve <eve@example.net>", To: []string{"a@example.org"}}}
+	res := r.call(t, "mail_send_draft", map[string]any{"id": 11})
+	if !res.IsError || !strings.Contains(res.text(), "sender") {
+		t.Errorf("%+v", res)
+	}
+	if len(r.app.calls) != 0 {
+		t.Errorf("Mail was called: %v", r.app.calls)
+	}
+	r.store.message.From = "Me <ME@example.com>"
+	if res := r.call(t, "mail_send_draft", map[string]any{"id": 11}); res.IsError {
+		t.Error(res.text())
+	}
+	if !slices.Equal(r.app.sentOwn, []string{"me@example.com"}) {
+		t.Errorf("Mail was given %v to check the draft against", r.app.sentOwn)
+	}
+}
+
+func TestMailSendDraftSaysMailsOwnCheckRefusedTheSender(t *testing.T) {
+	r := newMailRig(t)
+	r.app.err = mailapp.ErrNotOwnSender
+	res := r.call(t, "mail_send_draft", map[string]any{"id": 11})
+	if !res.IsError || !strings.Contains(res.text(), "sender") {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestMailAMessageTheDatabaseDoesNotHaveIsNotFoundWithoutAskingMail(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"mail_mark_read": {"id": 5, "read": true}, "mail_send_draft": {"id": 5},
+		"mail_move_to_trash": {"id": 5}, "mail_draft_reply": {"id": 5, "body": "x"},
+	} {
+		r := newMailRig(t)
+		r.store.lookupErr = mail.ErrNotFound
+		res := r.call(t, tool, args)
+		if !res.IsError || !strings.Contains(res.text(), "message not found") {
+			t.Errorf("%s: %+v", tool, res)
+		}
+		if len(r.app.calls) != 0 || r.app.asked != 0 {
+			t.Errorf("%s: Mail was asked: %v", tool, r.app.calls)
+		}
+	}
+}
+
+func TestMailAFailedDatabaseReadStillLetsMailLookForTheMessage(t *testing.T) {
+	r := newMailRig(t)
+	r.store.lookupErr = errors.New("database is busy")
+	if res := r.call(t, "mail_mark_read", map[string]any{"id": 5, "read": true}); res.IsError {
+		t.Error(res.text())
+	}
+}
+
+func TestMailReplyAndSendDraftReadTheMessageFileAtMostOnceAndAskForAccountsOnce(t *testing.T) {
+	r := newMailRig(t)
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", ID: "A", Addresses: []string{"me@example.com"}}}
+	r.store.boxes = []mail.Mailbox{{ID: 1, Account: "A", Name: "INBOX"}}
+	r.store.message = mail.Message{Summary: mail.Summary{MailboxID: 1}}
+	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
+	if res := r.call(t, "mail_draft_reply", map[string]any{"id": 5, "body": "x"}); res.IsError {
+		t.Fatal(res.text())
+	}
+	if r.store.fullParses != 0 || r.app.asked != 1 {
+		t.Errorf("reply: %d full parses, %d account asks", r.store.fullParses, r.app.asked)
+	}
+	r.app.asked = 0
+	if res := r.call(t, "mail_send_draft", map[string]any{"id": 5}); res.IsError {
+		t.Fatal(res.text())
+	}
+	if r.store.fullParses != 0 || r.app.asked != 1 {
+		t.Errorf("send draft: %d full parses, %d account asks", r.store.fullParses, r.app.asked)
 	}
 }

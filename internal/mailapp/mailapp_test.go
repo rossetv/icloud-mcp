@@ -182,11 +182,11 @@ func TestForwardSendNeedsRecipient(t *testing.T) {
 
 func TestSendDraftReportsAKeptDraft(t *testing.T) {
 	f := &fake{ret: []any{int64(0), "S", "", "", false}}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}); !errors.Is(err, ErrDraftKept) {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); !errors.Is(err, ErrDraftKept) {
 		t.Errorf("err=%v", err)
 	}
 	f.ret = []any{int64(0), "S", "", "", true}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}); err != nil {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); err != nil {
 		t.Error(err)
 	}
 }
@@ -341,7 +341,7 @@ func TestStageIsPrivateAndNameIsClean(t *testing.T) {
 func TestSendCutShortReportsAnUnknownOutcome(t *testing.T) {
 	timeout := &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
 	sends := map[string]func(m *Mailer, ctx context.Context) error{
-		"send draft": func(m *Mailer, ctx context.Context) error { _, err := m.SendDraft(ctx, Ref{ID: 3}); return err },
+		"send draft": func(m *Mailer, ctx context.Context) error { _, err := m.SendDraft(ctx, Ref{ID: 3}, nil); return err },
 		"compose": func(m *Mailer, ctx context.Context) error {
 			_, err := m.Compose(ctx, Draft{To: []string{"a@example.com"}, Send: true})
 			return err
@@ -542,5 +542,35 @@ func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 	slices.Sort(left)
 	if want := []string{tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
 		t.Errorf("left %v, want %v", left, want)
+	}
+}
+
+func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
+	inOrder(t, "sendDraft", "my findDraft(pId, pAcct, pBox)", "my requireOwnSender(theSender, pOwn)", "my saveAttachments(", "my buildMessage(")
+	inOrder(t, "requireOwnSender", "extract address from pSender", "is (contents of o)", "number 9012")
+
+	f := &fake{ret: []any{int64(0), "S", "", "", true}}
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, []string{"me@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	args := f.made()[0].args
+	if got, _ := args[len(args)-1].([]string); len(got) != 1 || got[0] != "me@example.com" {
+		t.Errorf("the script was given %v", args)
+	}
+
+	f = &fake{err: &osa.Error{Kind: osa.KindScript, Number: errNotOwn}}
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); !errors.Is(err, ErrNotOwnSender) {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestMoveRefusesTheAccountsOwnDraftsMailbox(t *testing.T) {
+	inOrder(t, "moveMessage", "my refuseDrafts(m, my pathOf(tgt))", "move m to tgt")
+	inOrder(t, "refuseDrafts", "mailboxes of drafts mailbox", "my pickOwned(acctId, owners)",
+		"my refuseSame(pTargetPath, my pathOf(item i of boxes), 9011)", `my namedMailbox(acct, {"Drafts"})`, "9011")
+
+	f := &fake{err: &osa.Error{Kind: osa.KindScript, Number: errIsDrafts}}
+	if _, err := New(f).Move(context.Background(), Ref{ID: 3}, "Entwuerfe"); !errors.Is(err, ErrIsDrafts) {
+		t.Errorf("err=%v", err)
 	}
 }

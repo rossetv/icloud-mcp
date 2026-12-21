@@ -113,6 +113,20 @@ func (s *Store) Mailboxes(ctx context.Context) ([]Mailbox, error) {
 	return out, rows.Err()
 }
 
+// Lookup reads a message's row from the database alone: its mailbox, sender and
+// recipients. It never opens the message file, so it costs the same for a message
+// of any size. ErrNotFound means the database has no such message.
+func (s *Store) Lookup(ctx context.Context, id int64) (Summary, error) {
+	sum, err := s.summary(ctx, id)
+	if err != nil {
+		return Summary{}, err
+	}
+	if sum.To, err = s.recipients(ctx, id, 100); err != nil {
+		return Summary{}, err
+	}
+	return sum, nil
+}
+
 func isLocalURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && strings.EqualFold(u.Scheme, "local")
