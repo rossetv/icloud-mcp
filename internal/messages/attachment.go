@@ -115,6 +115,10 @@ FROM attachment WHERE ROWID=?`, id)
 	if !fi.Mode().IsRegular() {
 		return attach.Result{}, ErrNotFile
 	}
+	if fi.Size() > maxAttachmentBytes {
+		missing.Note = "too large to open"
+		return missing, nil
+	}
 	data, err := readlimit.ReadUpTo(f, maxAttachmentBytes, fi.Size())
 	if err != nil {
 		return attach.Result{}, err
