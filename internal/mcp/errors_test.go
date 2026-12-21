@@ -90,6 +90,7 @@ var sentinelWords = map[string]map[error]string{
 		messages.ErrOutside:      "attachment is outside the Messages attachments folder",
 		messages.ErrNoAttachment: "no such attachment",
 		messages.ErrCursor:       "invalid cursor; list again from the start",
+		messages.ErrNotFile:      "attachment is not a regular file",
 		messages.ErrEmptySearch:  "text is required",
 	},
 	"calendar": {
