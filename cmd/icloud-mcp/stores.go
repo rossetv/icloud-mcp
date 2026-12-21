@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/attach"
+	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/mail"
+	"github.com/rossetv/icloud-mcp/internal/marker"
+	"github.com/rossetv/icloud-mcp/internal/mcp"
+	"github.com/rossetv/icloud-mcp/internal/messages"
+)
+
+// lazy opens a store on first use and again on each later call until it
+// opens, so granting Full Disk Access takes effect without a restart.
+type lazy[T any] struct {
+	name        string
+	unavailable mcp.Problem
+	open        func() (T, error)
+	log         *slog.Logger
+
+	mu    sync.Mutex
+	store T
+	ok    bool
+}
+
+type permissionError interface{ MissingPermission() string }
+
+func newLazy[T any](name string, unavailable mcp.Problem, open func() (T, error), log *slog.Logger) *lazy[T] {
+	return &lazy[T]{name: name, unavailable: unavailable, open: open, log: log}
+}
+
+func (l *lazy[T]) get() (T, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ok {
+		return l.store, nil
+	}
+	s, err := l.open()
+	if err == nil {
+		l.store, l.ok = s, true
+		return s, nil
+	}
+	var zero T
+	// The error's text may name the owner's paths, so only its kind is logged or shown.
+	var perm permissionError
+	if errors.As(err, &perm) && perm.MissingPermission() != "" {
+		l.log.Warn("store unavailable", "store", l.name, "missing_permission", perm.MissingPermission())
+		return zero, err
+	}
+	l.log.Warn("store unavailable", "store", l.name)
+	return zero, l.unavailable
+}
+
+// use runs f on the store once it is open.
+func use[T, R any](l *lazy[T], f func(T) (R, error)) (R, error) {
+	s, err := l.get()
+	if err != nil {
+		var zero R
+		return zero, err
+	}
+	return f(s)
+}
+
+type lazyMail struct{ *lazy[*mail.Store] }
+
+func (m lazyMail) Mailboxes(ctx context.Context) ([]mail.Mailbox, error) {
+	return use(m.lazy, func(s *mail.Store) ([]mail.Mailbox, error) { return s.Mailboxes(ctx) })
+}
+
+func (m lazyMail) Search(ctx context.Context, q mail.Query) (mail.Page, error) {
+	return use(m.lazy, func(s *mail.Store) (mail.Page, error) { return s.Search(ctx, q) })
+}
+
+func (m lazyMail) Message(ctx context.Context, id int64) (mail.Message, error) {
+	return use(m.lazy, func(s *mail.Store) (mail.Message, error) { return s.Message(ctx, id) })
+}
+
+func (m lazyMail) Thread(ctx context.Context, id int64) ([]mail.Summary, error) {
+	return use(m.lazy, func(s *mail.Store) ([]mail.Summary, error) { return s.Thread(ctx, id) })
+}
+
+func (m lazyMail) Raw(ctx context.Context, id int64) ([]byte, error) {
+	return use(m.lazy, func(s *mail.Store) ([]byte, error) { return s.Raw(ctx, id) })
+}
+
+func (m lazyMail) Attachment(ctx context.Context, id int64, index int) (attach.Result, error) {
+	return use(m.lazy, func(s *mail.Store) (attach.Result, error) { return s.Attachment(ctx, id, index) })
+}
+
+func (m lazyMail) NewSince(ctx context.Context, markers *marker.Store, limit int) (mail.Page, error) {
+	return use(m.lazy, func(s *mail.Store) (mail.Page, error) { return s.NewSince(ctx, markers, limit) })
+}
+
+type lazyMessages struct{ *lazy[*messages.Store] }
+
+func (m lazyMessages) Chats(ctx context.Context, limit int, cursor string) (messages.ChatPage, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.ChatPage, error) { return s.Chats(ctx, limit, cursor) })
+}
+
+func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.Time, limit int) (messages.MessagePage, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.MessagePage, error) {
+		return s.Messages(ctx, chatID, before, limit)
+	})
+}
+
+func (m lazyMessages) Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.SearchResult, error) {
+		return s.Search(ctx, text, chatID, since, before, limit)
+	})
+}
+
+func (m lazyMessages) NewSince(ctx context.Context, markers *marker.Store, limit int) ([]messages.Message, bool, error) {
+	s, err := m.get()
+	if err != nil {
+		return nil, false, err
+	}
+	return s.NewSince(ctx, markers, limit)
+}
+
+func (m lazyMessages) Attachment(ctx context.Context, id int64) (attach.Result, error) {
+	return use(m.lazy, func(s *messages.Store) (attach.Result, error) { return s.Attachment(ctx, id) })
+}
+
+type lazyDrive struct{ *lazy[*drive.Drive] }
+
+func (d lazyDrive) List(ctx context.Context, p string, limit int, cursor string) (drive.Page, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Page, error) { return s.List(ctx, p, limit, cursor) })
+}
+
+func (d lazyDrive) Search(ctx context.Context, nameContains, under string, limit int) (drive.Found, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Found, error) { return s.Search(ctx, nameContains, under, limit) })
+}
+
+func (d lazyDrive) Read(ctx context.Context, p string) (attach.Result, error) {
+	return use(d.lazy, func(s *drive.Drive) (attach.Result, error) { return s.Read(ctx, p) })
+}
+
+func (d lazyDrive) Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Write(ctx, p, data, overwrite) })
+}
+
+func (d lazyDrive) MakeFolder(ctx context.Context, p string) (string, error) {
+	return use(d.lazy, func(s *drive.Drive) (string, error) { return s.MakeFolder(ctx, p) })
+}
+
+func (d lazyDrive) Move(ctx context.Context, from, to string, overwrite bool) (drive.Written, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Move(ctx, from, to, overwrite) })
+}
+
+func (d lazyDrive) Delete(ctx context.Context, p string) (drive.Deleted, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Deleted, error) { return s.Delete(ctx, p) })
+}

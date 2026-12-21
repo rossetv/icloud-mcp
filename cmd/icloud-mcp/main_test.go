@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/config"
+	"github.com/rossetv/icloud-mcp/internal/mcp"
+)
+
+func TestParseArgs(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		args       []string
+		name, path string
+		wantErr    bool
+	}{
+		{args: nil, name: "serve", path: config.DefaultPath},
+		{args: []string{"-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
+		{args: []string{"serve", "-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
+		{args: []string{"version"}, name: "version", path: config.DefaultPath},
+		{args: []string{"request-access"}, name: "request-access", path: config.DefaultPath},
+		{args: []string{"bogus"}, wantErr: true},
+		{args: []string{"version", "extra"}, wantErr: true},
+		{args: []string{"request-access", "-config", "/etc/x.json"}, wantErr: true},
+		{args: []string{"serve", "extra"}, wantErr: true},
+		{args: []string{"serve", "-config", ""}, wantErr: true},
+		{args: []string{"-token", "abc"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			t.Parallel()
+			got, err := parseArgs(tt.args)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseArgs(%q) = %+v, want an error", tt.args, got)
+				}
+				return
+			}
+			if err != nil || got.name != tt.name || got.configPath != tt.path {
+				t.Fatalf("parseArgs(%q) = %+v, %v; want %s %s", tt.args, got, err, tt.name, tt.path)
+			}
+		})
+	}
+}
+
+func TestListenAddr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		listen  string
+		allow   bool
+		want    string
+		wantErr bool
+	}{
+		{listen: "127.0.0.1:8787", want: "127.0.0.1:8787"},
+		{listen: "localhost:8787", want: "127.0.0.1:8787"},
+		{listen: "[::1]:8787", want: "[::1]:8787"},
+		{listen: "0.0.0.0:8787", wantErr: true},
+		{listen: "[::]:8787", wantErr: true},
+		{listen: "192.0.2.10:8787", wantErr: true},
+		{listen: "192.0.2.10:8787", allow: true, want: "192.0.2.10:8787"},
+		{listen: "example.com:8787", allow: true, wantErr: true},
+		{listen: ":8787", wantErr: true},
+		{listen: "127.0.0.1", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := listenAddr(tt.listen, tt.allow)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("listenAddr(%q, %v) = %q, want an error", tt.listen, tt.allow, got)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("listenAddr(%q, %v) = %q, %v; want %q", tt.listen, tt.allow, got, err, tt.want)
+		}
+	}
+}
+
+func TestServeRefusesToStartWithoutConfig(t *testing.T) {
+	t.Parallel()
+	err := serve(t.Context(), filepath.Join(t.TempDir(), "missing.json"), slog.New(slog.DiscardHandler))
+	if err == nil || !strings.Contains(err.Error(), "config file") {
+		t.Fatalf("serve with no config file = %v, want a config file error", err)
+	}
+}
+
+func TestWriteTimeoutOutlastsACall(t *testing.T) {
+	t.Parallel()
+	call := 60 * time.Second
+	// The front waits 10 seconds past the call timeout to write its own answer.
+	if srv := httpServer(http.NotFoundHandler(), call, slog.New(slog.DiscardHandler)); srv.WriteTimeout <= call+10*time.Second {
+		t.Fatalf("WriteTimeout %v would cut the answer to a %v call", srv.WriteTimeout, call)
+	}
+}
+
+func TestRunStopsCleanlyWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	log := slog.New(slog.DiscardHandler)
+	go func() { done <- run(ctx, httpServer(http.NotFoundHandler(), time.Second, log), ln, log) }()
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run after cancel = %v, want nil", err)
+	}
+}
+
+type permErr struct{}
+
+func (permErr) Error() string             { return "open /Users/someone/Library/Mail: denied" }
+func (permErr) MissingPermission() string { return "Full Disk Access" }
+
+func TestLazyStoreRetriesUntilItOpens(t *testing.T) {
+	t.Parallel()
+	opens := 0
+	results := []error{permErr{}, errors.New("open /Users/someone/Library/Mail: no such file"), nil}
+	l := newLazy("mail", mcp.Problem("Mail has no data"), func() (int, error) {
+		err := results[opens]
+		opens++
+		return 42, err
+	}, slog.New(slog.DiscardHandler))
+
+	if _, err := l.get(); !errors.Is(err, permErr{}) {
+		t.Fatalf("first get = %v, want the permission error kept for the permission message", err)
+	}
+	_, err := l.get()
+	var p mcp.Problem
+	if !errors.As(err, &p) || strings.Contains(err.Error(), "/Users") {
+		t.Fatalf("second get = %v, want the plain problem without the path", err)
+	}
+	for range 2 {
+		if v, err := l.get(); err != nil || v != 42 {
+			t.Fatalf("get after open = %v, %v; want 42", v, err)
+		}
+	}
+	if opens != 3 {
+		t.Fatalf("opened %d times, want 3: a store that opened is kept", opens)
+	}
+}
