@@ -14,7 +14,7 @@ make bundle    # bin/iCloud MCP.app for this Mac, signed ad hoc
 ## Check your change
 
 ```
-go test -p 2 ./...
+make test
 golangci-lint run ./...
 bash deploy/test/deploy_test.sh
 make check
