@@ -40,7 +40,7 @@ type findRemindersOut struct {
 
 type createReminderIn struct {
 	Title    string `json:"title"`
-	ListID   string `json:"listId,omitempty" jsonschema:"default the default list"`
+	ListID   string `json:"listId,omitempty" jsonschema:"the list to add it to, from reminder_list_lists; needed when more than one list can take it"`
 	Notes    string `json:"notes,omitempty"`
 	Due      string `json:"due,omitempty" jsonschema:"when it is due: RFC 3339 with a time zone, or a date like 2026-03-01 for a reminder due that day with no time"`
 	Priority int    `json:"priority,omitempty" jsonschema:"0 for none, 1 (highest) to 9"`
@@ -85,6 +85,29 @@ func (o reminderDeletedOut) Audit() audit.Entry {
 	return audit.Entry{ItemIDs: []string{o.Deleted.ID}, Deleted: true, Permanent: true}
 }
 
+// onlyWritableList returns the one list a reminder can go to. macOS's default
+// list can differ from the one the Reminders app shows, so with several lists
+// the caller must choose rather than have it guessed.
+func onlyWritableList(ctx context.Context, s ReminderStore) (string, error) {
+	ls, err := s.ReminderLists(ctx)
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, l := range ls {
+		if l.Writable {
+			ids = append(ids, l.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", Problem("there is no reminder list that can take a new reminder")
+	case 1:
+		return ids[0], nil
+	}
+	return "", Problem("there is more than one reminder list: choose one with listId from reminder_list_lists")
+}
+
 // ReminderTools adds the reminder tools, backed by s.
 func ReminderTools(s ReminderStore) Register {
 	return func(ts *Toolset) {
@@ -122,9 +145,16 @@ func ReminderTools(s ReminderStore) Register {
 				return out, nil
 			})
 
-		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder."},
+		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder. When more than one list can take it, say which with listId: ask the owner if it is not clear."},
 			func(ctx context.Context, in createReminderIn) (reminderOut, error) {
 				ri := eventkit.ReminderInput{ListID: in.ListID, Title: in.Title, Notes: in.Notes, Priority: in.Priority, URL: in.URL}
+				if ri.ListID == "" {
+					id, err := onlyWritableList(ctx, s)
+					if err != nil {
+						return reminderOut{}, err
+					}
+					ri.ListID = id
+				}
 				if in.Due != "" {
 					t, dateOnly, err := parseDue("due", in.Due)
 					if err != nil {
