@@ -754,3 +754,16 @@ func TestCloudReadsWaitForADownloadSlotOnlyAsLongAsTheCall(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPathThroughAFileIsNotAFolder(t *testing.T) {
+	e := newEnv(t, true)
+	if err := os.WriteFile(filepath.Join(e.base, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Read(ctx, "a.txt/x"); !errors.Is(err, ErrNotFolder) {
+		t.Fatalf("read: %v", err)
+	}
+	if _, err := e.d.Write(ctx, "a.txt/new", []byte("x"), false); !errors.Is(err, ErrNotFolder) {
+		t.Fatalf("write: %v", err)
+	}
+}

@@ -742,6 +742,8 @@ func mapErr(err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return ErrNotFound
+	case errors.Is(err, syscall.ENOTDIR):
+		return ErrNotFolder
 	case errors.Is(err, fs.ErrPermission):
 		return &PermissionError{}
 	case errors.Is(err, errors.ErrUnsupported):
