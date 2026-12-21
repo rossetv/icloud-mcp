@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -228,10 +229,10 @@ func TestParseSpan(t *testing.T) {
 	}
 }
 
-const remindersReply = `{"result":[
+const remindersReply = `{"result":{"reminders":[
  {"id":"1","title":"Pay rent","listTitle":"Home","due":"2026-03-10T09:00:00Z","priority":1},
  {"id":"2","title":"Buy milk","notes":"Rent a van too","completed":true,"completionDate":"2026-03-01T08:00:00Z"},
- {"id":"3","title":"Call mum","due":"2026-03-05","dueAllDay":true}]}`
+ {"id":"3","title":"Call mum","due":"2026-03-05","dueAllDay":true}]}}`
 
 func TestRemindersFilterSortAndLimit(t *testing.T) {
 	_, s := newFake(map[string]string{"reminders": remindersReply})
@@ -421,7 +422,7 @@ func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
 }
 
 func TestReminderFiltersGoToTheBridge(t *testing.T) {
-	f, s := newFake(map[string]string{"reminders": `{"result":[]}`})
+	f, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[]}}`})
 	from, to := day(3, 1, 0), day(3, 9, 0)
 	if _, err := s.Reminders(t.Context(), []string{"l"}, "", ptr(false), &from, &to, 0); err != nil {
 		t.Fatal(err)
@@ -435,6 +436,67 @@ func TestReminderFiltersGoToTheBridge(t *testing.T) {
 	}
 	if _, has := f.args["reminders"]["completed"]; has {
 		t.Error("completed sent when not asked")
+	}
+}
+
+func TestRemindersTextGoesToTheBridgeAndACutShortListSaysSo(t *testing.T) {
+	f, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[{"id":"1","title":"Pay rent"}],"truncated":true}}`})
+	rs, incomplete, err := s.FindReminders(t.Context(), nil, " rent ", nil, nil, nil, 0)
+	if err != nil || len(rs) != 1 || !incomplete {
+		t.Fatalf("got %v, incomplete=%v, %v", rs, incomplete, err)
+	}
+	if f.args["reminders"]["text"] != "rent" {
+		t.Errorf("args = %v", f.args["reminders"])
+	}
+	f.replies["reminders"] = remindersReply
+	if _, incomplete, _ := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); incomplete {
+		t.Error("a whole list was called incomplete")
+	}
+}
+
+func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	var ran []string
+	s := &Store{invoke: func(raw string) string {
+		var r struct{ Op string }
+		_ = json.Unmarshal([]byte(raw), &r)
+		mu.Lock()
+		ran = append(ran, r.Op)
+		mu.Unlock()
+		if r.Op == "first" {
+			<-gate
+		}
+		return `{"result":null}`
+	}}
+	firstDone := make(chan struct{})
+	go func() { _ = s.call(context.Background(), "first", nil, nil); close(firstDone) }()
+	for { // wait until the first call is inside the store
+		mu.Lock()
+		n := len(ran)
+		mu.Unlock()
+		if n == 1 {
+			break
+		}
+		runtime.Gosched()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() { waiter <- s.call(ctx, "late", nil, nil) }()
+	runtime.Gosched()
+	cancel()
+	if err := <-waiter; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	close(gate)
+	<-firstDone
+	if err := s.call(context.Background(), "last", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(ran, ",") != "first,last" {
+		t.Errorf("bridge ran %v", ran)
 	}
 }
 

@@ -65,6 +65,9 @@ func (s *Store) call(ctx context.Context, op string, args, out any) error {
 		if op != "status" { // status never blocks, and must not wait behind a permission prompt
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			if ctx.Err() != nil { // the caller was told this timed out, so it must not run later
+				return
+			}
 		}
 		done <- s.invoke(string(body))
 	}()

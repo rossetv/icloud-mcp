@@ -183,8 +183,17 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 		if (!d) fail(@"bad start time");
 		NSDate *oldStart = e.startDate, *oldEnd = e.endDate;
 		e.startDate = d;
-		// Moving the start alone moves the whole event.
-		if (!str(a[@"end"]) && oldStart && oldEnd) e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
+		// Moving the start alone moves the whole event; an all-day one keeps its length in calendar days, so a daylight-saving change does not shift its end.
+		if (!str(a[@"end"]) && oldStart && oldEnd) {
+			NSCalendar *cal = [NSCalendar currentCalendar];
+			if (e.allDay) {
+				NSInteger days = [cal components:NSCalendarUnitDay fromDate:oldStart toDate:oldEnd options:0].day;
+				NSTimeInterval rest = [oldEnd timeIntervalSinceDate:[cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:oldStart options:0]];
+				e.endDate = [[cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:d options:0] dateByAddingTimeInterval:rest];
+			} else {
+				e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
+			}
+		}
 	}
 	if (str(a[@"end"])) {
 		NSDate *d = parseTime(a[@"end"]);
@@ -374,12 +383,16 @@ static id run(NSString *op, NSDictionary *a) {
 		__block NSArray *found = nil;
 		[store() fetchRemindersMatchingPredicate:p completion:^(NSArray *rs) { found = rs; dispatch_semaphore_signal(sem); }];
 		if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFetchTimeout * NSEC_PER_SEC))) != 0) fail(@"reminders took too long");
+		NSString *text = str(a[@"text"]);
 		NSMutableArray *out = [NSMutableArray new];
+		BOOL truncated = NO;
 		for (EKReminder *r in found) {
-			if (out.count >= kMaxReminders) break;
+			if (text && [(r.title ?: @"") rangeOfString:text options:NSCaseInsensitiveSearch].location == NSNotFound
+				&& [(r.notes ?: @"") rangeOfString:text options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+			if (out.count >= kMaxReminders) { truncated = YES; break; }
 			[out addObject:reminderDict(r)];
 		}
-		return out;
+		return @{@"reminders": out, @"truncated": @(truncated)};
 	}
 	if ([op isEqualToString:@"createReminder"]) {
 		EKReminder *r = [EKReminder reminderWithEventStore:store()];

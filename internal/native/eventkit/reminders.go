@@ -61,6 +61,13 @@ type reminderQuery struct {
 	Completed *bool    `json:"completed,omitempty"`
 	DueFrom   *string  `json:"dueFrom,omitempty"`
 	DueTo     *string  `json:"dueTo,omitempty"`
+	Text      string   `json:"text,omitempty"`
+}
+
+// reminderPage is what the bridge returns: the matches, cut short at its cap.
+type reminderPage struct {
+	Reminders []wireReminder `json:"reminders"`
+	Truncated bool           `json:"truncated"`
 }
 
 type reminderArgs struct {
@@ -95,18 +102,26 @@ func (s *Store) ReminderLists(ctx context.Context) ([]ReminderList, error) {
 // completion and due range, sorted by due date with undated ones last. A due
 // bound leaves out reminders with no due date.
 func (s *Store) Reminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) ([]Reminder, error) {
+	rs, _, err := s.FindReminders(ctx, listIDs, text, completed, dueFrom, dueTo, limit)
+	return rs, err
+}
+
+// FindReminders is Reminders that also says when the store held more matches
+// than the bridge would hand over, so the list may be incomplete.
+func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) (reminders []Reminder, incomplete bool, err error) {
 	if dueFrom != nil && dueTo != nil && dueTo.Before(*dueFrom) {
-		return nil, Invalid("the due range ends before it starts")
+		return nil, false, Invalid("the due range ends before it starts")
 	}
-	var ws []wireReminder
-	if err := s.do(ctx, permReminders, "reminders", reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false)}, &ws); err != nil {
-		return nil, err
+	var page reminderPage
+	q := reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false), Text: strings.TrimSpace(text)}
+	if err := s.do(ctx, permReminders, "reminders", q, &page); err != nil {
+		return nil, false, err
 	}
 	var out []Reminder
-	for _, w := range ws {
+	for _, w := range page.Reminders {
 		r, err := w.reminder()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !containsFold(text, r.Title, r.Notes) || (completed != nil && r.Completed != *completed) {
 			continue
@@ -129,7 +144,7 @@ func (s *Store) Reminders(ctx context.Context, listIDs []string, text string, co
 	if n := capLimit(limit); len(out) > n {
 		out = out[:n]
 	}
-	return out, nil
+	return out, page.Truncated, nil
 }
 
 // ReminderInput describes a new reminder, in the default list when ListID is
