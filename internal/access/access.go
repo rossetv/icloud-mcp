@@ -82,7 +82,8 @@ func (c *Checker) Check(_ context.Context, assertion string) (string, error) {
 		jwt.WithLeeway(clockSkew),
 		jwt.WithTimeFunc(c.now),
 	)
-	if err != nil {
+	// A token made for several applications is refused: it was not made for this one alone.
+	if err != nil || len(got.Audience) != 1 || got.Audience[0] != c.audience {
 		return "", errors.New("token refused")
 	}
 	email := strings.ToLower(strings.TrimSpace(got.Email))

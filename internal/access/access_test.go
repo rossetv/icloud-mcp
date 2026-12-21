@@ -191,10 +191,12 @@ func TestAnUppercaseAddressPassesAfterLowercasing(t *testing.T) {
 	mustPass(t, c, rs256(with("email", " ALEX@Example.COM ")))
 }
 
-func TestAnAudienceListHoldingOursPasses(t *testing.T) {
+func TestAnAudienceListHoldingOursAndAnotherIsRefused(t *testing.T) {
 	t.Parallel()
 	c, _, _ := start(t)
-	mustPass(t, c, rs256(with("aud", []string{"tag-other", "tag-app"})))
+	mustRefuse(t, c, rs256(with("aud", []string{"tag-other", "tag-app"})))
+	mustRefuse(t, c, rs256(with("aud", []string{"tag-app", "tag-app"})))
+	mustPass(t, c, rs256(with("aud", []string{"tag-app"})))
 }
 
 func TestATokenMadeThisMomentPassesWhenTheClockIsBehind(t *testing.T) {
