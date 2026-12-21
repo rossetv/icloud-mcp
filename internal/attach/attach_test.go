@@ -688,3 +688,37 @@ func TestSixteenBitImageOverTheWeightedBudgetIsRefusedBeforeDecode(t *testing.T)
 		t.Fatalf("got %v", err)
 	}
 }
+
+// jpegHeader is a JPEG cut off at its first scan: enough for DecodeConfig.
+func jpegHeader(sof byte, w, h int, sampling ...byte) []byte {
+	b := []byte{0xff, 0xd8, 0xff, sof, 0, byte(8 + 3*len(sampling)), 8, byte(h >> 8), byte(h), byte(w >> 8), byte(w), byte(len(sampling))}
+	for i, s := range sampling {
+		b = append(b, byte(i+1), s, 0)
+	}
+	return append(b, 0xff, 0xda, 0, 2)
+}
+
+func TestProgressiveJPEGIsWeighedByItsCoefficientBuffers(t *testing.T) {
+	lim := DefaultLimits() // 160 MB budget
+	lim.DecodeTimeout = 50 * time.Millisecond
+	// A busy slot makes an admitted decode wait out its timeout; a refusal does not.
+	imageSlots <- struct{}{}
+	defer func() { <-imageSlots }()
+	cases := []struct {
+		name    string
+		data    []byte
+		refused bool
+	}{
+		{"progressive 4:4:4 at 20 MP", jpegHeader(0xc2, 5000, 4000, 0x11, 0x11, 0x11), true},
+		{"baseline 4:4:4 at 20 MP", jpegHeader(0xc0, 5000, 4000, 0x11, 0x11, 0x11), false},
+		{"progressive 4:2:0 at 28 MP", jpegHeader(0xc2, 7000, 4000, 0x22, 0x11, 0x11), true},
+		{"progressive 4:2:0 at 24 MP", jpegHeader(0xc2, 6000, 4000, 0x22, 0x11, 0x11), false},
+		{"progressive CMYK at 12 MP", jpegHeader(0xc2, 4000, 3000, 0x11, 0x11, 0x11, 0x11), true},
+	}
+	for _, c := range cases {
+		_, err := open(t, c.data, "p.jpg", lim)
+		if c.refused == errors.Is(err, context.DeadlineExceeded) || err == nil {
+			t.Errorf("%s: refused=%v, got %v", c.name, c.refused, err)
+		}
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
-	"image/color"
+	colour "image/color" //nolint:misspell // the standard library path is spelled color
 	"image/draw"
 	_ "image/gif" // registers the GIF decoder
 	"image/jpeg"
@@ -23,12 +23,61 @@ var imageSlots = make(chan struct{}, 1)
 
 // bytesPerPixel is what the decoder holds per pixel for a colour model, never
 // less than four so MaxPixels stays a cap on pixels as well.
-func bytesPerPixel(m color.Model) int {
+func bytesPerPixel(m colour.Model) int {
 	switch m {
-	case color.RGBA64Model, color.NRGBA64Model:
+	case colour.RGBA64Model, colour.NRGBA64Model:
 		return 8
 	}
 	return 4
+}
+
+// progressiveJPEGBytesPerPixel is what image/jpeg holds per pixel while it
+// decodes a progressive JPEG: a 4-byte coefficient for every sample of every
+// component (12 for 4:4:4, 6 for 4:2:0, 16 for CMYK), which dwarfs the output.
+// It returns 0 for anything that is not a progressive JPEG it can read.
+func progressiveJPEGBytesPerPixel(data []byte) int {
+	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
+		return 0
+	}
+	for i := 2; i+4 <= len(data); {
+		if data[i] != 0xff {
+			return 0
+		}
+		m := data[i+1]
+		if m == 0xff { // fill byte
+			i++
+			continue
+		}
+		if m == 0xd8 || m == 0x01 || (m >= 0xd0 && m <= 0xd7) { // no length
+			i += 2
+			continue
+		}
+		n := int(data[i+2])<<8 | int(data[i+3])
+		if m == 0xc2 || m == 0xc6 || m == 0xca || m == 0xce { // progressive frame
+			seg := data[i+4:]
+			if n < 8 || len(seg) < n-2 {
+				return 0
+			}
+			nc := int(seg[5])
+			if nc == 0 || n < 8+3*nc {
+				return 0
+			}
+			hmax, vmax := 1, 1
+			for c := 0; c < nc; c++ {
+				hmax, vmax = max(hmax, int(seg[7+3*c]>>4)), max(vmax, int(seg[7+3*c]&15))
+			}
+			samples := 0 // samples per pixel, in units of 1/(hmax*vmax)
+			for c := 0; c < nc; c++ {
+				samples += int(seg[7+3*c]>>4) * int(seg[7+3*c]&15)
+			}
+			return max(4, (4*samples+hmax*vmax-1)/(hmax*vmax))
+		}
+		if m == 0xc0 || m == 0xc1 || m == 0xda { // baseline frame, or scan data
+			return 0
+		}
+		i += 2 + n
+	}
+	return 0
 }
 
 func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
@@ -38,8 +87,12 @@ func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result
 	if err != nil {
 		return Result{}, errImage
 	}
+	bpp := bytesPerPixel(cfg.ColorModel)
+	if p := progressiveJPEGBytesPerPixel(data); p > bpp {
+		bpp = p
+	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > lim.MaxPixels/cfg.Height ||
-		cfg.Width*cfg.Height > lim.MaxPixels*4/bytesPerPixel(cfg.ColorModel) {
+		cfg.Width*cfg.Height > lim.MaxPixels*4/bpp {
 		return Result{}, errors.New("image has too many pixels")
 	}
 	select {
