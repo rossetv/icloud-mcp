@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -33,5 +34,30 @@ func TestLocateLookupDoesNotReadTheMessageFile(t *testing.T) {
 	full := testing.AllocsPerRun(5, func() { _, _ = s.Message(ctx, 1) })
 	if lookup >= full/2 {
 		t.Errorf("Lookup made %v allocations, Message %v", lookup, full)
+	}
+}
+
+func TestLocateRecipientCountTakesEveryToAndCcRowAndNoBcc(t *testing.T) {
+	f := newFixture(t, true)
+	var to []string
+	for i := range 120 {
+		to = append(to, fmt.Sprintf("to%d@example.com", i))
+	}
+	f.add(msg{id: 1, to: to, subject: "Hi", body: "Hello."})
+	fmt.Fprintf(&f.sql, "INSERT INTO recipients(message,address,type,position) VALUES(1,%d,1,0);\n", f.addr("cc@example.com", ""))
+	fmt.Fprintf(&f.sql, "INSERT INTO recipients(message,address,type,position) VALUES(1,%d,2,0);\n", f.addr("bcc@example.com", ""))
+	s := f.open()
+	n, err := s.RecipientCount(context.Background(), 1)
+	if err != nil || n != 121 {
+		t.Errorf("count = %d %v, want 121", n, err)
+	}
+}
+
+func TestLocateNewestIDIsTheHighestMessageRow(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 3, subject: "A", body: "x"})
+	f.add(msg{id: 7, subject: "B", body: "x"})
+	if id, err := f.open().NewestID(context.Background()); err != nil || id != 7 {
+		t.Errorf("newest = %d %v", id, err)
 	}
 }

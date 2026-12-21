@@ -32,6 +32,8 @@ type MailStore interface {
 	Search(ctx context.Context, q mail.Query) (mail.Page, error)
 	Message(ctx context.Context, id int64) (mail.Message, error)
 	Lookup(ctx context.Context, id int64) (mail.Summary, error)
+	RecipientCount(ctx context.Context, id int64) (int, error)
+	NewestID(ctx context.Context) (int64, error)
 	Thread(ctx context.Context, id int64) ([]mail.Summary, error)
 	Raw(ctx context.Context, id int64) ([]byte, error)
 	Attachment(ctx context.Context, id int64, index int) (attach.Result, error)
@@ -195,7 +197,8 @@ type located struct {
 
 // locate names a message for Mail with the account and mailbox the store has it
 // in, so that Mail looks there before scanning every mailbox. A message the store
-// does not have is not found, without asking Mail. Where the store cannot say
+// does not have is not found, without asking Mail, unless its id is above the
+// newest the store holds: a draft Mail has just made may not be there yet. Where the store cannot say
 // otherwise, the ref holds the id alone.
 func (m *mailTools) locate(ctx context.Context, id int64, al *accountList) (located, error) {
 	ref, err := mailRef(id)
@@ -205,7 +208,10 @@ func (m *mailTools) locate(ctx context.Context, id int64, al *accountList) (loca
 	l := located{ref: ref}
 	sum, err := m.store.Lookup(ctx, id)
 	if errors.Is(err, mail.ErrNotFound) {
-		return l, err
+		if newest, nerr := m.store.NewestID(ctx); nerr == nil && id <= newest {
+			return l, err
+		}
+		return l, nil
 	}
 	if err != nil {
 		return l, nil
@@ -880,10 +886,12 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 	if err != nil {
 		return mailSentOut{}, err
 	}
-	// Best effort: the draft's own recipients, to count them; Bcc is not stored where it can be read.
+	// Best effort: the draft's To and Cc rows, to count them; Bcc is not stored where it can be read.
 	n := 0
 	if l.sum != nil {
-		n = len(l.sum.To)
+		if c, err := m.store.RecipientCount(ctx, in.ID); err == nil {
+			n = c
+		}
 		if err := draftSenderIsOwn(l.sum.From, own); err != nil {
 			return mailSentOut{}, err
 		}

@@ -127,6 +127,39 @@ func (s *Store) Lookup(ctx context.Context, id int64) (Summary, error) {
 	return sum, nil
 }
 
+// RecipientCount counts a message's To and Cc rows, however many there are.
+// Bcc is left out: it is not stored where it can be read.
+func (s *Store) RecipientCount(ctx context.Context, id int64) (int, error) {
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM recipients WHERE message = ?1 AND type IN (0, 1)`, id)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	if rows.Next() {
+		if err := rows.Scan(&n); err != nil {
+			return 0, err
+		}
+	}
+	return n, rows.Err()
+}
+
+// NewestID is the highest message row id in the database, 0 when it holds none.
+func (s *Store) NewestID(ctx context.Context) (int64, error) {
+	rows, err := s.db.Query(ctx, `SELECT COALESCE(MAX(ROWID), 0) FROM messages`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var id int64
+	if rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+	}
+	return id, rows.Err()
+}
+
 func isLocalURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && strings.EqualFold(u.Scheme, "local")

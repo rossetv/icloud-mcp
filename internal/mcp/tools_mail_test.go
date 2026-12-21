@@ -36,6 +36,8 @@ type fakeMailStore struct {
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
 	lookups    int
+	newest     int64 // the highest message id the database holds
+	recipients int   // To and Cc rows of any message
 	fullParses int
 	newItems   []mail.Summary // NewSince serves these, oldest first
 	newLimit   int
@@ -62,6 +64,12 @@ func (f *fakeMailStore) Lookup(context.Context, int64) (mail.Summary, error) {
 	s.To = append(slices.Clone(s.To), f.message.Cc...)
 	return s, f.err
 }
+
+func (f *fakeMailStore) RecipientCount(context.Context, int64) (int, error) {
+	return f.recipients, f.err
+}
+
+func (f *fakeMailStore) NewestID(context.Context) (int64, error) { return f.newest, f.err }
 
 func (f *fakeMailStore) Thread(context.Context, int64) ([]mail.Summary, error) {
 	return f.page.Items, f.err
@@ -750,6 +758,7 @@ func TestMailBadAttachmentsAreRefusedBeforeMailIsCalled(t *testing.T) {
 func TestMailSendDraftNamesTheDraftAndSaysWhenItIsKept(t *testing.T) {
 	r := newMailRig(t)
 	r.store.message = mail.Message{Summary: mail.Summary{To: []string{"a@example.org"}}, Cc: []string{"b@example.org"}}
+	r.store.recipients = 2
 	r.app.acted = mailapp.Acted{Subject: "Draft subject"}
 	res := r.call(t, "mail_send_draft", map[string]any{"id": 11})
 	if res.IsError {
@@ -1064,6 +1073,7 @@ func TestMailAMessageTheDatabaseDoesNotHaveIsNotFoundWithoutAskingMail(t *testin
 	} {
 		r := newMailRig(t)
 		r.store.lookupErr = mail.ErrNotFound
+		r.store.newest = 5
 		res := r.call(t, tool, args)
 		if !res.IsError || !strings.Contains(res.text(), "message not found") {
 			t.Errorf("%s: %+v", tool, res)
@@ -1071,6 +1081,30 @@ func TestMailAMessageTheDatabaseDoesNotHaveIsNotFoundWithoutAskingMail(t *testin
 		if len(r.app.calls) != 0 || r.app.asked != 0 {
 			t.Errorf("%s: Mail was asked: %v", tool, r.app.calls)
 		}
+	}
+}
+
+func TestMailAnIdAboveTheNewestInTheDatabaseGoesToMail(t *testing.T) {
+	r := newMailRig(t)
+	r.store.lookupErr = mail.ErrNotFound
+	r.store.newest = 4
+	if res := r.call(t, "mail_mark_read", map[string]any{"id": 5, "read": true}); res.IsError {
+		t.Error(res.text())
+	}
+	if len(r.app.calls) == 0 {
+		t.Error("Mail was not asked")
+	}
+}
+
+func TestMailSendDraftCountsEveryToAndCcRecipient(t *testing.T) {
+	r := newMailRig(t)
+	r.store.recipients = 150
+	r.store.message = mail.Message{Summary: mail.Summary{MailboxID: 1}}
+	if res := r.call(t, "mail_send_draft", map[string]any{"id": 5}); res.IsError {
+		t.Fatal(res.text())
+	}
+	if got := r.lastAudit(t).Recipients; got != 150 {
+		t.Errorf("audit counted %d recipients, want 150", got)
 	}
 }
 
