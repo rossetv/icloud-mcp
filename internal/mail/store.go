@@ -135,13 +135,13 @@ func (s *Store) RecipientCount(ctx context.Context, id int64) (int, error) {
 		return 0, err
 	}
 	defer rows.Close()
-	n := 0
+	var n int64
 	if rows.Next() {
 		if err := rows.Scan(&n); err != nil {
 			return 0, err
 		}
 	}
-	return n, rows.Err()
+	return int(n), rows.Err()
 }
 
 // NewestID is the highest message row id in the database, 0 when it holds none.
