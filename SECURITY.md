@@ -51,8 +51,10 @@ system, which could hold your data; a missing macOS permission is named.
   cut off with no answer rather than queued.
 - Moving a Drive file to the Trash by path has a small gap between the check that it is the file asked for
   and the move.
-- A send that times out may have gone out. Claude is told to check before retrying, and the audit line says
-  only `error`.
+- A send that times out may have gone out, and a note change cut short may have been made. Claude is told to
+  check before retrying, and the audit line says only `error`.
+- Notes has no way to refuse a write when a note has just changed. The program checks right before it writes,
+  so an edit that syncs in at that very moment can still be overwritten.
 - The local signing certificate is trusted for code signing on the whole Mac. Its key sits in a locked,
   root-only keychain; whoever can unlock it can sign code this Mac then trusts. Remove it with
   `--remove-identity` when you uninstall.
