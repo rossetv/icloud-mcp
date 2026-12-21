@@ -32,6 +32,7 @@ const (
 	snippetLen   = 200
 	bodyBudget   = 20 * time.Second
 	maxTextLen   = 200_000
+	maxLimit     = 100
 )
 
 var (
@@ -90,6 +91,7 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 	if limit <= 0 {
 		limit = defaultLimit
 	}
+	limit = min(limit, maxLimit)
 	rows, err := c.list(ctx, "findByName", text, folderID, limit)
 	if err != nil {
 		return Found{}, err
@@ -98,9 +100,9 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 	if len(res.Notes) >= limit {
 		return res, nil
 	}
-	bctx, cancel := context.WithTimeout(ctx, bodyBudget)
+	bctx, cancel := context.WithTimeout(ctx, bodyBudget+5*time.Second)
 	defer cancel()
-	rows, err = c.list(bctx, "findByBody", text, folderID, limit)
+	m, err := c.get(bctx, "findByBody", text, folderID, limit, int(bodyBudget/time.Second))
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		res.Partial = true
@@ -111,12 +113,15 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 		for _, n := range res.Notes {
 			seen[n.ID] = true
 		}
-		for _, n := range toNotes(rows) {
+		hits, _ := m["hits"].([]any)
+		for _, e := range hits {
+			row, _ := e.(map[string]any)
+			n := toNote(row)
 			if !seen[n.ID] && len(res.Notes) < limit {
 				res.Notes = append(res.Notes, n)
 			}
 		}
-		res.Partial = len(rows) >= limit
+		res.Partial = !boolean(m, "complete") || len(hits) >= limit
 	}
 	return res, nil
 }

@@ -41,20 +41,26 @@ on findByName(q, folderID, cap)
 	end timeout
 end findByName
 
-on findByBody(q, folderID, cap)
-	with timeout of 120 seconds
+on findByBody(q, folderID, cap, budget)
+	set deadline to (current date) + budget
+	with timeout of (budget + 5) seconds
 		tell application "Notes"
 			if folderID is "" then
-				set hits to notes whose plaintext contains q
+				set pool to notes
 			else
-				set hits to notes of (first folder whose id is folderID) whose plaintext contains q
+				set pool to notes of (first folder whose id is folderID)
 			end if
 			set out to {}
-			repeat with n in hits
+			set finished to true
+			repeat with n in pool
+				if (current date) > deadline then
+					set finished to false
+					exit repeat
+				end if
 				if (count of out) ≥ cap then exit repeat
-				set end of out to my describeNote(n)
+				if (plaintext of n) contains q then set end of out to my describeNote(n)
 			end repeat
-			return out
+			return {complete:finished, hits:out}
 		end tell
 	end timeout
 end findByBody

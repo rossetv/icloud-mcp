@@ -47,7 +47,7 @@ func ret(v any) func([]any) (any, error) { return func([]any) (any, error) { ret
 const hostile = `"; do shell script "x" --` + "\n" + `end tell`
 
 func TestFindPassesHostileTextAsArgument(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){"findByName": ret([]any{}), "findByBody": ret([]any{})}}
+	f := &fake{reply: map[string]func([]any) (any, error){"findByName": ret([]any{}), "findByBody": body(true)}}
 	if _, err := New(f).Find(context.Background(), hostile, "id1", 5); err != nil {
 		t.Fatal(err)
 	}
@@ -65,10 +65,18 @@ func row(id string, locked bool, snip string) map[string]any {
 	return map[string]any{"nid": id, "nname": "n" + id, "fname": "Notes", "mtime": time.Unix(1_700_000_000, 0), "islocked": locked, "snippet": snip}
 }
 
+func body(complete bool, rows ...map[string]any) func([]any) (any, error) {
+	hits := make([]any, len(rows))
+	for i, r := range rows {
+		hits[i] = r
+	}
+	return ret(map[string]any{"complete": complete, "hits": hits})
+}
+
 func TestFindMergesDedupesAndCapsSnippets(t *testing.T) {
 	f := &fake{reply: map[string]func([]any) (any, error){
 		"findByName": ret([]any{row("1", false, strings.Repeat("é", 300)), row("2", true, "secret")}),
-		"findByBody": ret([]any{row("2", true, "secret"), row("3", false, "x")}),
+		"findByBody": body(true, row("2", true, "secret"), row("3", false, "x")),
 	}}
 	got, err := New(f).Find(context.Background(), "q", "", 10)
 	if err != nil {
@@ -99,11 +107,21 @@ func TestFindPartial(t *testing.T) {
 	t.Run("body search hits its cap", func(t *testing.T) {
 		f := &fake{reply: map[string]func([]any) (any, error){
 			"findByName": ret([]any{}),
-			"findByBody": ret([]any{row("1", false, ""), row("2", false, "")}),
+			"findByBody": body(true, row("1", false, ""), row("2", false, "")),
 		}}
 		got, _ := New(f).Find(context.Background(), "q", "", 2)
 		if !got.Partial {
 			t.Fatal("want partial")
+		}
+	})
+	t.Run("script stopped scanning", func(t *testing.T) {
+		f := &fake{reply: map[string]func([]any) (any, error){
+			"findByName": ret([]any{}),
+			"findByBody": body(false, row("1", false, "")),
+		}}
+		got, _ := New(f).Find(context.Background(), "q", "", 10)
+		if !got.Partial || len(got.Notes) != 1 {
+			t.Fatalf("got %+v", got)
 		}
 	})
 	t.Run("other errors fail", func(t *testing.T) {
@@ -216,5 +234,15 @@ func TestDelete(t *testing.T) {
 	got, err := New(f).Delete(context.Background(), hostile)
 	if err != nil || got != (Deleted{Name: "T"}) || f.calls[0].args[0] != hostile {
 		t.Fatalf("got %+v, %v, %+v", got, err, f.calls)
+	}
+}
+
+func TestFindClampsLimitAndPassesBudget(t *testing.T) {
+	f := &fake{reply: map[string]func([]any) (any, error){"findByName": ret([]any{}), "findByBody": body(true)}}
+	if _, err := New(f).Find(context.Background(), "q", "", 100000); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls[0].args[2] != maxLimit || f.calls[1].args[2] != maxLimit || f.calls[1].args[3] != int(bodyBudget/time.Second) {
+		t.Fatalf("args %v %v", f.calls[0].args, f.calls[1].args)
 	}
 }
