@@ -98,16 +98,10 @@ func (s *Store) ReminderLists(ctx context.Context) ([]ReminderList, error) {
 	return ls, nil
 }
 
-// Reminders lists reminders, filtered by list, text in the title or notes,
+// FindReminders lists reminders, filtered by list, text in the title or notes,
 // completion and due range, sorted by due date with undated ones last. A due
-// bound leaves out reminders with no due date.
-func (s *Store) Reminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) ([]Reminder, error) {
-	rs, _, err := s.FindReminders(ctx, listIDs, text, completed, dueFrom, dueTo, limit)
-	return rs, err
-}
-
-// FindReminders is Reminders that also says when the store held more matches
-// than the bridge would hand over, so the list may be incomplete.
+// bound leaves out reminders with no due date. It also says when the store held
+// more matches than the bridge would hand over, so the list may be incomplete.
 func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) (reminders []Reminder, incomplete bool, err error) {
 	if dueFrom != nil && dueTo != nil && dueTo.Before(*dueFrom) {
 		return nil, false, Invalid("the due range ends before it starts")
