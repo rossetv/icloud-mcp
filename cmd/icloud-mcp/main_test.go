@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
@@ -31,19 +31,19 @@ func TestMain(m *testing.M) {
 func TestParseArgs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		args       []string
-		name, path string
-		wantErr    bool
+		args    []string
+		name    string
+		wantErr bool
 	}{
-		{args: nil, name: "serve", path: config.DefaultPath},
-		{args: []string{"-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
-		{args: []string{"serve", "-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
-		{args: []string{"version"}, name: "version", path: config.DefaultPath},
+		{args: nil, name: "serve"},
+		{args: []string{"serve"}, name: "serve"},
+		{args: []string{"version"}, name: "version"},
 		{args: []string{"request-access"}, wantErr: true},
 		{args: []string{"bogus"}, wantErr: true},
 		{args: []string{"version", "extra"}, wantErr: true},
 		{args: []string{"serve", "extra"}, wantErr: true},
-		{args: []string{"serve", "-config", ""}, wantErr: true},
+		{args: []string{"-config", "/tmp/x.json"}, wantErr: true},
+		{args: []string{"serve", "-config", "/tmp/x.json"}, wantErr: true},
 		{args: []string{"-token", "abc"}, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -56,8 +56,8 @@ func TestParseArgs(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.name != tt.name || got.configPath != tt.path {
-				t.Fatalf("parseArgs(%q) = %+v, %v; want %s %s", tt.args, got, err, tt.name, tt.path)
+			if err != nil || got.name != tt.name {
+				t.Fatalf("parseArgs(%q) = %+v, %v; want %s", tt.args, got, err, tt.name)
 			}
 		})
 	}
@@ -98,7 +98,9 @@ func TestListenAddr(t *testing.T) {
 
 func TestServeRefusesToStartWithoutConfig(t *testing.T) {
 	t.Parallel()
-	err := serve(t.Context(), filepath.Join(t.TempDir(), "missing.json"), permissions{}, slog.New(slog.DiscardHandler))
+	err := serve(t.Context(), starter{load: func() (config.Config, error) {
+		return config.Load(filepath.Join(t.TempDir(), "missing.json"))
+	}}, permissions{}, slog.New(slog.DiscardHandler))
 	if err == nil || !strings.Contains(err.Error(), "config file") {
 		t.Fatalf("serve with no config file = %v, want a config file error", err)
 	}
@@ -206,16 +208,23 @@ func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
 	}
 	listen := free.Addr().String()
 	_ = free.Close()
-	conf, token, auditLog := filepath.Join(dir, "config.json"), filepath.Join(dir, "token"), filepath.Join(dir, "audit.log")
-	for p, text := range map[string]string{
-		token:    strings.Repeat("example-", 5),
-		auditLog: "",
-		conf: fmt.Sprintf(`{"listen":%q,"public_host":"mcp.example.com","auth":{"mode":"token","token_file":%q},"audit_log":%q}`,
-			listen, token, auditLog),
-	} {
-		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	auditLog := filepath.Join(dir, "audit.log")
+	if err := os.WriteFile(auditLog, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Listen:     listen,
+		PublicHost: "mcp.example.com",
+		Auth:       config.Auth{Mode: config.ModeToken, Token: config.NewSecret(strings.Repeat("example-", 5))},
+		AuditLog:   auditLog,
+		Limits: config.Limits{MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20,
+			CallTimeoutSeconds: 60, RequestsPerMinute: 60},
+	}
+	st := starter{
+		load: func() (config.Config, error) { return cfg, nil },
+		openAudit: func(path string) (*audit.Log, error) {
+			return audit.OpenWith(path, func(os.FileInfo) uint32 { return 1 << 18 })
+		},
 	}
 
 	var events bool
@@ -230,7 +239,7 @@ func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, conf, p, slog.New(slog.DiscardHandler)) }()
+	go func() { done <- serve(ctx, st, p, slog.New(slog.DiscardHandler)) }()
 	select {
 	case <-asked:
 	case err := <-done:

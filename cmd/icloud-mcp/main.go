@@ -1,63 +1,50 @@
 // Command icloud-mcp is an MCP server that gives Claude access to iCloud data on a Mac.
 //
-//	icloud-mcp [serve] [-config path]   serves MCP; what the LaunchAgent runs
+//	icloud-mcp [serve]                  serves MCP; what the LaunchAgent runs
 //	icloud-mcp version                  prints the version
 package main
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
 
+var realStart = starter{
+	load:      func() (config.Config, error) { return config.Load(config.DefaultPath) },
+	openAudit: audit.Open,
+}
+
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = "usage: icloud-mcp [serve [-config path] | version]"
+const usage = "usage: icloud-mcp [serve | version]"
 
-// command is what the arguments ask for.
-type command struct {
-	name       string
-	configPath string
-}
+// command is what the arguments ask for. The config is never named on the
+// command line: the launch agent's plist is writable by the user's own processes.
+type command struct{ name string }
 
 func parseArgs(args []string) (command, error) {
 	name := "serve"
-	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
+	if len(args) > 0 {
 		name, args = args[0], args[1:]
 	}
-	c := command{name: name, configPath: config.DefaultPath}
 	switch name {
-	case "serve":
-		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		fs.StringVar(&c.configPath, "config", config.DefaultPath, "")
-		if err := fs.Parse(args); err != nil {
-			return command{}, err
-		}
-		if fs.NArg() > 0 {
-			return command{}, errors.New("serve takes no arguments")
-		}
-		if c.configPath == "" {
-			return command{}, errors.New("the config path is empty")
-		}
-	case "version":
+	case "serve", "version":
 		if len(args) > 0 {
 			return command{}, fmt.Errorf("%s takes no arguments", name)
 		}
 	default:
 		return command{}, fmt.Errorf("unknown command %q", name)
 	}
-	return c, nil
+	return command{name}, nil
 }
 
 func main() {
@@ -78,7 +65,7 @@ func main() {
 	osa.RunMain(func() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := serve(ctx, cmd.configPath, nativePermissions(), log); err != nil {
+		if err := serve(ctx, realStart, nativePermissions(), log); err != nil {
 			log.Error("icloud-mcp stopped", "err", err)
 			code = 1
 		}

@@ -44,8 +44,14 @@ func useContainerTemp(realHome, dataHome string) error {
 	return os.Setenv("TMPDIR", filepath.Join(dataHome, "tmp"))
 }
 
-func serve(ctx context.Context, configPath string, p permissions, log *slog.Logger) error {
-	cfg, err := config.Load(configPath)
+// starter is where serve gets its config and audit log; tests replace both.
+type starter struct {
+	load      func() (config.Config, error)
+	openAudit func(path string) (*audit.Log, error)
+}
+
+func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) error {
+	cfg, err := st.load()
 	if err != nil {
 		return fmt.Errorf("config is not right:\n%w", err)
 	}
@@ -67,7 +73,7 @@ func serve(ctx context.Context, configPath string, p permissions, log *slog.Logg
 		return err
 	}
 
-	auditLog, err := audit.Open(cfg.AuditLog)
+	auditLog, err := st.openAudit(cfg.AuditLog)
 	if err != nil {
 		return fmt.Errorf("audit log: %w", err)
 	}
