@@ -56,6 +56,10 @@ func Compile(app, source string) (*Script, error) {
 	return &Script{App: app, handle: h}, nil
 }
 
+// ErrNotStarted means the context ended before the script began, so nothing ran.
+// The error also wraps the context's own error.
+var ErrNotStarted = errors.New("osa: call not started")
+
 // slot lets one call at a time into cgo; waiters hold no OS thread.
 var slot = make(chan struct{}, 1)
 
@@ -68,11 +72,12 @@ type result struct {
 }
 
 // Call runs the handler with args on the main thread; calls run one at a time.
-// If ctx ends first Call returns ctx.Err(), but the main-thread call may still
-// run to its end and the next call waits for it.
+// If ctx ends before the call starts, Call returns ErrNotStarted. If it ends
+// after, Call returns ctx.Err(), but the main-thread call may still run to its
+// end and the next call waits for it.
 func (s *Script) Call(ctx context.Context, handler string, args ...any) (any, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, notStarted(err)
 	}
 	enc := make([]any, len(args))
 	for i, a := range args {
@@ -89,11 +94,11 @@ func (s *Script) Call(ctx context.Context, handler string, args ...any) (any, er
 	select {
 	case slot <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, notStarted(ctx.Err())
 	}
 	if err := ctx.Err(); err != nil {
 		<-slot
-		return nil, err
+		return nil, notStarted(err)
 	}
 	ch := make(chan result, 1)
 	go func() {
@@ -109,6 +114,8 @@ func (s *Script) Call(ctx context.Context, handler string, args ...any) (any, er
 		return nil, ctx.Err()
 	}
 }
+
+func notStarted(err error) error { return fmt.Errorf("%w: %w", ErrNotStarted, err) }
 
 func (s *Script) run(handler, argsJSON string) result {
 	ch, ca := C.CString(handler), C.CString(argsJSON)

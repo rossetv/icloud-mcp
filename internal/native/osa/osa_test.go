@@ -152,6 +152,21 @@ func TestContextDeadlineEndsCall(t *testing.T) {
 	}
 }
 
+func TestCallWaitingForTheSlotEndsAsNotStarted(t *testing.T) {
+	slot <- struct{}{}
+	defer func() { <-slot }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	before := inCgo.Load()
+	_, err := echo.Call(ctx, "echo", 1)
+	if !errors.Is(err, ErrNotStarted) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+	if inCgo.Load() != before {
+		t.Error("the script started")
+	}
+}
+
 func TestConcurrentCallsKeepTheirOwnResults(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 40 {
