@@ -266,7 +266,7 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 			return Page{}, ErrBadCursor
 		}
 	}
-	dir, err := t.root.Open(t.rel)
+	dir, err := openFolder(t.root, t.rel)
 	if err != nil {
 		return Page{}, mapErr(err)
 	}
@@ -696,9 +696,14 @@ func sameFile(a, b fs.FileInfo) bool {
 	return okA && okB && x.Dev == y.Dev && x.Ino == y.Ino
 }
 
+// openFolder opens rel to read it as a folder. Without O_NONBLOCK, opening a pipe waits for a writer.
+func openFolder(r *os.Root, rel string) (*os.File, error) {
+	return r.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
 // openPath opens rel inside r without following a final link or downloading it, and returns the path and identity of the open file.
 func openPath(r *os.Root, rel string) (string, fs.FileInfo, error) {
-	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_EVTONLY, 0)
+	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_EVTONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", nil, err
 	}

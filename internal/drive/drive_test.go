@@ -580,6 +580,40 @@ func TestListingAFileSaysItIsNotAFolder(t *testing.T) {
 	}
 }
 
+// promptly runs f and fails the test if it does not return: a blocked open would hold a tool call for ever.
+func promptly(t *testing.T, fifo string, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		// A writer lets the blocked open finish, so the goroutine does not outlive the test.
+		if w, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			_ = w.Close()
+		}
+		t.Fatal("the call blocked on a pipe")
+		return nil
+	}
+}
+
+func TestAPipeIsNotWaitedOnWhenListedOrTrashed(t *testing.T) {
+	e := newEnv(t, false)
+	pipe := filepath.Join(e.base, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := promptly(t, pipe, func() error { _, err := e.d.List(ctx, "pipe", 0, ""); return err })
+	if !errors.Is(err, ErrNotAFolder) {
+		t.Errorf("list: %v", err)
+	}
+	err = promptly(t, pipe, func() error { _, err := e.d.Delete(ctx, "pipe"); return err })
+	if err == nil && len(e.trashed) == 0 {
+		t.Error("delete did nothing and said nothing")
+	}
+}
+
 func TestAFolderCannotMoveIntoItself(t *testing.T) {
 	e := newEnv(t, false)
 	write(t, filepath.Join(e.base, "a", "b", "f.txt"), "x")
