@@ -252,8 +252,8 @@ on trashOf(m)
 	return b
 end trashOf
 
--- Moving is the only safe way to remove mail: Mail aborts when a script sets a message's
--- deleted status. What is already in Trash is left alone.
+-- Moving is the only safe way to remove mail: Mail crashes when a script marks a message
+-- as deleted. What is already in Trash is left alone.
 on toTrash(m)
 	set d to my describe(m)
 	set tgt to my trashOf(m)

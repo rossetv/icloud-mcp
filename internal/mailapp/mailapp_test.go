@@ -188,8 +188,7 @@ func TestSendDraftReportsAKeptDraft(t *testing.T) {
 
 func TestScriptNeverDeletesInPlace(t *testing.T) {
 	// Setting a message's deleted status makes Mail abort, and mail must never be erased; only moves will do.
-	code := regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(source, "")
-	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(code); m != "" {
+	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(source); m != "" {
 		t.Errorf("the script uses %q", m)
 	}
 }
