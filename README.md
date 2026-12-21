@@ -79,8 +79,9 @@ This downloads the release, checks the digest and the signature, re-signs it, pu
 
 Without `--keychain-password-file` the installer asks for the keychain password. For a caller with no one at
 the screen, put the password in a file and pass `--keychain-password-file PATH`. The installer refuses the file
-unless it is a regular file (not a symlink) owned by root with mode 0600, and the password uses only
-`[0-9A-Za-z+/=]`. The password is never put on a command line. A random hex password
+unless it is a regular file (not a symlink) owned by root, mode 0600 or stricter, in a folder that is
+owned by root and not writable by group or others. The password is one line of `[0-9A-Za-z+/=]` only, and
+the `--keychain` path must hold no spaces. The password is never put on a command line. A random hex password
 (`openssl rand -hex 32`) fits, set on the keychain with `security set-keychain-password`.
 
 The trade-off: with the password on disk, anyone with root can sign as the local identity, which root could
@@ -92,6 +93,7 @@ it is rolled back too. Exit codes, for a caller that sends alerts:
 | Code | Meaning |
 | --- | --- |
 | 0 | Installed and running. |
+| 2 | Wrong usage: a missing or unknown option. Nothing ran. |
 | 1 | Failed before the running app was touched. Nothing changed. |
 | 3 | Failed after the stop. The old app was restored and is running. |
 | 5 | The old app did not stop in time. It was started again and nothing changed: safe to retry later. |
