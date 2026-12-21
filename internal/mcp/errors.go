@@ -3,9 +3,12 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
 )
 
 const maxErrorRunes = 300
@@ -44,6 +47,41 @@ func message(err error, changes bool) string {
 		return "cancelled"
 	}
 	return clip(err.Error())
+}
+
+// maxErrorTypes caps how much of an error's chain is logged.
+const maxErrorTypes = 8
+
+// errorAttrs names an error for the log by its Go types and kind codes, never
+// its text, which may hold the owner's data.
+func errorAttrs(err error) []any {
+	var types []string
+	var walk func(error)
+	walk = func(err error) {
+		if err == nil || len(types) >= maxErrorTypes {
+			return
+		}
+		types = append(types, fmt.Sprintf("%T", err))
+		switch u := err.(type) { //nolint:errorlint // walks each link of the chain itself
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, e := range u.Unwrap() {
+				walk(e)
+			}
+		}
+	}
+	walk(err)
+	attrs := []any{"error_types", strings.Join(types, ",")}
+	var oe *osa.Error
+	if errors.As(err, &oe) {
+		attrs = append(attrs, "osa_kind", string(oe.Kind), "osa_number", oe.Number)
+	}
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		attrs = append(attrs, "sqlite_kind", int(se.Kind), "sqlite_code", se.Code)
+	}
+	return attrs
 }
 
 // outcome is the audit outcome for a call's error.

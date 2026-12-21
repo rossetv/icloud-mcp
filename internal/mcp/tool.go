@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,6 +29,12 @@ type Handler[In, Out any] func(ctx context.Context, in In) (Out, error)
 // opaque ids and counts only. Tool and Outcome are filled in by the server.
 type Audited interface {
 	Audit() audit.Entry
+}
+
+// Targeted is implemented by an input that names, by opaque ids, the items a
+// call will act on; a failed call records them, since it may have acted first.
+type Targeted interface {
+	AuditTargets() []string
 }
 
 // WithContent is implemented by a result that carries content besides its JSON,
@@ -118,13 +125,27 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	out, err := run(ctx, ts.deps.CallTimeout, h, in)
 
 	var e audit.Entry
-	if a, ok := any(out).(Audited); ok && err == nil {
-		e = a.Audit()
+	var content []sdk.Content
+	if err == nil {
+		err = guard(func() {
+			if a, ok := any(out).(Audited); ok {
+				e = a.Audit()
+			}
+			if c, ok := any(out).(WithContent); ok {
+				content = c.Content()
+			}
+		})
+	}
+	if t, ok := any(in).(Targeted); ok && err != nil && len(e.ItemIDs) == 0 {
+		_ = guard(func() { e.ItemIDs = t.AuditTargets() })
 	}
 	e.Tool, e.Outcome = name, outcome(err)
 	auditErr := ts.deps.Audit.Record(e)
-	ts.deps.Logger.Info("tool call", "tool", name, "outcome", e.Outcome,
-		"duration", ts.deps.Now().Sub(start), "audited", auditErr == nil)
+	attrs := []any{"tool", name, "outcome", e.Outcome, "duration", ts.deps.Now().Sub(start), "audited", auditErr == nil}
+	if err != nil {
+		attrs = append(attrs, errorAttrs(err)...)
+	}
+	ts.deps.Logger.Info("tool call", attrs...)
 
 	var zero Out
 	switch {
@@ -136,10 +157,26 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 		return failed(message(err, k != kindRead)), zero, nil
 	}
 	res := &sdk.CallToolResult{}
-	if c, ok := any(out).(WithContent); ok {
-		res.Content = c.Content()
+	if len(content) > 0 {
+		// With Content set the SDK sends an object result only as structured
+		// content, which some clients do not show; send its JSON as text too.
+		if b, jerr := json.Marshal(out); jerr == nil {
+			content = append(content, &sdk.TextContent{Text: string(b)})
+		}
+		res.Content = content
 	}
 	return res, out, nil
+}
+
+// guard runs f and turns a panic into errPanic.
+func guard(f func()) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errPanic
+		}
+	}()
+	f()
+	return nil
 }
 
 // run calls h with a deadline and turns a panic into an error. A failure after

@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
 
 type echoIn struct {
@@ -128,6 +131,10 @@ func TestErrorsBecomePlainToolErrors(t *testing.T) {
 		}, "Automation for Mail", audit.OutcomeRefused},
 		{"read timeout", Read[echoIn, echoOut], block, "timed out; try again", audit.OutcomeError},
 		{"write timeout", Write[echoIn, echoOut], block, "check whether it was done", audit.OutcomeError},
+		{"problem after timeout", Write[echoIn, echoOut], func(ctx context.Context, _ echoIn) (echoOut, error) {
+			<-ctx.Done()
+			return echoOut{}, Problem("not sent: Mail was busy; try again")
+		}, "not sent: Mail was busy; try again", audit.OutcomeRefused},
 		{"panic", Read[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
 			panic("secret subject line")
 		}, "internal error", audit.OutcomeError},
@@ -144,7 +151,7 @@ func TestErrorsBecomePlainToolErrors(t *testing.T) {
 			if !r.IsError || !strings.Contains(r.text(), c.want) {
 				t.Fatalf("result %+v, want error with %q", r, c.want)
 			}
-			if c.name == "problem" && r.text() != c.want {
+			if strings.HasPrefix(c.name, "problem") && r.text() != c.want {
 				t.Fatalf("problem text %q, want it as is", r.text())
 			}
 			if strings.Contains(r.text(), "goroutine") || strings.Contains(r.text(), "secret") {
@@ -200,8 +207,75 @@ func TestResultCarriesImage(t *testing.T) {
 		})
 	}))
 	r := callTool(t, h, "p", map[string]any{"query": "x"})
-	if r.IsError || len(r.Content) != 1 || r.Content[0].Type != "image" ||
+	if r.IsError || len(r.Content) != 2 || r.Content[0].Type != "image" ||
 		string(r.Content[0].Data) != string(png) || r.Content[0].MIMEType != "image/png" {
 		t.Fatalf("result %+v", r)
+	}
+	if c := r.Content[1]; c.Type != "text" || !strings.Contains(c.Text, `"name":"a.png"`) {
+		t.Fatalf("no JSON text beside the image: %+v", c)
+	}
+}
+
+type targetIn struct {
+	IDs []string `json:"ids"`
+}
+
+func (in targetIn) AuditTargets() []string { return in.IDs }
+
+func TestFailedDestructiveCallAuditsItsTargets(t *testing.T) {
+	a := &fakeAudit{}
+	h := newHandler(t, testDeps(a, func(ts *Toolset) {
+		Destructive(ts, Tool{Name: "del", Description: "deletes, permanently"}, func(context.Context, targetIn) (deleteOut, error) {
+			return deleteOut{}, errors.New("lost the connection")
+		})
+	}))
+	callTool(t, h, "del", map[string]any{"ids": []string{"msg-1", "msg-2"}})
+	if e := a.all(); len(e) != 1 || e[0].Outcome != audit.OutcomeError || fmt.Sprint(e[0].ItemIDs) != "[msg-1 msg-2]" {
+		t.Fatalf("audit %+v", e)
+	}
+}
+
+type ptrOut struct {
+	IDs []string `json:"ids"`
+}
+
+func (o *ptrOut) Audit() audit.Entry { return audit.Entry{ItemIDs: o.IDs} }
+
+type ptrPreview struct {
+	Name string `json:"name"`
+}
+
+func (o *ptrPreview) Content() []sdk.Content { return []sdk.Content{Image(nil, o.Name)} }
+
+func TestNilResultIsAFailureNotACrash(t *testing.T) {
+	nilOut := func(context.Context, echoIn) (*ptrOut, error) { return nil, nil }
+	nilPreview := func(context.Context, echoIn) (*ptrPreview, error) { return nil, nil }
+	regs := map[string]Register{
+		"audit":   one(Destructive[echoIn, *ptrOut], Tool{Name: "t", Description: "deletes"}, nilOut),
+		"content": one(Read[echoIn, *ptrPreview], Tool{Name: "t", Description: "previews"}, nilPreview),
+	}
+	for name, reg := range regs {
+		t.Run(name, func(t *testing.T) {
+			a := &fakeAudit{}
+			r := callTool(t, newHandler(t, testDeps(a, reg)), "t", map[string]any{"query": "x"})
+			if !r.IsError || !strings.Contains(r.text(), "internal error") {
+				t.Fatalf("result %+v", r)
+			}
+			if e := a.all(); len(e) != 1 || e[0].Outcome != audit.OutcomeError {
+				t.Fatalf("audit %+v", e)
+			}
+		})
+	}
+}
+
+func TestUnmappedErrorLogsItsTypeNotItsText(t *testing.T) {
+	var logs bytes.Buffer
+	d := testDeps(&fakeAudit{}, one(Read[echoIn, echoOut], Tool{Name: "t", Description: "test"}, func(context.Context, echoIn) (echoOut, error) {
+		return echoOut{}, fmt.Errorf("open: %w", &osa.Error{Kind: osa.KindUnavailable, App: "Notes"})
+	}))
+	d.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	callTool(t, newHandler(t, d), "t", map[string]any{"query": "x"})
+	if l := logs.String(); !strings.Contains(l, "*osa.Error") || !strings.Contains(l, string(osa.KindUnavailable)) || strings.Contains(l, "open:") {
+		t.Fatalf("log %q", l)
 	}
 }
