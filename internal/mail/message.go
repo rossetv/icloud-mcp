@@ -67,8 +67,30 @@ func (s *Store) summary(ctx context.Context, id int64) (Summary, error) {
 	return items[0], nil
 }
 
+// emlxFile is where a message file was found.
+type emlxFile struct {
+	path    string
+	partial bool
+}
+
+// walkCache holds, for one search, the files found by walking a mailbox folder.
+type walkCache struct {
+	byDir map[string]map[int64]emlxFile
+}
+
+// dataFolders returns the folders below Data that hold message id: its
+// thousands, one digit per folder, last digit first.
+func dataFolders(id int64) []string {
+	var out []string
+	for n := id / 1000; n > 0; n /= 10 {
+		out = append(out, strconv.FormatInt(n%10, 10))
+	}
+	return out
+}
+
 // emlxPath finds the message file of a message and whether it is a partial one.
-func (s *Store) emlxPath(id int64, mailboxURL string) (path string, partial bool, err error) {
+// c may be nil; pass the same cache for every message of one search.
+func (s *Store) emlxPath(ctx context.Context, c *walkCache, id int64, mailboxURL string) (path string, partial bool, err error) {
 	account, parts := mailboxParts(mailboxURL)
 	if account == "" || account == ".." || len(parts) == 0 {
 		return "", false, fs.ErrNotExist
@@ -80,30 +102,89 @@ func (s *Store) emlxPath(id int64, mailboxURL string) (path string, partial bool
 		}
 		dir = filepath.Join(dir, p+".mbox")
 	}
-	full, part := strconv.FormatInt(id, 10)+".emlx", strconv.FormatInt(id, 10)+".partial.emlx"
-	found := errors.New("found")
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+	if f, ok := directFile(dir, id); ok {
+		return f.path, f.partial, nil
+	}
+	if c == nil {
+		c = &walkCache{}
+	}
+	files, err := c.files(ctx, dir)
+	if err != nil {
+		return "", false, err
+	}
+	f, ok := files[id]
+	if !ok {
+		return "", false, fs.ErrNotExist
+	}
+	return f.path, f.partial, nil
+}
+
+// directFile looks for the file where Mail stores it, below each store folder of dir.
+func directFile(dir string, id int64) (emlxFile, bool) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return emlxFile{}, false
+	}
+	sub := append([]string{"Data"}, dataFolders(id)...)
+	name := strconv.FormatInt(id, 10)
+	for _, ext := range []string{".emlx", ".partial.emlx"} {
+		for _, e := range ents {
+			if !e.IsDir() || strings.HasSuffix(e.Name(), ".mbox") {
+				continue
+			}
+			p := filepath.Join(append(append([]string{dir, e.Name()}, sub...), "Messages", name+ext)...)
+			if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+				return emlxFile{p, ext == ".partial.emlx"}, true
+			}
+		}
+	}
+	return emlxFile{}, false
+}
+
+// files walks dir once and maps each message id to its file.
+func (c *walkCache) files(ctx context.Context, dir string) (map[int64]emlxFile, error) {
+	if m, ok := c.byDir[dir]; ok {
+		return m, nil
+	}
+	m := map[int64]emlxFile{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if werr != nil {
 			return nil
 		}
-		switch {
-		case d.IsDir() && d.Name() == "Attachments":
-			return filepath.SkipDir
-		case d.Name() == full:
-			path, partial = p, false
-			return found
-		case d.Name() == part && path == "":
-			path, partial = p, true
+		if d.IsDir() {
+			if d.Name() == "Attachments" || (p != dir && strings.HasSuffix(d.Name(), ".mbox")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		partial := false
+		num, ok := strings.CutSuffix(d.Name(), ".emlx")
+		if n, isPartial := strings.CutSuffix(num, ".partial"); ok && isPartial {
+			num, partial = n, true
+		}
+		if !ok {
+			return nil
+		}
+		id, perr := strconv.ParseInt(num, 10, 64)
+		if perr != nil {
+			return nil
+		}
+		if old, seen := m[id]; !seen || (old.partial && !partial) {
+			m[id] = emlxFile{p, partial}
 		}
 		return nil
 	})
-	if path == "" {
-		return "", false, fs.ErrNotExist
+	if err != nil {
+		return nil, err
 	}
-	if err != nil && !errors.Is(err, found) {
-		return "", false, err
+	if c.byDir == nil {
+		c.byDir = map[string]map[int64]emlxFile{}
 	}
-	return path, partial, nil
+	c.byDir[dir] = m
+	return m, nil
 }
 
 func readEMLX(path string) ([]byte, error) {
@@ -124,8 +205,8 @@ func parseEMLX(path string) (*mime.Message, error) {
 	return mime.ParseEMLX(f, mime.Limits{})
 }
 
-func (s *Store) bodyText(m Summary) (string, error) {
-	p, _, err := s.emlxPath(m.ID, m.mailboxURL)
+func (s *Store) bodyText(ctx context.Context, c *walkCache, m Summary) (string, error) {
+	p, _, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +258,7 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	if out.To, err = s.recipients(ctx, id, 100); err != nil {
 		return Message{}, err
 	}
-	path, partial, err := s.emlxPath(id, sum.mailboxURL)
+	path, partial, err := s.emlxPath(ctx, nil, id, sum.mailboxURL)
 	if err != nil {
 		return out, nil
 	}
@@ -245,7 +326,7 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, _, err := s.emlxPath(id, sum.mailboxURL)
+	path, _, err := s.emlxPath(ctx, nil, id, sum.mailboxURL)
 	if err != nil {
 		return nil, errors.New("message is not downloaded")
 	}
@@ -258,7 +339,7 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 	if err != nil {
 		return attach.Result{}, err
 	}
-	path, partial, err := s.emlxPath(msgID, sum.mailboxURL)
+	path, partial, err := s.emlxPath(ctx, nil, msgID, sum.mailboxURL)
 	if err != nil {
 		return attach.Result{}, errors.New("message is not downloaded")
 	}

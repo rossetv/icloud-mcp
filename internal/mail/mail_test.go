@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,7 @@ type msg struct {
 	body           string // when set, an emlx file is written
 	raw            string // full rfc822 text instead of a generated one
 	partial        bool
+	elsewhere      bool // stored where a direct lookup does not look
 	att            bool
 }
 
@@ -139,7 +141,12 @@ func (f *fixture) add(m msg) {
 	for _, p := range parts {
 		dir = filepath.Join(dir, p+".mbox")
 	}
-	dir = filepath.Join(dir, "UUID", "Data", "1", "2")
+	dir = filepath.Join(dir, "UUID", "Data")
+	if m.elsewhere {
+		dir = filepath.Join(dir, "1", "2")
+	} else {
+		dir = filepath.Join(append([]string{dir}, dataFolders(m.id)...)...)
+	}
 	name := fmt.Sprintf("%d.emlx", m.id)
 	if m.partial {
 		name = fmt.Sprintf("%d.partial.emlx", m.id)
@@ -423,7 +430,7 @@ func TestAttachments(t *testing.T) {
 	partialRaw := mixedHead + "Content-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\r\n--b--\r\n"
 	f.add(msg{id: 2, subject: "partial", partial: true, raw: partialRaw})
 	f.add(msg{id: 3, subject: "partial missing", partial: true, raw: partialRaw})
-	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data", "1", "2")
+	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data")
 	f.write(filepath.Join(dir, "Attachments", "2", "2", "note.txt"), "stored elsewhere")
 	s := f.open()
 	ctx := context.Background()
@@ -485,5 +492,72 @@ func TestNewSince(t *testing.T) {
 	}
 	if pos, _, _ := markers.Get("mail"); pos.ID != 8 {
 		t.Errorf("marker moved on an empty call: %+v", pos)
+	}
+}
+
+func TestDataFolders(t *testing.T) {
+	for _, c := range []struct {
+		id   int64
+		want []string
+	}{
+		{1, nil},
+		{999, nil},
+		{1000, []string{"1"}},
+		{49123, []string{"9", "4"}},
+		{123456, []string{"3", "2", "1"}},
+		{1020304, []string{"0", "2", "0", "1"}},
+	} {
+		if got := dataFolders(c.id); !slices.Equal(got, c.want) {
+			t.Errorf("dataFolders(%d) = %v, want %v", c.id, got, c.want)
+		}
+	}
+}
+
+func TestMessageFileLookup(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 5, body: "small"})
+	f.add(msg{id: 123456, body: "deep"})
+	f.add(msg{id: 7, body: "odd place", elsewhere: true})
+	f.add(msg{id: 8, body: "partial", partial: true})
+	f.add(msg{id: 9})
+	s := f.open()
+	ctx := context.Background()
+	for _, c := range []struct {
+		id      int64
+		suffix  string
+		partial bool
+		missing bool
+	}{
+		{5, filepath.Join("Data", "Messages", "5.emlx"), false, false},
+		{123456, filepath.Join("Data", "3", "2", "1", "Messages", "123456.emlx"), false, false},
+		{7, filepath.Join("Data", "1", "2", "Messages", "7.emlx"), false, false},
+		{8, filepath.Join("Data", "Messages", "8.partial.emlx"), true, false},
+		{9, "", false, true},
+	} {
+		url := "imap://" + acct + "/INBOX"
+		p, partial, err := s.emlxPath(ctx, nil, c.id, url)
+		if c.missing {
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("id %d: err = %v", c.id, err)
+			}
+			continue
+		}
+		if err != nil || !strings.HasSuffix(p, c.suffix) || partial != c.partial {
+			t.Errorf("id %d: %q %v %v", c.id, p, partial, err)
+		}
+	}
+	if _, _, err := s.emlxPath(ctx, nil, 5, "imap://"+acct+"/..%2F..%2Fx"); err == nil {
+		t.Error("path escaping the mailbox folder accepted")
+	}
+}
+
+func TestMessageFileWalkStopsWithContext(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 7, body: "odd place", elsewhere: true})
+	s := f.open()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.emlxPath(ctx, nil, 7, "imap://"+acct+"/INBOX"); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
 	}
 }

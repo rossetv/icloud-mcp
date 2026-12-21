@@ -201,13 +201,14 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 		}
 		needle := strings.ToLower(q.Text)
 		scanned := 0
+		files := &walkCache{}
 		for _, c := range cands {
 			if ctx.Err() != nil {
 				incomplete = true
 				break
 			}
 			scanned++
-			if text, err := s.bodyText(c); err == nil && strings.Contains(strings.ToLower(text), needle) {
+			if text, err := s.bodyText(ctx, files, c); err == nil && strings.Contains(strings.ToLower(text), needle) {
 				items = append(items, c)
 			}
 		}
