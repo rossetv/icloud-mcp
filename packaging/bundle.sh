@@ -31,13 +31,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 version=${VERSION:-$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)}
 
+# Info.plist promises this; in CC, so cgo objects cached for another target are not reused.
+min_macos=$(plutil -extract LSMinimumSystemVersion raw -o - "$here/Info.plist")
 app="$out/iCloud MCP.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 
 (
 	cd "$root"
-	CGO_ENABLED=1 GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch" \
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch -mmacosx-version-min=$min_macos" \
 		go build -trimpath -ldflags "-s -w -X main.version=$version" \
 		-o "$app/Contents/MacOS/icloud-mcp" ./cmd/icloud-mcp
 )
