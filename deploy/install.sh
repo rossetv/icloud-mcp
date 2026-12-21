@@ -245,7 +245,7 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0
+stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0
 # The plist to start the old agent from: the user's own if root can trust it, else the global one.
 # A FIFO or link the owner placed is never handed to launchctl.
 rollback_plist() { # prints the path; fails when there is none
@@ -257,6 +257,24 @@ rollback_plist() { # prints the path; fails when there is none
 		fi
 	done
 	return 1
+}
+# The rotation job and its script copy go back as they were, or go away if there were none.
+restore_rotation() {
+	[ "$rotation_touched" = 1 ] || return 0
+	local ok=1
+	launchctl bootout "system/$rotate_label" 2>/dev/null || true
+	if [ -f "$aside/rotate.plist" ]; then
+		install -m 0644 -o root -g wheel "$aside/rotate.plist" "$rotate_plist" || ok=0
+		launchctl bootstrap system "$rotate_plist" || ok=0
+	else
+		rm -f "$rotate_plist" || ok=0
+	fi
+	if [ -f "$aside/install.sh" ]; then
+		install -m 0755 -o root -g wheel "$aside/install.sh" "$config_dir/install.sh" || ok=0
+	else
+		rm -f "$config_dir/install.sh" || ok=0
+	fi
+	[ "$ok" = 1 ]
 }
 rollback() {
 	local ok=1 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
@@ -285,6 +303,7 @@ rollback() {
 		else
 			ok=0
 		fi
+		restore_rotation || ok=0
 	fi
 	if [ "$ok" = 1 ]; then
 		launchctl kickstart -k "gui/$uid/$label" || ok=0
@@ -313,14 +332,17 @@ rollback() {
 		final_status=4
 	fi
 }
-# A first install has no old app to put back: what the failed run added is taken away, so the
-# failure leaves the Mac as it was. If that fails too, the exit says so.
+# A first install, with nothing of ours on the Mac before it, has no old app to put back: what the
+# failed run added is taken away, so the failure leaves the Mac as it was. If that fails too, the
+# exit says so.
 undo_first() {
 	local ok=1
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
-	launchctl bootout "system/$rotate_label" 2>/dev/null || true
 	sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist" || ok=0
-	rm -f "$rotate_plist" "$config_dir/install.sh" || ok=0
+	if [ "$rotation_touched" = 1 ]; then
+		launchctl bootout "system/$rotate_label" 2>/dev/null || true
+		rm -f "$rotate_plist" "$config_dir/install.sh" || ok=0
+	fi
 	rm -rf "$app" "$aside" || ok=0
 	if [ "$ok" != 1 ]; then
 		echo "install.sh: the install failed and what it added could not be removed: the service may be running" >&2
@@ -519,8 +541,15 @@ install_release() {
 			exit 4
 		fi
 	fi
-	# A first install has no old app to put back; from here a failure with one rolls back.
-	if [ -e "$app" ]; then stopped=1; else first_added=1; fi
+	# Anything of ours already on the Mac makes this an update, even with the app gone: a failure
+	# then puts back what is left and never deletes it. Only a Mac with none of it gets the undo.
+	if [ -e "$app" ] || [ -e "$home/Library/LaunchAgents/$label.plist" ] || [ -L "$home/Library/LaunchAgents/$label.plist" ] ||
+		[ -e "$prefix/Library/LaunchAgents/$label.plist" ] || [ -e "$rotate_plist" ] || [ -L "$rotate_plist" ] ||
+		launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+		stopped=1
+	else
+		first_added=1
+	fi
 	old_pid="$(pid_of "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)")"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
@@ -595,6 +624,10 @@ install_release() {
 	esac
 	# 9. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
 	# this script in the root-owned configuration folder, so nothing a user can write is run as root.
+	# The old job and script are kept in $aside until the new ones run, so a failure here puts them back.
+	[ ! -f "$rotate_plist" ] || cp "$rotate_plist" "$aside/rotate.plist"
+	[ ! -f "$config_dir/install.sh" ] || cp "$config_dir/install.sh" "$aside/install.sh"
+	rotation_touched=1
 	install -m 0755 -o root -g wheel "$here/install.sh" "$config_dir/install.sh"
 	cp "$here/rotate.plist.example" "$work/rotate.plist"
 	plutil -replace Label -string "$rotate_label" "$work/rotate.plist"
