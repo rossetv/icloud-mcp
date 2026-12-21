@@ -642,3 +642,50 @@ func TestAttachmentStoredBesideMessageListsItsFileSize(t *testing.T) {
 		t.Errorf("attachments = %+v %v", m.Attachments, err)
 	}
 }
+
+func TestEachPartOpensItsOwnStoredFile(t *testing.T) {
+	missing := func(name string) string {
+		return "Content-Type: text/plain; name=\"" + name + "\"\r\nContent-Disposition: attachment; filename=\"" + name + "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\r\n"
+	}
+	f := newFixture(t, true)
+	f.add(msg{id: 2, subject: "nested", partial: true, raw: "Subject: nested\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" +
+		"--b\r\nContent-Type: multipart/related; boundary=\"r\"\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>\r\n--r\r\n" + missing("logo.txt") + "--r--\r\n" +
+		"--b\r\n" + missing("invoice.txt") +
+		"--b\r\n" + missing("gone.txt") +
+		"--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\nContent-Type: multipart/mixed; boundary=\"i\"\r\n\r\n--i\r\nContent-Type: text/plain\r\n\r\ninner\r\n--i\r\n" + missing("inner.txt") + "--i--\r\n" +
+		"--b--\r\n"})
+	f.add(msg{id: 3, subject: "single", partial: true, raw: "Subject: single\r\n" + missing("only.txt")})
+	atts := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data", "Attachments")
+	// Mail leaves the message itself out of a part's number: the logo is 1.2 and the invoice 2.
+	f.write(filepath.Join(atts, "2", "1.2", "logo.txt"), "logo")
+	f.write(filepath.Join(atts, "2", "2", "invoice.txt"), "invoice")
+	f.write(filepath.Join(atts, "2", "1.3", "other.txt"), "not gone.txt")
+	f.write(filepath.Join(atts, "2", "4.1.2", "other.txt"), "not inner.txt")
+	f.write(filepath.Join(atts, "3", "1", "only.txt"), "only")
+	s := f.open()
+	ctx := context.Background()
+
+	m, err := s.Message(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"logo.txt": "logo", "invoice.txt": "invoice", "gone.txt": "", "inner.txt": ""}
+	seen := 0
+	for _, a := range m.Attachments {
+		w, ok := want[a.Name]
+		if !ok {
+			continue
+		}
+		seen++
+		data, _, err := s.AttachmentBytes(ctx, 2, a.Index)
+		if string(data) != w || a.Available != (w != "") || (w == "") != errors.Is(err, ErrNotDownloaded) {
+			t.Errorf("%s: %q, available %v, %v; want %q", a.Name, data, a.Available, err, w)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("listed %+v", m.Attachments)
+	}
+	if data, _, err := s.AttachmentBytes(ctx, 3, 0); err != nil || string(data) != "only" {
+		t.Errorf("single part: %q %v", data, err)
+	}
+}

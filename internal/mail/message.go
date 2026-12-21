@@ -226,22 +226,25 @@ func addrStrings(as []mime.Address) []string {
 	return out
 }
 
-// partialFile finds the stored file of a part of a partial message, and its size.
-func partialFile(emlx string, id int64, part mime.Part) (string, int, bool) {
-	base := filepath.Join(filepath.Dir(filepath.Dir(emlx)), "Attachments", strconv.FormatInt(id, 10))
-	for _, idx := range []string{part.Index, strings.TrimPrefix(part.Index, "1.")} {
-		if idx == "" || strings.ContainsAny(idx, `/\`) || idx == ".." {
-			continue
+// partialFile finds the stored file of parts[i] of a partial message, and its size. Mail names the
+// folder by the part's number inside the message, so our "1.2" is its "2"; a lone part is "1" in both.
+func partialFile(emlx string, id int64, parts []mime.Part, i int) (string, int, bool) {
+	index := parts[i].Index
+	for _, p := range parts {
+		// Inside an attached message the two numberings differ, and a guess could open another part's file.
+		if p.ContentType == "message/rfc822" && strings.HasPrefix(index, p.Index+".") {
+			return "", 0, false
 		}
-		ents, err := os.ReadDir(filepath.Join(base, idx))
-		if err != nil {
-			continue
-		}
-		for _, e := range ents {
-			p := filepath.Join(base, idx, e.Name())
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() <= int64(mime.DefaultLimits().MaxAttachmentBytes) {
-				return p, int(fi.Size()), true
-			}
+	}
+	dir := filepath.Join(filepath.Dir(filepath.Dir(emlx)), "Attachments", strconv.FormatInt(id, 10), strings.TrimPrefix(index, "1."))
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return "", 0, false
+	}
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() <= int64(mime.DefaultLimits().MaxAttachmentBytes) {
+			return p, int(fi.Size()), true
 		}
 	}
 	return "", 0, false
@@ -275,7 +278,7 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	for i, p := range msg.Parts {
 		avail, size := !p.Missing, p.Size
 		if !avail && partial {
-			_, size, avail = partialFile(path, id, p)
+			_, size, avail = partialFile(path, id, msg.Parts, i)
 		}
 		out.Attachments = append(out.Attachments, AttachmentInfo{Index: i, Name: p.Filename, Type: p.ContentType, Size: size, Available: avail})
 	}
@@ -353,7 +356,7 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	part := msg.Parts[index]
 	var data []byte
 	if partial {
-		if p, _, ok := partialFile(path, msgID, part); ok {
+		if p, _, ok := partialFile(path, msgID, msg.Parts, index); ok {
 			if b, err := os.ReadFile(p); err == nil {
 				data = b
 			}
