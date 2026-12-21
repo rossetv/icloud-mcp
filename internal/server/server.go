@@ -220,7 +220,9 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if v := recover(); v != nil {
 			if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 				rec.kind = "aborted"
-				f.log.Warn("request", "method", req.Method, "outcome", rec.kind)
+				if f.mayLogRefused() {
+					f.log.Warn("request", "method", req.Method, "outcome", rec.kind)
+				}
 				panic(v)
 			}
 			rec.kind = "panic"

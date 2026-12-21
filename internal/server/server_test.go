@@ -548,3 +548,36 @@ func TestTimedOutCallReachesClaudeThroughTheFront(t *testing.T) {
 		t.Fatalf("result %+v", resp.Result)
 	}
 }
+
+func TestCutOffFloodWritesOnlyAFewLogLines(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.failDelay = time.Hour })
+	ctx, cancel := context.WithCancel(context.Background())
+	const extra = 400
+	var aborted atomic.Int32
+	var wg sync.WaitGroup
+	for range maxFailing + extra {
+		wg.Go(func() {
+			defer func() {
+				if v := recover(); v != nil {
+					if err, ok := v.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+						panic(v)
+					}
+					aborted.Add(1)
+				}
+			}()
+			e.do(req(wrongToken).WithContext(ctx))
+		})
+	}
+	for deadline := time.Now().Add(10 * time.Second); aborted.Load() < extra; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("only %d requests were cut off", aborted.Load())
+		}
+	}
+	got := strings.Count(e.logs.String(), "outcome=aborted")
+	cancel()
+	wg.Wait()
+	if got > 2*refusedLogsPerSecond {
+		t.Errorf("%d cut-off requests wrote %d log lines", extra, got)
+	}
+}
