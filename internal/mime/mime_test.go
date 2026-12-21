@@ -284,7 +284,7 @@ func TestNestedLinksStayLinear(t *testing.T) {
 func TestLinkTargetShownAfterManyNestedLinks(t *testing.T) {
 	src := strings.Repeat(`<a href="https://example.com/x">`, 40) + "hi" + strings.Repeat(`</a>`, 40) + " after"
 	got := HTMLToText(strings.NewReader(src), 10_000)
-	if !strings.HasSuffix(got, "after") {
-		t.Fatalf("%q", got)
+	if want := "hi (https://example.com/x) after"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
