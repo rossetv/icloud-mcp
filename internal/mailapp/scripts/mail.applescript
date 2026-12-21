@@ -104,6 +104,7 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 			move m to tgt
 			set item 3 of d to name of tgt
 		end tell
+		set item 1 of d to 0
 		return d
 	end timeout
 end moveMessage
@@ -119,6 +120,7 @@ on archiveMessage(pId, pAcct, pBox)
 			move m to tgt
 			set item 3 of d to name of tgt
 		end tell
+		set item 1 of d to 0
 		return d
 	end timeout
 end archiveMessage
@@ -132,6 +134,7 @@ on deleteMessage(pId, pAcct, pBox)
 			move m to tgt
 			set item 3 of d to name of tgt
 		end tell
+		set item 1 of d to 0
 		return d
 	end timeout
 end deleteMessage
@@ -142,6 +145,7 @@ on eraseMessage(pId, pAcct, pBox)
 		set d to my describe(m)
 		tell application "Mail" to set item 3 of d to name of (my trashOf(m))
 		set erased to my eraseMsg(m)
+		set item 1 of d to 0
 		return d & {erased}
 	end timeout
 end eraseMessage

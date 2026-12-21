@@ -44,8 +44,9 @@ type Ref struct {
 	Mailbox string
 }
 
-// Acted says what a changing call acted on. ID is 0 when the message is gone
-// or not yet findable (a sent message).
+// Acted says what a changing call acted on. ID is 0 when the message's id is
+// not known: it was sent, erased or moved (Mail gives a moved message a new id),
+// or a saved draft could not be told apart from others with its subject.
 type Acted struct {
 	ID      int64
 	Subject string
