@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -27,10 +29,36 @@ type Store struct {
 	mu  sync.Mutex
 }
 
-// Open creates dir with mode 0700 if it is missing.
+// getuid is replaced in tests.
+var getuid = os.Getuid
+
+// Open creates dir with mode 0700 if it is missing, tightens a wider one to
+// 0700, refuses one owned by another user, and removes temp files left by an
+// interrupted write.
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("marker directory: %w", err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("marker directory: %w", err)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
+		return nil, errors.New("marker directory is not owned by the service user")
+	}
+	if fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("marker directory: %w", err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("marker directory: %w", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
 	}
 	return &Store{dir: dir}, nil
 }

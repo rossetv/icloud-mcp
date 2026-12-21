@@ -64,3 +64,40 @@ func TestCorruptFileIsAnErrorNotAReset(t *testing.T) {
 		t.Fatal("corrupt file read as ok")
 	}
 }
+
+func TestWideDirectoryIsTightenedAndLeftoversRemoved(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "markers")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{".tmp-123", "mail.json"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(dir)
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".tmp-123")); err == nil {
+		t.Fatal("leftover kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mail.json")); err != nil {
+		t.Fatal("marker removed")
+	}
+}
+
+func TestDirectoryOfAnotherUserIsRefused(t *testing.T) {
+	old := getuid
+	getuid = func() int { return os.Getuid() + 1 }
+	defer func() { getuid = old }()
+	if _, err := Open(t.TempDir()); err == nil {
+		t.Fatal("foreign owner accepted")
+	}
+}
