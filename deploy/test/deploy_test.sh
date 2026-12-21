@@ -102,6 +102,10 @@ stub sudo <<'EOF'
 exec "$@"
 EOF
 stub sleep </dev/null
+stub mv <<'EOF2'
+[ ! -e "$T/ctl/mv-fails" ] || { echo "mv: failed" >&2; exit 1; }
+exec /bin/mv "$@"
+EOF2
 # macOS refuses to change the owner or mode of an append-only file, root too: chflags keeps the
 # flag per path in $T/flags, and chown and chmod fail on a path that holds it.
 stub chflags <<'EOF2'
@@ -401,6 +405,17 @@ ln -s "$T/target/file" "$log_dir/audit.log"
 run install.sh --rotate-audit --user testowner
 expect_refused "rotate-audit of a link"
 called '^chflags ' && fail "rotate-audit of a link: changed flags"
+
+# --- a failure mid-rotation leaves the log append-only, not unflagged.
+fresh
+mkdir -p "$log_dir"
+echo entry >"$log_dir/audit.log"
+: >"$T/flags/${log_dir//\//_}_audit.log"
+: >"$T/ctl/mv-fails"
+run install.sh --rotate-audit --user testowner
+[ "$status" != 0 ] || fail "rotate failure: reported success"
+[ "$(cat "$log_dir/audit.log")" = entry ] || fail "rotate failure: log lost"
+[ -e "$T/flags/${log_dir//\//_}_audit.log" ] || fail "rotate failure: log left without the append-only flag"
 
 # --- --rotate-audit empties a large stderr.log in place and leaves a small one, and follows no link.
 fresh

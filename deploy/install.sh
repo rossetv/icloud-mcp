@@ -199,6 +199,13 @@ make_identity() {
 	keychain_unlocked=0 new_keychain=0 trusted=0
 }
 
+reflag() {
+	local f
+	for f in "$@"; do
+		[ ! -e "$f" ] || chflags -h sappnd "$f" || true
+	done
+}
+
 # The program never rotates its audit log: the append-only flag forbids it. This moves the log
 # aside, still append-only, and starts a new one.
 rotate_audit() {
@@ -213,6 +220,9 @@ rotate_audit() {
 	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
 	# The service user owns the live log, so it must not own the file once the flag is off.
 	# macOS refuses chown and chmod on an append-only file, so the flag comes off first.
+	# A failure from here on puts the flag back on whichever file is left.
+	set -E
+	trap 'reflag "$audit" "$old"' ERR
 	chflags -h nosappnd "$audit"
 	chown root:wheel "$audit"
 	chmod 0600 "$audit"
@@ -220,6 +230,8 @@ rotate_audit() {
 	chflags -h sappnd "$old"
 	install -m 0600 -o "$uid" -g wheel /dev/null "$audit"
 	chflags -h sappnd "$audit"
+	trap - ERR
+	set +E
 	# The program holds the old file open until it restarts.
 	launchctl kickstart -k "gui/$uid/$label" 2>/dev/null ||
 		echo "the service is not running; it writes to the new log when it starts"
