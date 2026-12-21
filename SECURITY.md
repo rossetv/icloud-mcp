@@ -75,9 +75,10 @@ system, which could hold your data; a missing macOS permission is named.
 
 - `github.com/modelcontextprotocol/go-sdk`: the MCP protocol.
 - `github.com/golang-jwt/jwt/v5`: checks Cloudflare Access tokens.
-- `github.com/ledongthuc/pdf`: reads text from PDF attachments and files. PDFs come from other people, so
-  each page's expanded content (4 MiB) and the total text are capped before they are read, and a PDF is read by one
-  of a few at a time.
+- `github.com/ledongthuc/pdf`, copied into `internal/pdf`: reads text from PDF attachments and files. PDFs
+  come from other people, and a few hundred KB of one can expand to gigabytes in places its API cannot reach, so
+  the copy caps what all of a document's streams expand to (32 MiB) where every stream is read. Each page's
+  expanded content (4 MiB) and the total text are also capped, and a PDF is read by one of a few at a time.
 - `golang.org/x/image`: decodes WebP images and shrinks images before they are shown to Claude.
 - `golang.org/x/net`: HTML parsing and character sets for mail text.
 - `golang.org/x/sys`: the exclusive rename that keeps a Drive move from overwriting a file.

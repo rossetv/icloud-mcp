@@ -73,6 +73,8 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"sync"
+	"sync/atomic"
 )
 
 // DebugOn is responsible for logging messages into stdout. If problems arise during reading, set it true.
@@ -87,6 +89,9 @@ type Reader struct {
 	trailerptr objptr
 	key        []byte
 	useAES     bool
+	decoded    atomic.Int64 // icloud-mcp: stream bytes read so far, against maxDecoded
+	objStmMu   sync.Mutex   // icloud-mcp: guards objStms
+	objStms    map[objptr][]byte
 }
 
 type xref struct {
@@ -134,7 +139,45 @@ const (
 	// maxPredictorColumns bounds the /Columns of a FlateDecode predictor,
 	// which sizes a row buffer.
 	maxPredictorColumns = 1 << 20
+
+	// icloud-mcp: maxDecoded bounds the bytes all of a document's streams
+	// expand to, summed over every read: an object stream is expanded again
+	// for each object looked up in it, and a few hundred KB of file can
+	// otherwise expand to gigabytes before any caller sees a page.
+	maxDecoded = 32 << 20
+
+	// icloud-mcp: xrefStreamBytesPerEntry ties the entries an xref stream may
+	// add to the file's size, which maxXrefEntries alone does not: a few KB of
+	// compressed stream can describe millions of entries.
+	xrefStreamBytesPerEntry = 16
 )
+
+// errDecodedTooLarge is returned by stream readers once the document has
+// spent its maxDecoded budget.
+var errDecodedTooLarge = fmt.Errorf("malformed PDF: streams expand past %d bytes", maxDecoded)
+
+// budgetReader charges what it reads to its document's maxDecoded budget.
+type budgetReader struct {
+	rd   io.Reader
+	used *atomic.Int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	left := maxDecoded - b.used.Load()
+	if left <= 0 {
+		// Only data past the budget is an error, not a stream ending on it.
+		if n, err := b.rd.Read(make([]byte, 1)); n == 0 && err != nil {
+			return 0, err
+		}
+		return 0, errDecodedTooLarge
+	}
+	if int64(len(p)) > left {
+		p = p[:left]
+	}
+	n, err := b.rd.Read(p)
+	b.used.Add(int64(n))
+	return n, err
+}
 
 // An xrefTable maps object numbers to cross-reference entries. Numbers near
 // the ones already stored live in a dense slice. A file can also name a number
@@ -536,8 +579,9 @@ func readXrefStreamData(r *Reader, strm stream, table *xrefTable, size int64) (*
 			if table.get(x).ptr != (objptr{}) {
 				continue
 			}
-			if table.n >= maxXrefEntries {
-				return nil, fmt.Errorf("xref stream holds more than %d entries", maxXrefEntries)
+			// icloud-mcp: also bounded by the file's size.
+			if limit := min(maxXrefEntries, max(int(r.end/xrefStreamBytesPerEntry), maxXrefPrealloc)); table.n >= limit {
+				return nil, fmt.Errorf("xref stream holds more than %d entries", limit)
 			}
 			switch v1 {
 			case 0:
@@ -989,7 +1033,7 @@ func (r *Reader) resolveAt(parent objptr, x interface{}, depth int) Value {
 				if first <= 0 {
 					panic("missing First")
 				}
-				b := newBuffer(strm.Reader(), 0)
+				b := newBuffer(bytes.NewReader(r.objStmData(strm)), 0)
 				b.allowEOF = true
 				for i := 0; i < n; i++ {
 					id, ok1 := b.readToken().(int64)
@@ -1052,6 +1096,39 @@ func (r *Reader) resolveAt(parent objptr, x interface{}, depth int) Value {
 	}
 }
 
+// icloud-mcp: objStmData returns the expanded data of the object stream strm,
+// expanding it once per document rather than once per object looked up in it.
+// It is measured before it is held, so a stream past the budget is never
+// held at all. Data cut short by a damaged stream is kept, as reading it in
+// place did, but running out of budget is an error.
+func (r *Reader) objStmData(strm Value) []byte {
+	r.objStmMu.Lock()
+	d, ok := r.objStms[strm.ptr]
+	r.objStmMu.Unlock()
+	if ok {
+		return d
+	}
+	// Not under the lock: the stream's own keys can resolve into another
+	// object stream.
+	n, err := io.Copy(io.Discard, strm.Reader())
+	if err == errDecodedTooLarge {
+		panic(err)
+	}
+	d = make([]byte, n)
+	m, err := io.ReadFull(strm.Reader(), d)
+	if err == errDecodedTooLarge {
+		panic(err)
+	}
+	d = d[:m]
+	r.objStmMu.Lock()
+	defer r.objStmMu.Unlock()
+	if r.objStms == nil {
+		r.objStms = make(map[objptr][]byte)
+	}
+	r.objStms[strm.ptr] = d
+	return d
+}
+
 type errorReadCloser struct {
 	err error
 }
@@ -1098,7 +1175,8 @@ func (v Value) Reader() io.ReadCloser {
 		}
 	}
 
-	return io.NopCloser(rd)
+	// icloud-mcp: every stream decode, object and xref streams included, ends here.
+	return io.NopCloser(&budgetReader{rd: rd, used: &v.r.decoded})
 }
 
 func applyFilter(rd io.Reader, name string, param Value) io.Reader {

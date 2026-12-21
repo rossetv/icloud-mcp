@@ -204,11 +204,14 @@ func TestMalformedFileStructure(t *testing.T) {
 func TestLargeXrefTableGrows(t *testing.T) {
 	const n = maxXrefPrealloc + 5000
 
+	// icloud-mcp: entries as wide as xrefStreamBytesPerEntry, so the file's
+	// size allows them all.
 	var entries bytes.Buffer
 	for i := 0; i < n; i++ {
-		entries.Write([]byte{1, 9, 0}) // type 1, offset 9, generation 0
+		entries.Write([]byte{1, 0, 0, 0, 0, 0, 0, 0, 9}) // type 1, offset 9
+		entries.Write(make([]byte, xrefStreamBytesPerEntry-9))
 	}
-	data := xrefStreamPDF(fmt.Sprintf("/Size %d /W [1 1 1]", n), entries.String())
+	data := xrefStreamPDF(fmt.Sprintf("/Size %d /W [1 8 %d]", n, xrefStreamBytesPerEntry-9), entries.String())
 
 	r, err := NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -217,10 +220,10 @@ func TestLargeXrefTableGrows(t *testing.T) {
 	checkXrefEntries(t, r.xref, n)
 }
 
-// TestCompressedXrefStreamManyObjects is why the table is not bounded by the
-// file length. An xref stream is compressed, so a file of a few hundred bytes
-// can legitimately describe a hundred thousand objects, and a length-derived
-// bound would reject it.
+// icloud-mcp: TestCompressedXrefStreamManyObjects checks that the table is
+// bounded by the file length. An xref stream is compressed, so a file of a few
+// hundred bytes can describe a hundred thousand objects, none of which it has
+// room to hold.
 func TestCompressedXrefStreamManyObjects(t *testing.T) {
 	const n = 100000
 
@@ -243,11 +246,9 @@ func TestCompressedXrefStreamManyObjects(t *testing.T) {
 		t.Fatalf("test file grew to %d bytes; it needs to stay far smaller than %d objects", len(data), n)
 	}
 
-	r, err := NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatalf("NewReader on a %d-byte file describing %d objects: %v", len(data), n, err)
+	if _, err := NewReader(bytes.NewReader(data), int64(len(data))); err == nil {
+		t.Fatalf("NewReader accepted a %d-byte file describing %d objects", len(data), n)
 	}
-	checkXrefEntries(t, r.xref, n)
 }
 
 // checkXrefEntries fails unless objects 0 through n-1 each hold the type 1,

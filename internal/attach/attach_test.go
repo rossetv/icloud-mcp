@@ -385,3 +385,124 @@ func TestImageDecodeWaitsForASlotAndGivesUpWithItsContext(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// packed is an object stored in an object stream: head, then fill bytes of
+// 'a', then tail, so a huge object costs the test no memory to describe.
+type packed struct {
+	head string
+	fill int
+	tail string
+}
+
+// packedPDF builds a PDF 1.5 file with a cross-reference stream. direct
+// objects are numbered from 1; the packed ones follow them, stored in one
+// compressed object stream.
+func packedPDF(direct []string, objs []packed) []byte {
+	var out bytes.Buffer
+	type entry struct{ kind, a, b int }
+	entries := []entry{{0, 0, 0xffff}}
+	obj := func(body string) {
+		entries = append(entries, entry{1, out.Len(), 0})
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(entries)-1, body)
+	}
+	out.WriteString("%PDF-1.5\n")
+	for _, d := range direct {
+		obj(d)
+	}
+	stm := len(direct) + len(objs) + 1
+	var head strings.Builder
+	off := 0
+	for i, o := range objs {
+		fmt.Fprintf(&head, "%d %d ", len(direct)+1+i, off)
+		off += len(o.head) + o.fill + len(o.tail) + 1
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, _ = zw.Write([]byte(head.String()))
+	fill := bytes.Repeat([]byte("a"), 1<<16)
+	for _, o := range objs {
+		_, _ = zw.Write([]byte(o.head))
+		for n := o.fill; n > 0; n -= len(fill) {
+			_, _ = zw.Write(fill[:min(n, len(fill))])
+		}
+		_, _ = zw.Write([]byte(o.tail + "\n"))
+	}
+	_ = zw.Close()
+	for i := range objs {
+		entries = append(entries, entry{2, stm, i})
+	}
+	obj(fmt.Sprintf("<< /Type /ObjStm /N %d /First %d /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream",
+		len(objs), head.Len(), z.Len(), z.Bytes()))
+	xref := out.Len()
+	entries = append(entries, entry{1, xref, 0})
+	var rows bytes.Buffer
+	for _, e := range entries {
+		rows.Write([]byte{byte(e.kind), byte(e.a >> 24), byte(e.a >> 16), byte(e.a >> 8), byte(e.a), byte(e.b >> 8), byte(e.b)})
+	}
+	fmt.Fprintf(&out, "%d 0 obj\n<< /Type /XRef /Size %d /W [1 4 2] /Root 1 0 R /Length %d >>\nstream\n%s\nendstream\nendobj\n",
+		len(entries)-1, len(entries), rows.Len(), rows.Bytes())
+	fmt.Fprintf(&out, "startxref\n%d\n%%%%EOF\n", xref)
+	return out.Bytes()
+}
+
+// The page dictionary itself is the bomb here, so it expands while the page
+// is being looked up, before any page check can run.
+func TestPackedPageBombStaysBounded(t *testing.T) {
+	data := packedPDF(
+		[]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		[]packed{{head: "<< /Type /Page /Parent 2 0 R /Junk (", fill: 64 << 20, tail: ") >>"}})
+	bounded(t, data)
+}
+
+// An xref stream of a few KB can describe millions of entries.
+func TestXrefStreamBombStaysBounded(t *testing.T) {
+	const n = 4 << 20
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	entry := []byte{1, 9, 0}
+	for range n {
+		_, _ = zw.Write(entry)
+	}
+	_ = zw.Close()
+	var out bytes.Buffer
+	out.WriteString("%PDF-1.5\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
+	xref := out.Len()
+	fmt.Fprintf(&out, "2 0 obj\n<< /Type /XRef /Size %d /Index [1000000000 %d] /W [1 1 1] /Root 1 0 R /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream\nendobj\n",
+		1000000000+n, n, z.Len(), z.Bytes())
+	fmt.Fprintf(&out, "startxref\n%d\n%%%%EOF\n", xref)
+	bounded(t, out.Bytes())
+}
+
+// Looking up an object packed in an object stream expands the stream again,
+// so a long document packed the way most writers pack it expands far more than
+// its size. Fifty pages over a large object stream must still read in full.
+func TestLongPackedPDFReadsInFull(t *testing.T) {
+	const pages, pads = 50, 300
+	direct := []string{"<< /Type /Catalog /Pages 2 0 R >>", ""}
+	var kids strings.Builder
+	for i := range pages {
+		direct = append(direct, flateStream(fmt.Sprintf("BT /F1 12 Tf (Page %d.) Tj ET\n", i+1), " ", 0))
+	}
+	first := len(direct) + 1
+	var objs []packed
+	for range pads {
+		objs = append(objs, packed{head: "<< /Pad (", fill: 400, tail: ") >>"})
+	}
+	font := first + pads + pages
+	for i := range pages {
+		fmt.Fprintf(&kids, "%d 0 R ", first+pads+i)
+		objs = append(objs, packed{head: fmt.Sprintf(
+			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >>", 3+i, font)})
+	}
+	objs = append(objs, packed{head: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"})
+	direct[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids.String(), pages)
+	res, err := open(t, packedPDF(direct, objs), "long.pdf", DefaultLimits())
+	if err != nil || res.Truncated {
+		t.Fatalf("%v %v %q", err, res.Truncated, res.Note)
+	}
+	for i := range pages {
+		if !strings.Contains(res.Text, fmt.Sprintf("Page %d.", i+1)) {
+			t.Fatalf("page %d missing from %q", i+1, res.Text)
+		}
+	}
+}

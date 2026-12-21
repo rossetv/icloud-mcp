@@ -85,33 +85,42 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 		runes     int
 		truncated bool
 	)
+	markTruncated := func() {
+		mu.Lock()
+		truncated = true
+		mu.Unlock()
+	}
 	done := make(chan struct{})
 	// The parser cannot be cancelled, so a stuck goroutine outlives the timeout;
 	// MaxPDFBytes keeps what it can hold bounded.
 	go func() {
 		defer close(done)
 		defer func() { <-pdfSlots }()
-		defer func() { _ = recover() }()
+		// The reader fails, often by panicking, once the document's streams have
+		// expanded past its budget; what was read before that is kept.
+		defer func() {
+			if recover() != nil {
+				markTruncated()
+			}
+		}()
 		r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
+			markTruncated()
 			return
 		}
 		pages := min(r.NumPage(), lim.MaxPDFPages)
 		if r.NumPage() > pages {
-			mu.Lock()
-			truncated = true
-			mu.Unlock()
+			markTruncated()
 		}
 		for i := 1; i <= pages; i++ {
 			page := r.Page(i)
 			if pageTooBig(page) {
-				mu.Lock()
-				truncated = true
-				mu.Unlock()
+				markTruncated()
 				continue
 			}
 			text, err := page.GetPlainText(nil)
 			if err != nil {
+				markTruncated()
 				return
 			}
 			mu.Lock()
