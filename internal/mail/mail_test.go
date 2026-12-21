@@ -36,6 +36,7 @@ type msg struct {
 	partial        bool
 	elsewhere      bool // stored where a direct lookup does not look
 	att            bool
+	labels         []int64 // mailboxes the message is attached to by label
 }
 
 type fixture struct {
@@ -57,6 +58,7 @@ var boxes = []struct {
 	{5, "imap://" + acct + "/Junk"},
 	{6, "imap://" + acct + "/Archive"},
 	{7, "imap://" + acct + "/Work/Projects%20X"},
+	{8, "imap://" + acct + "/%5BGmail%5D/All%20Mail"},
 }
 
 func q(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
@@ -75,6 +77,7 @@ CREATE TABLE messages(ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER
 	date_received INTEGER, mailbox INTEGER, read INTEGER, flagged INTEGER, deleted INTEGER` + conv + `);
 CREATE TABLE recipients(ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER, type INTEGER, position INTEGER);
 CREATE TABLE attachments(ROWID INTEGER PRIMARY KEY, message INTEGER, attachment_id TEXT, name TEXT);
+CREATE TABLE labels(message_id INTEGER, mailbox_id INTEGER, PRIMARY KEY(message_id, mailbox_id)) WITHOUT ROWID;
 `)
 	for _, b := range boxes {
 		fmt.Fprintf(&f.sql, "INSERT INTO mailboxes VALUES(%d,%s,10,3);\n", b.id, q(b.url))
@@ -118,6 +121,9 @@ func (f *fixture) add(m msg) {
 		cols, m.id, f.addr(m.from, m.fromName), sid, m.id, m.date.Unix(), m.box, b2i(m.read), b2i(m.flagged), val)
 	for i, to := range m.to {
 		fmt.Fprintf(&f.sql, "INSERT INTO recipients(message,address,type,position) VALUES(%d,%d,0,%d);\n", m.id, f.addr(to, ""), i)
+	}
+	for _, l := range m.labels {
+		fmt.Fprintf(&f.sql, "INSERT INTO labels VALUES(%d,%d);\n", m.id, l)
 	}
 	if m.att {
 		fmt.Fprintf(&f.sql, "INSERT INTO attachments(message,name) VALUES(%d,'a.txt');\n", m.id)
@@ -215,7 +221,7 @@ func TestMailboxRoles(t *testing.T) {
 		name string
 		role Role
 	}{{"INBOX", RoleInbox}, {"Sent Messages", RoleSent}, {"Drafts", RoleDrafts}, {"Deleted Messages", RoleTrash},
-		{"Junk", RoleJunk}, {"Archive", RoleArchive}, {"Work/Projects X", RoleOther}}
+		{"Junk", RoleJunk}, {"Archive", RoleArchive}, {"Work/Projects X", RoleOther}, {"[Gmail]/All Mail", RoleOther}}
 	if len(got) != len(want) {
 		t.Fatalf("got %d mailboxes", len(got))
 	}
@@ -504,6 +510,57 @@ func TestNewSince(t *testing.T) {
 	}
 	if pos, _, _ := markers.Get("mail"); pos.ID != 8 {
 		t.Errorf("marker moved on an empty call: %+v", pos)
+	}
+}
+
+func TestSearchMailboxIncludesLabelledMessages(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "gmail inbox", box: 8, labels: []int64{1}, date: noon.Add(-1 * time.Hour)})
+	f.add(msg{id: 2, subject: "gmail sent", box: 8, labels: []int64{2}, date: noon.Add(-2 * time.Hour)})
+	f.add(msg{id: 3, subject: "inbox and also labelled inbox", box: 1, labels: []int64{1}, date: noon.Add(-3 * time.Hour)})
+	f.add(msg{id: 4, subject: "plain icloud inbox", box: 1, date: noon.Add(-4 * time.Hour)})
+	f.add(msg{id: 5, subject: "gmail inbox and sent", box: 8, labels: []int64{1, 2}, date: noon.Add(-5 * time.Hour)})
+	s := f.open()
+	cases := []struct {
+		name  string
+		boxes []int64
+		want  []int64
+	}{
+		{"stored, labelled or both, each once", []int64{1}, []int64{1, 3, 4, 5}},
+		{"several mailboxes list a message once", []int64{1, 2}, []int64{1, 2, 3, 4, 5}},
+		{"stored mailbox still matches", []int64{8}, []int64{1, 2, 5}},
+		{"unlabelled mailbox", []int64{6}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := s.Search(context.Background(), Query{MailboxIDs: c.boxes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ids(p.Items); !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNewSinceSkipsLabelledSentAndJunk(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "gmail inbox", box: 8, labels: []int64{1}, date: noon.Add(-6 * time.Hour)})
+	f.add(msg{id: 2, subject: "gmail sent", box: 8, labels: []int64{2}, date: noon.Add(-5 * time.Hour)})
+	f.add(msg{id: 3, subject: "gmail spam", box: 8, labels: []int64{5}, date: noon.Add(-4 * time.Hour)})
+	f.add(msg{id: 4, subject: "gmail trash", box: 8, labels: []int64{4}, date: noon.Add(-3 * time.Hour)})
+	f.add(msg{id: 5, subject: "gmail draft", box: 8, labels: []int64{3}, date: noon.Add(-2 * time.Hour)})
+	f.add(msg{id: 6, subject: "gmail unlabelled", box: 8, date: noon.Add(-1 * time.Hour)})
+	f.add(msg{id: 7, subject: "icloud inbox", box: 1, date: noon.Add(-30 * time.Minute)})
+	s := f.open()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.NewSince(context.Background(), markers, 10)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{1, 6, 7}) {
+		t.Fatalf("got %v %v", ids(p.Items), err)
 	}
 }
 

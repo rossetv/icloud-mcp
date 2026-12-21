@@ -45,6 +45,7 @@ type Message struct {
 const (
 	messageSQL  = summaryColumns + `WHERE m.ROWID = ?1`
 	newSinceSQL = summaryColumns + `WHERE COALESCE(m.deleted,0) = 0 AND instr(?1, ',' || m.mailbox || ',') > 0
+AND NOT EXISTS(SELECT 1 FROM labels l WHERE l.message_id = m.ROWID AND instr(?5, ',' || l.mailbox_id || ',') > 0)
 AND m.ROWID > ?2 AND m.date_received >= ?3 ORDER BY m.ROWID ASC LIMIT ?4`
 	threadKeysSQL       = `SELECT COALESCE(conversation_id,0), COALESCE(subject,0) FROM messages WHERE ROWID = ?1`
 	threadKeysNoConvSQL = `SELECT 0, COALESCE(subject,0) FROM messages WHERE ROWID = ?1`
@@ -399,8 +400,8 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 }
 
 // NewSince returns the messages received since the stored position, oldest
-// first, from every mailbox but Sent, Drafts, Trash and Junk, and moves the
-// position past what it returned.
+// first, from every mailbox but Sent, Drafts, Trash and Junk (a label counts
+// as being in one), and moves the position past what it returned.
 func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) (Page, error) {
 	limit = clampLimit(limit)
 	pos, ok, err := markers.Get(markerName)
@@ -411,10 +412,11 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 	if err != nil {
 		return Page{}, err
 	}
-	var ids []int64
+	var ids, skipped []int64
 	for _, b := range boxes {
 		switch b.Role {
 		case RoleSent, RoleDrafts, RoleTrash, RoleJunk:
+			skipped = append(skipped, b.ID)
 		default:
 			ids = append(ids, b.ID)
 		}
@@ -428,7 +430,7 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 	} else {
 		since = s.now().Add(-newSinceAge).Unix()
 	}
-	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1)
+	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1, idList(skipped))
 	if err != nil {
 		return Page{}, err
 	}

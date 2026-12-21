@@ -72,7 +72,8 @@ LEFT JOIN summaries sm ON sm.ROWID = m.summary
 const (
 	// ?6: 0 ignore text, 1 require a metadata match, 2 require none.
 	searchSQL = summaryColumns + `WHERE COALESCE(m.deleted,0) = 0
-AND (?1 = '' OR instr(?1, ',' || m.mailbox || ',') > 0)
+AND (?1 = '' OR instr(?1, ',' || m.mailbox || ',') > 0
+	OR EXISTS(SELECT 1 FROM labels l WHERE l.message_id = m.ROWID AND instr(?1, ',' || l.mailbox_id || ',') > 0))
 AND (?2 = '' OR a.address LIKE ?2 ESCAPE '\' OR a.comment LIKE ?2 ESCAPE '\')
 AND (?3 = '' OR EXISTS(SELECT 1 FROM recipients r JOIN addresses ra ON ra.ROWID = r.address
 	WHERE r.message = m.ROWID AND (ra.address LIKE ?3 ESCAPE '\' OR ra.comment LIKE ?3 ESCAPE '\')))
