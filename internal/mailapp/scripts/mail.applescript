@@ -3,7 +3,7 @@ on listAccounts()
 		tell application "Mail"
 			set out to {}
 			repeat with a in accounts
-				set end of out to {name of a, email addresses of a}
+				set end of out to {name of a, email addresses of a, id of a}
 			end repeat
 			return out
 		end tell
@@ -30,11 +30,12 @@ on replyTo(pId, pAcct, pBox, pAll, pBody, pFrom, pAtts, pSend)
 	end timeout
 end replyTo
 
-on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend)
+on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, pAtts)
 	with timeout of 300 seconds
 		set orig to my findMsg(pId, pAcct, pBox)
 		set paths to {}
 		if pWithAtts then set paths to my saveAttachments(orig, pDir)
+		set paths to paths & pAtts
 		tell application "Mail"
 			set r to forward orig opening window false
 			set content of r to pBody

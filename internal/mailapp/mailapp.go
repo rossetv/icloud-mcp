@@ -31,9 +31,11 @@ type Mailer struct{ run Runner }
 // New returns a Mailer over a compiled script.
 func New(run Runner) *Mailer { return &Mailer{run: run} }
 
-// Account is a Mail account and the addresses it sends from.
+// Account is a Mail account and the addresses it sends from. ID is the id the
+// mail store knows the account by; Mail's scripts name it by Name.
 type Account struct {
 	Name      string
+	ID        string
 	Addresses []string
 }
 
@@ -79,6 +81,7 @@ type ForwardOpts struct {
 	Body               string
 	From               string
 	IncludeAttachments bool
+	Attachments        []string // absolute paths of staged files, added to the original's
 	Send               bool
 }
 
@@ -195,11 +198,12 @@ func (m *Mailer) Accounts(ctx context.Context) ([]Account, error) {
 	out := make([]Account, 0, len(rows))
 	for _, r := range rows {
 		pair, _ := r.([]any)
-		if len(pair) != 2 {
+		if len(pair) != 3 {
 			return nil, errors.New("unreadable account list")
 		}
 		name, _ := pair[0].(string)
-		out = append(out, Account{Name: name, Addresses: stringList(pair[1])})
+		id, _ := pair[2].(string)
+		out = append(out, Account{Name: name, ID: id, Addresses: stringList(pair[1])})
 	}
 	return out, nil
 }
@@ -244,7 +248,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, err := m.callMaybeSend(ctx, o.Send, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send)
+	v, err := m.callMaybeSend(ctx, o.Send, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
 	return acted(v, err)
 }
 

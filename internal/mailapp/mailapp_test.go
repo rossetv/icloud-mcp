@@ -152,7 +152,7 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	if _, err := m.Reply(context.Background(), ref, ReplyOpts{All: true, Body: hostile[1]}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true}); err != nil {
+	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true, Attachments: []string{"/staged/a.txt"}}); err != nil {
 		t.Fatal(err)
 	}
 	r, fw := f.made()[0], f.made()[1]
@@ -161,6 +161,9 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	}
 	if fw.handler != "forwardMessage" || fw.args[7] != true {
 		t.Errorf("forward %+v", fw)
+	}
+	if got, _ := fw.args[9].([]string); len(got) != 1 || got[0] != "/staged/a.txt" {
+		t.Errorf("forward attachments %+v", fw.args[9])
 	}
 	dir := fw.args[6].(string)
 	if _, err := os.Stat(dir); err == nil {
@@ -251,6 +254,7 @@ func TestAnAttachmentNotDownloadedStopsTheCallBeforeAnythingIsMade(t *testing.T)
 	inOrder(t, "saveAttachments", `if not (downloaded of a) then error "attachment not downloaded" number 9009`, "save a in")
 	inOrder(t, "sendDraft", "my saveAttachments(", "my buildMessage(")
 	inOrder(t, "forwardMessage", "my saveAttachments(", "to forward orig")
+	inOrder(t, "forwardMessage", "paths & pAtts", "my attachFiles(r, paths)")
 }
 
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
@@ -294,9 +298,9 @@ func TestMoveNeedsAMailbox(t *testing.T) {
 }
 
 func TestAccountsParsesNamesAndAddresses(t *testing.T) {
-	f := &fake{ret: []any{[]any{"Example", []any{"a@example.com", "b@example.com"}}}}
+	f := &fake{ret: []any{[]any{"Example", []any{"a@example.com", "b@example.com"}, "ID-1"}}}
 	got, err := New(f).Accounts(context.Background())
-	want := []Account{{Name: "Example", Addresses: []string{"a@example.com", "b@example.com"}}}
+	want := []Account{{Name: "Example", ID: "ID-1", Addresses: []string{"a@example.com", "b@example.com"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v %v", got, err)
 	}

@@ -166,6 +166,7 @@ func (f *fakeMailApp) Reply(_ context.Context, r mailapp.Ref, o mailapp.ReplyOpt
 
 func (f *fakeMailApp) Forward(_ context.Context, r mailapp.Ref, o mailapp.ForwardOpts) (mailapp.Acted, error) {
 	f.forward = o
+	f.read(o.Attachments)
 	return f.record("forward", r)
 }
 
@@ -456,7 +457,7 @@ func TestMailNewSinceMovesItsMarkerOnlyPastWhatItReturned(t *testing.T) {
 	if !slices.Equal(got, []int64{3}) || more {
 		t.Errorf("second call: %v more %v", got, more)
 	}
-	if got, _ = ids(r.call(t, "mail_new_since", map[string]any{})); len(got) != 0 {
+	if got, _ = ids(r.call(t, "mail_new_since", map[string]any{"limit": 5})); len(got) != 0 {
 		t.Errorf("third call: %v", got)
 	}
 }
@@ -833,5 +834,114 @@ func TestAFailureToStageAFileIsLoggedByKindWithoutItsPath(t *testing.T) {
 		if l := logs.String(); !strings.Contains(l, "no such file or directory") || strings.Contains(l, "secret") {
 			t.Errorf("%s: logged %s", tool, l)
 		}
+	}
+}
+
+func TestMailRefusesASenderThatIsNotOneOfMailsOwnAddresses(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", Addresses: []string{"me@example.com"}}}
+	for tool, args := range map[string]map[string]any{
+		"mail_send_new":      {"to": []string{"a@example.org"}, "from": "boss@example.net"},
+		"mail_draft_new":     {"from": "Me <boss@example.net>"},
+		"mail_send_reply":    {"id": 5, "body": "x", "from": "boss@example.net"},
+		"mail_draft_reply":   {"id": 5, "body": "x", "from": "boss@example.net"},
+		"mail_send_forward":  {"id": 5, "to": []string{"a@example.org"}, "from": "boss@example.net"},
+		"mail_draft_forward": {"id": 5, "from": "boss@example.net"},
+	} {
+		if res := r.call(t, tool, args); !res.IsError || !strings.Contains(res.text(), "from is not an address") {
+			t.Errorf("%s: %+v", tool, res)
+		}
+	}
+	if len(r.app.calls) != 0 {
+		t.Errorf("Mail was called: %v", r.app.calls)
+	}
+	if res := r.call(t, "mail_draft_new", map[string]any{"from": "Me <ME@example.com>"}); res.IsError {
+		t.Errorf("own address refused: %s", res.text())
+	}
+}
+
+func TestMailNamesWhereTheStoreHasAMessageSoMailNeedNotScan(t *testing.T) {
+	r := newMailRig(t)
+	r.store.message = mail.Message{Summary: mail.Summary{ID: 7, MailboxID: 3}}
+	r.store.boxes = []mail.Mailbox{{ID: 2, Account: "OTHER-ID", Name: "INBOX"}, {ID: 3, Account: "acct-id", Name: "Work/Projects"}}
+	r.app.accounts = []mailapp.Account{{Name: "Work", ID: "ACCT-ID"}, {Name: "Home", ID: "OTHER-ID"}}
+	r.call(t, "mail_flag", map[string]any{"id": 7, "flagged": true})
+	if want := (mailapp.Ref{ID: 7, Account: "Work", Mailbox: "Work/Projects"}); r.app.ref != want {
+		t.Errorf("ref %+v, want %+v", r.app.ref, want)
+	}
+	r.store.message.MailboxID = 99
+	r.call(t, "mail_flag", map[string]any{"id": 7, "flagged": true})
+	if r.app.ref != (mailapp.Ref{ID: 7}) {
+		t.Errorf("a mailbox the store does not list still got a place: %+v", r.app.ref)
+	}
+}
+
+func TestMailSaysLocalMailboxesAreNotSupportedWhenMailCannotFindThatMessage(t *testing.T) {
+	r := newMailRig(t)
+	r.store.message = mail.Message{Summary: mail.Summary{ID: 7, MailboxID: 3}}
+	r.store.boxes = []mail.Mailbox{{ID: 3, Account: "local-id", Name: "Archive"}}
+	r.app.accounts = []mailapp.Account{{Name: "Work", ID: "ACCT-ID"}}
+	r.app.err = mailapp.ErrNotFound
+	res := r.call(t, "mail_archive", map[string]any{"id": 7})
+	if !res.IsError || !strings.Contains(res.text(), "local") {
+		t.Errorf("got %q", res.text())
+	}
+	r.store.boxes[0].Account = "acct-id"
+	if res := r.call(t, "mail_archive", map[string]any{"id": 7}); !strings.Contains(res.text(), "not found") {
+		t.Errorf("a message of an account is not local: %q", res.text())
+	}
+}
+
+func TestMailForwardAttachesTheFilesGiven(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
+	res := r.call(t, "mail_draft_forward", map[string]any{
+		"id":          5,
+		"attachments": []map[string]any{{"name": "extra.txt", "data_base64": base64.StdEncoding.EncodeToString([]byte("more"))}},
+		"attach_from": []map[string]any{{"message_id": 5, "index": 0}},
+	})
+	if res.IsError {
+		t.Fatal(res.text())
+	}
+	if r.app.staged["extra.txt"] != "more" || r.app.staged["data.bin"] != "hello" || len(r.app.forward.Attachments) != 2 {
+		t.Errorf("staged %v, opts %+v", r.app.staged, r.app.forward)
+	}
+	if left, _ := os.ReadDir(r.stage); len(left) != 0 {
+		t.Errorf("%d staged folders left", len(left))
+	}
+	tooMany := make([]map[string]any, 11)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{"name": "a.txt", "data_base64": ""}
+	}
+	if res := r.call(t, "mail_draft_forward", map[string]any{"id": 5, "attachments": tooMany}); !res.IsError {
+		t.Error("eleven files were accepted")
+	}
+}
+
+func TestMailMoveRefusesTrashAndJunkAndPointsToMoveToTrash(t *testing.T) {
+	r := newMailRig(t)
+	r.store.boxes = []mail.Mailbox{{ID: 1, Name: "Deleted Messages", Role: mail.RoleTrash}, {ID: 2, Name: "[Gmail]/Spam", Role: mail.RoleJunk}, {ID: 3, Name: "Receipts", Role: mail.RoleOther}}
+	for _, name := range []string{"Trash", "junk", "deleted messages", "[Gmail]/Spam"} {
+		res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name})
+		if !res.IsError || !strings.Contains(res.text(), "mail_move_to_trash") {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	if len(r.app.calls) != 0 {
+		t.Errorf("Mail was called: %v", r.app.calls)
+	}
+	if res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": "Receipts"}); res.IsError {
+		t.Error(res.text())
+	}
+}
+
+func TestNewMailIsStillReturnedWhenTheAuditEntryCannotBeWritten(t *testing.T) {
+	r := newMailRig(t)
+	r.store.newItems = []mail.Summary{{ID: 1, Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Subject: "m"}}
+	r.audit.err = errors.New("disk full")
+	res := r.call(t, "mail_new_since", map[string]any{"limit": 5})
+	if res.IsError || !strings.Contains(string(res.StructuredContent), `"id":1`) {
+		t.Errorf("the mail the marker moved past was dropped: %+v", res)
 	}
 }
