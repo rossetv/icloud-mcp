@@ -97,10 +97,10 @@ it is rolled back too. Exit codes, for a caller that sends alerts:
 | --- | --- |
 | 0 | Installed and running. |
 | 2 | Wrong usage: a missing or unknown option. Nothing ran. |
-| 1 | Failed before the running app was touched, or a first install failed and was undone. Nothing changed. |
+| 1 | Failed before the running app was touched, or a first install failed and the app, agent and rotation job it added were removed. The settings, secret and logs it made stay, and a retry reuses them. |
 | 3 | Failed after the stop. The old app was restored and is running. |
 | 5 | The old app did not stop in time. It was started again and nothing changed: safe to retry later. |
-| 4 | Failed after the stop and the old app could not be restored. The service is down: alert at once. |
+| 4 | Failed after the stop and the old app could not be restored, or a first install failed and what it added could not be removed. The service is down or may still be running: alert at once and read the message. |
 
 ### Settings
 
@@ -195,7 +195,15 @@ Then in Claude: Settings, Connectors, add a custom connector with the URL `https
 
 ## Update, audit, uninstall
 
-To update, check out the new release and run the install command again with its version and SHA-256.
+To update, fetch and check out the new release in the root-owned checkout, then run the install command again
+with its version and SHA-256:
+
+```
+sudo git -C /usr/local/src/icloud-mcp fetch --tags
+sudo git -C /usr/local/src/icloud-mcp checkout v1.2.4
+```
+
+A checkout in your home folder is refused: clone it again as shown under install.
 Settings, secret and logs stay.
 
 Every tool call adds one line to `/Library/Logs/icloud-mcp/audit.log`: the time, the tool, the outcome, and
