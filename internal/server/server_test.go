@@ -261,6 +261,50 @@ func TestOwnerIsNotQueuedBehindWrongGuesses(t *testing.T) {
 	wg.Wait()
 }
 
+func TestWrongGuessFloodIsCutOffPastTheCap(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.failDelay = time.Hour })
+	f := e.h.(*front)
+	ctx, cancel := context.WithCancel(context.Background())
+	const extra = 20
+	var aborted, answered atomic.Int32
+	var wg sync.WaitGroup
+	for range maxFailing + extra {
+		wg.Go(func() {
+			defer func() {
+				v := recover()
+				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					aborted.Add(1)
+				} else if v != nil {
+					panic(v)
+				}
+			}()
+			if w := e.do(req(wrongToken).WithContext(ctx)); w.Code != 0 {
+				answered.Add(1)
+			}
+		})
+	}
+	for deadline := time.Now().Add(5 * time.Second); aborted.Load() < extra; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("only %d of %d requests past the cap were cut off", aborted.Load(), extra)
+		}
+	}
+	if got := f.failing.Load(); got != maxFailing {
+		t.Errorf("%d held or waiting, want %d", got, maxFailing)
+	}
+	if answered.Load() != 0 {
+		t.Errorf("%d wrong guesses were answered during the flood", answered.Load())
+	}
+	if w := e.do(req(nil)); w.Code != 200 {
+		t.Errorf("owner during flood: %d", w.Code)
+	}
+	cancel()
+	wg.Wait()
+	if aborted.Load() != extra || f.failing.Load() != 0 {
+		t.Errorf("aborted %d, still counted %d", aborted.Load(), f.failing.Load())
+	}
+}
+
 func TestFailureLooksTheSameWhenThrottled(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.failDelay = 5 * time.Millisecond })
 	first := e.do(req(wrongToken))

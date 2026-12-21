@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,7 @@ const (
 	accessHeader     = "Cf-Access-Jwt-Assertion"
 	minTokenBytes    = 32
 	failSlots        = 4
+	maxFailing       = 32
 	failDelay        = time.Second
 	maxLoggedNameLen = 64
 )
@@ -69,7 +71,9 @@ type front struct {
 
 	// Every failed sign-in holds a slot for the fail delay before it is answered,
 	// so guesses are bounded however many connections are open; a right one never waits.
-	fails chan struct{}
+	// At most maxFailing are held or waiting: the rest are cut off unanswered.
+	fails   chan struct{}
+	failing atomic.Int32
 
 	mu       sync.Mutex
 	tokens   float64
@@ -162,6 +166,11 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var rpc string
 	defer func() {
 		if v := recover(); v != nil {
+			if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				rec.kind = "aborted"
+				f.log.Warn("request", "method", req.Method, "outcome", rec.kind)
+				panic(v)
+			}
 			rec.kind = "panic"
 			f.log.Error("handler panic", "kind", fmt.Sprintf("%T", v))
 			if rec.status == 0 {
@@ -270,8 +279,14 @@ func (f *front) take() (time.Duration, bool) {
 
 // slow waits for a free fail slot and holds it for the fail delay. The pool is
 // global, not per client: there is one allowed caller, and a client address
-// behind a proxy cannot be trusted.
+// behind a proxy cannot be trusted. Past maxFailing it cuts the connection with
+// no answer, so waiting connections stay bounded and the attacker learns nothing.
 func (f *front) slow(ctx context.Context) {
+	if f.failing.Add(1) > maxFailing {
+		f.failing.Add(-1)
+		panic(http.ErrAbortHandler)
+	}
+	defer f.failing.Add(-1)
 	select {
 	case f.fails <- struct{}{}:
 	case <-ctx.Done():
