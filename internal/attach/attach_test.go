@@ -226,3 +226,19 @@ func FuzzOpen(f *testing.F) {
 		_, _ = Open(context.Background(), data, "f", "", lim)
 	})
 }
+
+func TestPDFRefusedWhileAllParseSlotsBusy(t *testing.T) {
+	data, _ := os.ReadFile("testdata/hello.pdf")
+	pdfSlots <- struct{}{}
+	pdfSlots <- struct{}{}
+	res, err := open(t, data, "hello.pdf", DefaultLimits())
+	<-pdfSlots
+	<-pdfSlots
+	if err != nil || res.Kind != Other || res.Note == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	res, _ = open(t, data, "hello.pdf", DefaultLimits())
+	if res.Kind != Text {
+		t.Fatalf("slot not released: %+v", res)
+	}
+}

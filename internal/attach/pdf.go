@@ -10,12 +10,21 @@ import (
 	"github.com/ledongthuc/pdf"
 )
 
+// pdfSlots bounds concurrent parses; a timed-out parse keeps its slot until it ends.
+var pdfSlots = make(chan struct{}, 2)
+
 const noText = "no text found"
 
 func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
 	res.Kind = Text
 	if len(data) > lim.MaxPDFBytes {
 		res.Kind, res.Note = Other, "PDF too large to read"
+		return res, nil
+	}
+	select {
+	case pdfSlots <- struct{}{}:
+	default:
+		res.Kind, res.Note = Other, "too many documents being read right now; try again shortly"
 		return res, nil
 	}
 	var (
@@ -29,6 +38,7 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 	// MaxPDFBytes keeps what it can hold bounded.
 	go func() {
 		defer close(done)
+		defer func() { <-pdfSlots }()
 		defer func() { _ = recover() }()
 		r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
