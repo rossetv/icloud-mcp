@@ -195,43 +195,50 @@ static NSDictionary *opDelete(NSDictionary *r) {
 }
 
 int cn_status(void) {
-    return (int)[CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
+    @autoreleasepool {
+        return (int)[CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
+    }
 }
 
 int cn_request(void) {
-    __block BOOL ok = NO;
-    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    @try {
-        [store() requestAccessForEntityType:CNEntityTypeContacts completionHandler:^(BOOL granted, NSError *e) {
-            ok = granted;
-            dispatch_semaphore_signal(sem);
-        }];
-        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-    } @catch (NSException *e) {
-        return 0;
+    @autoreleasepool {
+        __block BOOL ok = NO;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        @try {
+            [store() requestAccessForEntityType:CNEntityTypeContacts completionHandler:^(BOOL granted, NSError *e) {
+                ok = granted;
+                dispatch_semaphore_signal(sem);
+            }];
+            dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        } @catch (NSException *e) {
+            return 0;
+        }
+        return ok ? 1 : 0;
     }
-    return ok ? 1 : 0;
 }
 
 char *cn_call(const char *op, const char *req) {
-    NSDictionary *reply;
-    @try {
-        NSData *data = [NSData dataWithBytes:req length:strlen(req)];
-        NSDictionary *r = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSString *name = [NSString stringWithUTF8String:op];
-        if (![r isKindOfClass:[NSDictionary class]]) reply = fail(@"bad request");
-        else if ([name isEqualToString:@"search"]) reply = opSearch(r);
-        else if ([name isEqualToString:@"get"]) reply = opGet(r);
-        else if ([name isEqualToString:@"create"]) reply = opCreate(r);
-        else if ([name isEqualToString:@"update"]) reply = opUpdate(r);
-        else if ([name isEqualToString:@"delete"]) reply = opDelete(r);
-        else reply = fail(@"unknown operation");
-    } @catch (NSException *e) {
-        reply = fail(@"contacts request failed");
+    @autoreleasepool {
+        NSDictionary *reply;
+        @try {
+            NSData *data = [NSData dataWithBytes:req length:strlen(req)];
+            NSDictionary *r = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSString *name = [NSString stringWithUTF8String:op];
+            if (![r isKindOfClass:[NSDictionary class]]) reply = fail(@"bad request");
+            else if ([name isEqualToString:@"search"]) reply = opSearch(r);
+            else if ([name isEqualToString:@"get"]) reply = opGet(r);
+            else if ([name isEqualToString:@"create"]) reply = opCreate(r);
+            else if ([name isEqualToString:@"update"]) reply = opUpdate(r);
+            else if ([name isEqualToString:@"delete"]) reply = opDelete(r);
+            else reply = fail(@"unknown operation");
+        } @catch (NSException *e) {
+            reply = fail(@"contacts request failed");
+        }
+        NSData *out = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+        if (!out) return NULL;
+        char *buf = malloc(out.length + 1);
+        memcpy(buf, out.bytes, out.length);
+        buf[out.length] = 0;
+        return buf;
     }
-    NSData *out = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
-    char *buf = malloc(out.length + 1);
-    memcpy(buf, out.bytes, out.length);
-    buf[out.length] = 0;
-    return buf;
 }

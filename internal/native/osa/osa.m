@@ -135,11 +135,21 @@ static id fromDesc(NSAppleEventDescriptor *d) {
 static char *cstr(NSString *s) { return strdup(s.UTF8String ?: ""); }
 
 void *osaCompile(const char *source, char **errMsg) {
+  @autoreleasepool {
   @try {
     NSAppleScript *sc = [[NSAppleScript alloc] initWithSource:[NSString stringWithUTF8String:source]];
     __block BOOL ok = NO;
     __block NSDictionary *ei = nil;
-    void (^work)(void) = ^{ NSDictionary *e = nil; ok = [sc compileAndReturnError:&e]; ei = e; };
+    void (^work)(void) = ^{
+      @try {
+        NSDictionary *e = nil;
+        ok = [sc compileAndReturnError:&e];
+        ei = e;
+      } @catch (NSException *ex) {
+        ok = NO;
+        ei = @{NSAppleScriptErrorMessage: ex.reason ?: ex.name};
+      }
+    };
     if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
     if (!ok) {
       *errMsg = cstr(ei[NSAppleScriptErrorMessage] ?: @"compile failed");
@@ -150,6 +160,7 @@ void *osaCompile(const char *source, char **errMsg) {
     *errMsg = cstr(e.reason ?: e.name);
     return NULL;
   }
+  }
 }
 
 int osaCall(void *script, const char *handler, const char *argsJSON, char **out, int *errNum, char **errMsg) {
@@ -157,6 +168,7 @@ int osaCall(void *script, const char *handler, const char *argsJSON, char **out,
   __block char *res = NULL, *em = NULL;
   __block int en = 0;
   void (^work)(void) = ^{
+    @autoreleasepool {
     @try {
       NSAppleScript *sc = (__bridge NSAppleScript *)script;
       NSData *data = [NSData dataWithBytes:argsJSON length:strlen(argsJSON)];
@@ -185,8 +197,11 @@ int osaCall(void *script, const char *handler, const char *argsJSON, char **out,
       en = 0;
       em = cstr(e.reason ?: e.name);
     }
+    }
   };
-  if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
+  @autoreleasepool {
+    if ([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(), work);
+  }
   *out = res; *errNum = en; *errMsg = em;
   return rc;
 }

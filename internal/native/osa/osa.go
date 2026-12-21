@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -55,6 +56,12 @@ func Compile(app, source string) (*Script, error) {
 	return &Script{App: app, handle: h}, nil
 }
 
+// slot lets one call at a time into cgo; waiters hold no OS thread.
+var slot = make(chan struct{}, 1)
+
+// inCgo counts calls inside cgo, for tests.
+var inCgo atomic.Int32
+
 type result struct {
 	v   any
 	err error
@@ -79,8 +86,18 @@ func (s *Script) Call(ctx context.Context, handler string, args ...any) (any, er
 	if err != nil {
 		return nil, fmt.Errorf("osa: encode arguments: %w", err)
 	}
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	ch := make(chan result, 1)
-	go func() { ch <- s.run(strings.ToLower(handler), string(js)) }()
+	go func() {
+		defer func() { <-slot }()
+		inCgo.Add(1)
+		defer inCgo.Add(-1)
+		ch <- s.run(strings.ToLower(handler), string(js))
+	}()
 	select {
 	case r := <-ch:
 		return r.v, r.err

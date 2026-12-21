@@ -10,19 +10,21 @@ package files
 
 // kind: 0 ok, 1 no permission, 2 other.
 static int trashPath(const char *p, char **out, char **msg) {
-	@try {
-		NSError *e = nil;
-		NSURL *res = nil;
-		NSURL *u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:p]];
-		if ([[NSFileManager defaultManager] trashItemAtURL:u resultingItemURL:&res error:&e]) {
-			*out = strdup(res.path.UTF8String);
-			return 0;
+	@autoreleasepool {
+		@try {
+			NSError *e = nil;
+			NSURL *res = nil;
+			NSURL *u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:p]];
+			if ([[NSFileManager defaultManager] trashItemAtURL:u resultingItemURL:&res error:&e]) {
+				*out = strdup(res.path.UTF8String ?: "");
+				return 0;
+			}
+			*msg = strdup(e.localizedDescription.UTF8String ?: "trash failed");
+			return e.code == NSFileWriteNoPermissionError && [e.domain isEqualToString:NSCocoaErrorDomain] ? 1 : 2;
+		} @catch (NSException *ex) {
+			*msg = strdup("trash failed");
+			return 2;
 		}
-		*msg = strdup(e.localizedDescription.UTF8String ?: "trash failed");
-		return e.code == NSFileWriteNoPermissionError && [e.domain isEqualToString:NSCocoaErrorDomain] ? 1 : 2;
-	} @catch (NSException *ex) {
-		*msg = strdup("trash failed");
-		return 2;
 	}
 }
 */

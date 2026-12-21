@@ -166,3 +166,23 @@ func TestConcurrentCallsKeepTheirOwnResults(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestStuckCallsHoldAtMostOneCgoThread(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			if _, err := echo.Call(ctx, "slow"); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v", err)
+			}
+			if n := inCgo.Load(); n > 1 {
+				t.Errorf("%d calls in cgo", n)
+			}
+		}()
+	}
+	wg.Wait()
+	time.Sleep(1200 * time.Millisecond) // lets the last slow handler finish
+}

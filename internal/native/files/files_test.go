@@ -7,6 +7,9 @@ import (
 )
 
 func TestTrashMovesFileToTrash(t *testing.T) {
+	if os.Getenv("ICLOUD_MCP_LIVE") != "1" {
+		t.Skip("moves a file into the real Trash; set ICLOUD_MCP_LIVE=1")
+	}
 	p := filepath.Join(t.TempDir(), "icloud-mcp-trash-test.txt")
 	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
