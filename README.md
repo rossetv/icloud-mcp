@@ -25,6 +25,9 @@ The right-hand column is marked destructive to Claude, so its connector settings
 for your approval. `mail_erase` and the deletes in Calendars, Reminders and Contacts are permanent; Mail,
 Drive and Notes move what they delete to the Trash or Recently Deleted.
 
+`notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
+it may return only notes whose names match, marked partial.
+
 ## Install
 
 You need macOS 14 or later, a Mac that stays on and signed in to iCloud (the program runs in your login
