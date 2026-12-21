@@ -52,15 +52,20 @@ on findByBody(q, folderID, cap, budget)
 			end if
 			set out to {}
 			set finished to true
+			set skipped to 0
 			repeat with n in pool
 				if (current date) > deadline then
 					set finished to false
 					exit repeat
 				end if
 				if (count of out) ≥ cap then exit repeat
-				if (plaintext of n) contains q then set end of out to my describeNote(n)
+				try
+					if (plaintext of n) contains q then set end of out to my describeNote(n)
+				on error
+					set skipped to skipped + 1
+				end try
 			end repeat
-			return {complete:finished, hits:out}
+			return {complete:finished, hits:out, skipped:skipped}
 		end tell
 	end timeout
 end findByBody

@@ -63,6 +63,8 @@ type Note struct {
 type Found struct {
 	Notes   []Note
 	Partial bool
+	// Note says in plain words why the result is partial, when it is for a reason other than time or the cap.
+	Note string
 }
 
 type Content struct {
@@ -107,7 +109,8 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 	case errors.Is(err, context.DeadlineExceeded):
 		res.Partial = true
 	case err != nil:
-		return Found{}, err
+		res.Partial = true
+		res.Note = "the search of note text failed, so only matches on note names are shown"
 	default:
 		seen := map[string]bool{}
 		for _, n := range res.Notes {
@@ -122,6 +125,10 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 			}
 		}
 		res.Partial = !boolean(m, "complete") || len(hits) >= limit
+		if k := int(num(m, "skipped")); k > 0 {
+			res.Partial = true
+			res.Note = fmt.Sprintf("%d notes could not be read and were skipped", k)
+		}
 	}
 	return res, nil
 }

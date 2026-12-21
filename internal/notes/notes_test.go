@@ -124,6 +124,26 @@ func TestFindPartial(t *testing.T) {
 			t.Fatalf("got %+v", got)
 		}
 	})
+	t.Run("unreadable notes are skipped and reported", func(t *testing.T) {
+		f := &fake{reply: map[string]func([]any) (any, error){
+			"findByName": ret([]any{}),
+			"findByBody": ret(map[string]any{"complete": true, "hits": []any{row("1", false, "")}, "skipped": 2}),
+		}}
+		got, _ := New(f).Find(context.Background(), "q", "", 10)
+		if !got.Partial || len(got.Notes) != 1 || !strings.Contains(got.Note, "2 notes") {
+			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("body search failure keeps name matches", func(t *testing.T) {
+		f := &fake{reply: map[string]func([]any) (any, error){
+			"findByName": ret([]any{row("1", false, "a")}),
+			"findByBody": func([]any) (any, error) { return nil, errors.New("boom") },
+		}}
+		got, err := New(f).Find(context.Background(), "q", "", 10)
+		if err != nil || !got.Partial || len(got.Notes) != 1 || got.Note == "" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
 	t.Run("other errors fail", func(t *testing.T) {
 		want := &osa.Error{Kind: osa.KindPermission, App: "Notes"}
 		f := &fake{reply: map[string]func([]any) (any, error){
