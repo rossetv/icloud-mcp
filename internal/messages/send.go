@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,14 +28,24 @@ type Target struct {
 	Handle string
 }
 
+// The conditions a send reports in plain words.
+var (
+	ErrNoTarget    = errors.New("give either a chat or a handle")
+	ErrBadChat     = errors.New("invalid chat id")
+	ErrBadHandle   = errors.New("invalid handle: use a phone number like +15555550123 or an email address")
+	ErrEmptyText   = errors.New("message text is empty")
+	ErrBadFilePath = errors.New("file path must be absolute and clean")
+	ErrNoFile      = errors.New("file not found")
+)
+
 func (t Target) validate() error {
 	switch {
 	case (t.Chat == "") == (t.Handle == ""):
-		return errors.New("give either a chat or a handle")
+		return ErrNoTarget
 	case t.Chat != "" && !guidRE.MatchString(t.Chat):
-		return errors.New("invalid chat id")
+		return ErrBadChat
 	case t.Handle != "" && !phoneRE.MatchString(t.Handle) && !emailRE.MatchString(t.Handle):
-		return errors.New("invalid handle: use a phone number like +15555550123 or an email address")
+		return ErrBadHandle
 	}
 	return nil
 }
@@ -81,7 +90,7 @@ func (s *Sender) SendText(ctx context.Context, to Target, text string) (Sent, er
 		return Sent{}, err
 	}
 	if strings.TrimSpace(text) == "" {
-		return Sent{}, errors.New("message text is empty")
+		return Sent{}, ErrEmptyText
 	}
 	return s.send(ctx, to, text, "text", Sent{Chars: len([]rune(text)), Bytes: len(text)})
 }
@@ -92,11 +101,11 @@ func (s *Sender) SendFile(ctx context.Context, to Target, path string) (Sent, er
 		return Sent{}, err
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return Sent{}, errors.New("file path must be absolute and clean")
+		return Sent{}, ErrBadFilePath
 	}
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return Sent{}, fmt.Errorf("file not found")
+		return Sent{}, ErrNoFile
 	}
 	return s.send(ctx, to, path, "file", Sent{Bytes: int(st.Size())})
 }

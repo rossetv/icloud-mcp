@@ -13,11 +13,16 @@ import (
 
 const maxAttachmentBytes = 25 << 20
 
-var errOutside = errors.New("attachment is outside the Messages attachments folder")
+var (
+	// ErrOutside means an attachment's path leaves the Messages attachments folder.
+	ErrOutside = errors.New("attachment is outside the Messages attachments folder")
+	// ErrNoAttachment means no attachment has that id.
+	ErrNoAttachment = errors.New("no such attachment")
+)
 
 // resolve expands ~ and returns the real path of an attachment file, which
 // must lie inside <home>/Library/Messages/Attachments. A missing file gives an
-// error satisfying os.ErrNotExist; a path that escapes gives errOutside.
+// error satisfying os.ErrNotExist; a path that escapes gives ErrOutside.
 func (s *Store) resolve(filename string) (string, error) {
 	if filename == "" {
 		return "", os.ErrNotExist
@@ -28,7 +33,7 @@ func (s *Store) resolve(filename string) (string, error) {
 	root := filepath.Join(s.home, "Library", "Messages", "Attachments")
 	p := filepath.Clean(filename)
 	if !filepath.IsAbs(p) || !within(root, p) {
-		return "", errOutside
+		return "", ErrOutside
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -39,7 +44,7 @@ func (s *Store) resolve(filename string) (string, error) {
 		return "", err
 	}
 	if !within(realRoot, real) {
-		return "", errOutside
+		return "", ErrOutside
 	}
 	return real, nil
 }
@@ -78,7 +83,7 @@ FROM attachment WHERE ROWID=?`, id)
 		return attach.Result{}, err
 	}
 	if !found {
-		return attach.Result{}, errors.New("no such attachment")
+		return attach.Result{}, ErrNoAttachment
 	}
 	if name == "" {
 		name = filepath.Base(filename)

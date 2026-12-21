@@ -20,6 +20,9 @@ const (
 	nanoCut   = 100_000_000_000
 )
 
+// ErrCursor means a page cursor was not one this package gave out.
+var ErrCursor = errors.New("invalid cursor")
+
 // Store reads chat.db.
 type Store struct {
 	db   *sqlite.DB
@@ -103,7 +106,7 @@ func (s *Store) Chats(ctx context.Context, limit int, cursor string) (ChatPage, 
 	if cursor != "" {
 		n, err := strconv.Atoi(cursor)
 		if err != nil || n < 0 {
-			return ChatPage{}, errors.New("invalid cursor")
+			return ChatPage{}, ErrCursor
 		}
 		offset = n
 	}

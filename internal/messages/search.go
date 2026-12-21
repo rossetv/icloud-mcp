@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// ErrEmptySearch means there was no text to look for.
+var ErrEmptySearch = errors.New("search text is empty")
+
 // maxBlobScan bounds how many text-less messages Search decodes.
 const maxBlobScan = 500
 
@@ -26,7 +29,7 @@ const searchFilter = `AND (? IS NULL OR EXISTS(SELECT 1 FROM chat_message_join j
 // Search finds messages containing text, case-insensitively.
 func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (SearchResult, error) {
 	if strings.TrimSpace(text) == "" {
-		return SearchResult{}, errors.New("search text is empty")
+		return SearchResult{}, ErrEmptySearch
 	}
 	limit = clamp(limit)
 	var chat, lo, hi any
