@@ -344,4 +344,10 @@ func TestSetMemoryLimit(t *testing.T) {
 	if got := debug.SetMemoryLimit(-1); got != defaultMemoryLimit {
 		t.Errorf("limit with GOMEMLIMIT unset = %d, want %d", got, defaultMemoryLimit)
 	}
+
+	debug.SetMemoryLimit(1 << 40)
+	setMemoryLimit(func(string) (string, bool) { return "", true })
+	if got := debug.SetMemoryLimit(-1); got != defaultMemoryLimit {
+		t.Errorf("limit with GOMEMLIMIT empty = %d, want %d", got, defaultMemoryLimit)
+	}
 }

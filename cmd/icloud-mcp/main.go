@@ -53,10 +53,11 @@ func parseArgs(args []string) (command, error) {
 // garbage near twice the live heap. It is soft, so bigger calls still finish.
 const defaultMemoryLimit = 256 << 20
 
-// setMemoryLimit applies defaultMemoryLimit unless GOMEMLIMIT is set, in which
-// case the runtime has already applied the operator's value.
+// setMemoryLimit applies defaultMemoryLimit unless GOMEMLIMIT is set to a value,
+// in which case the runtime has already applied the operator's. An empty value
+// counts as unset, as the runtime treats it.
 func setMemoryLimit(lookupEnv func(string) (string, bool)) {
-	if _, ok := lookupEnv("GOMEMLIMIT"); !ok {
+	if v, ok := lookupEnv("GOMEMLIMIT"); !ok || v == "" {
 		debug.SetMemoryLimit(defaultMemoryLimit)
 	}
 }
