@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
@@ -108,4 +109,27 @@ func (s *Sender) SendFile(ctx context.Context, to Target, path string) (Sent, er
 		return Sent{}, ErrNoFile
 	}
 	return s.send(ctx, to, path, "file", Sent{Bytes: int(st.Size())})
+}
+
+// A one-to-one conversation's guid ends in ";-;" and the other person's handle.
+const outgoingSQL = msgSelect + `AND m.is_from_me=1 AND m.date >= ? AND EXISTS(SELECT 1 FROM chat_message_join j JOIN chat c ON c.ROWID=j.chat_id
+ WHERE j.message_id=m.ROWID AND ((? <> '' AND c.guid = ?) OR (? <> '' AND c.guid LIKE ? ESCAPE '\')))
+ ORDER BY m.ROWID ASC LIMIT 1`
+
+// Outgoing finds the first message sent from this Mac to the target at or
+// after since, so a send can be checked against what Messages recorded.
+func (s *Store) Outgoing(ctx context.Context, to Target, since time.Time) (Message, bool, error) {
+	pattern := ""
+	if to.Chat == "" {
+		pattern = "%;-;" + likeEscaper.Replace(to.Handle)
+	}
+	rows, err := s.db.Query(ctx, outgoingSQL, s.fromTime(since), to.Chat, to.Chat, pattern, pattern)
+	if err != nil {
+		return Message{}, false, err
+	}
+	msgs, err := s.scanMessages(rows)
+	if err != nil || len(msgs) == 0 {
+		return Message{}, false, err
+	}
+	return msgs[0], true, nil
 }

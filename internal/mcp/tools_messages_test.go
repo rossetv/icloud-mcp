@@ -23,6 +23,13 @@ type fakeMessages struct {
 	incoming []messages.Message
 	att      attach.Result
 	err      error
+	// outgoing is what each check of a send finds in turn, the last one
+	// repeating; when empty, a check finds the message delivered.
+	outgoing   []messages.Message
+	noOutgoing bool
+	outTo      messages.Target
+	outSince   time.Time
+	outChecks  int
 
 	calls   []string
 	chatID  int64
@@ -43,7 +50,7 @@ func (f *fakeMessages) Messages(_ context.Context, chatID int64, before *time.Ti
 	f.calls = append(f.calls, "messages")
 	f.chatID, f.before, f.limit = chatID, before, limit
 	return messages.MessagePage{More: true, Messages: []messages.Message{{
-		ID: 1, ChatID: chatID, From: "me", Text: "hi",
+		ID: 1, ChatID: chatID, From: "me", Text: "hi", Status: messages.StatusFailed,
 		Attachments: []messages.Attachment{{ID: 9, Name: "a.png", MIME: "image/png", Size: 4, Available: true}},
 	}}}, f.err
 }
@@ -81,6 +88,22 @@ func (f *fakeMessages) NewSince(_ context.Context, markers *marker.Store, limit 
 		err = markers.Set("messages", marker.Position{ID: out[len(out)-1].ID})
 	}
 	return out, more, err
+}
+
+func (f *fakeMessages) Outgoing(_ context.Context, to messages.Target, since time.Time) (messages.Message, bool, error) {
+	f.outTo, f.outSince = to, since
+	f.outChecks++
+	switch {
+	case f.noOutgoing:
+		return messages.Message{}, false, nil
+	case len(f.outgoing) == 0:
+		return messages.Message{ID: 99, From: "me", Status: messages.StatusDelivered}, true, nil
+	}
+	m := f.outgoing[0]
+	if len(f.outgoing) > 1 {
+		f.outgoing = f.outgoing[1:]
+	}
+	return m, true, nil
 }
 
 func (f *fakeMessages) Attachment(context.Context, int64) (attach.Result, error) {
@@ -408,5 +431,50 @@ func TestMessagesNewTellsClaudeWhenTheAuditEntryCannotBeWritten(t *testing.T) {
 	}
 	if !strings.Contains(got, "audit log") {
 		t.Errorf("no note about the audit log: %s", got)
+	}
+}
+
+func TestMessagesSendReportsWhatMessagesRecorded(t *testing.T) {
+	rig := newMessagesRig(t)
+	rig.store.outgoing = []messages.Message{{ID: 40, Status: messages.StatusPending}, {ID: 40, Status: messages.StatusSent}, {ID: 40, Status: messages.StatusDelivered}}
+	before := time.Now()
+	r := rig.call("messages_send_text", map[string]any{"to": "+15555550123", "text": "on my way"})
+	if r.IsError || !strings.Contains(string(r.StructuredContent), `"status":"delivered"`) || !strings.Contains(string(r.StructuredContent), `"id":40`) {
+		t.Fatalf("result %+v %s", r, r.StructuredContent)
+	}
+	if rig.store.outChecks != 3 || rig.store.outTo.Handle != "+15555550123" || rig.store.outSince.Before(before.Add(-time.Second)) {
+		t.Errorf("checked %d times for %+v since %v", rig.store.outChecks, rig.store.outTo, rig.store.outSince)
+	}
+
+	rig.store.outgoing = []messages.Message{{ID: 41, Status: messages.StatusSent}}
+	r = rig.call("messages_send_file", map[string]any{"chat": "iMessage;+;chat1", "name": "a.txt", "base64": "aGk="})
+	if r.IsError || !strings.Contains(string(r.StructuredContent), `"status":"sent"`) || rig.store.outTo.Chat != "iMessage;+;chat1" {
+		t.Errorf("not yet delivered when the wait ends %+v %s", r, r.StructuredContent)
+	}
+
+	rig.store.noOutgoing = true
+	r = rig.call("messages_send_text", map[string]any{"to": "+15555550123", "text": "x"})
+	if r.IsError || !strings.Contains(string(r.StructuredContent), `"status":"unknown"`) {
+		t.Errorf("not in the history %+v %s", r, r.StructuredContent)
+	}
+}
+
+func TestMessagesSendThatFailedIsAnError(t *testing.T) {
+	rig := newMessagesRig(t)
+	rig.store.outgoing = []messages.Message{{ID: 42, Status: messages.StatusSent}, {ID: 42, Status: messages.StatusFailed}}
+	r := rig.call("messages_send_text", map[string]any{"to": "+15555550123", "text": "x"})
+	if !r.IsError || !strings.Contains(r.text(), "not sent") {
+		t.Fatalf("result %+v", r)
+	}
+	if e := rig.audit.all()[0]; e.Outcome == audit.OutcomeOK {
+		t.Errorf("audit %+v", e)
+	}
+}
+
+func TestMessagesReadShowsTheStatusOfMyMessages(t *testing.T) {
+	rig := newMessagesRig(t)
+	r := rig.call("messages_read", map[string]any{"chat_id": 7})
+	if r.IsError || !strings.Contains(string(r.StructuredContent), `"status":"failed"`) {
+		t.Errorf("%+v %s", r, r.StructuredContent)
 	}
 }
