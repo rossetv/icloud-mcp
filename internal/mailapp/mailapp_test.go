@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -301,4 +302,23 @@ func TestStagedFilesOutliveACallMailIsStillRunning(t *testing.T) {
 	}
 	close(release)
 	<-cleaned
+}
+
+func TestHandlerArgumentsAreNotMailTerms(t *testing.T) {
+	// Inside a tell block an argument named like a Mail term reads Mail's property instead.
+	sdef, err := os.ReadFile("/System/Applications/Mail.app/Contents/Resources/Mail.sdef")
+	if err != nil {
+		t.Skip("Mail's dictionary is not here")
+	}
+	terms := map[string]bool{}
+	for _, m := range regexp.MustCompile(` name="([^"]+)"`).FindAllSubmatch(sdef, -1) {
+		terms[strings.ToLower(string(m[1]))] = true
+	}
+	for _, m := range regexp.MustCompile(`(?m)^on \w+\(([^)]*)\)`).FindAllStringSubmatch(source, -1) {
+		for _, arg := range strings.Split(m[1], ",") {
+			if a := strings.ToLower(strings.TrimSpace(arg)); terms[a] {
+				t.Errorf("argument %q is a Mail term", a)
+			}
+		}
+	}
 }
