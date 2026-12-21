@@ -84,6 +84,14 @@ func (m lazyMail) Lookup(ctx context.Context, id int64) (mail.Summary, error) {
 	return use(m.lazy, func(s *mail.Store) (mail.Summary, error) { return s.Lookup(ctx, id) })
 }
 
+func (m lazyMail) RecipientCount(ctx context.Context, id int64) (int, error) {
+	return use(m.lazy, func(s *mail.Store) (int, error) { return s.RecipientCount(ctx, id) })
+}
+
+func (m lazyMail) NewestID(ctx context.Context) (int64, error) {
+	return use(m.lazy, func(s *mail.Store) (int64, error) { return s.NewestID(ctx) })
+}
+
 func (m lazyMail) Thread(ctx context.Context, id int64) ([]mail.Summary, error) {
 	return use(m.lazy, func(s *mail.Store) ([]mail.Summary, error) { return s.Thread(ctx, id) })
 }
