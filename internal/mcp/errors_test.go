@@ -51,6 +51,7 @@ var sentinelWords = map[string]map[error]string{
 		notes.ErrInTrash:     "that note is in Recently Deleted, so nothing was done; it can be restored or erased there, in the Notes app",
 		notes.ErrTrashFolder: "that folder is Recently Deleted, which is left out here; pick another with notes_list_folders",
 		notes.ErrNoTrash:     "this note's account keeps no Recently Deleted folder, so it could be lost for good: nothing was done; change it in the Notes app",
+		notes.ErrShared:     "that note is shared, so it cannot be shown to be restorable and nothing was done; delete it in the Notes app itself",
 		notes.ErrChanged:     "the note was edited meanwhile, so nothing was done; read it again first",
 		notes.ErrCopyMade:    "the note was not changed, but a copy of it named \"Previous version of ...\" may be in its folder or in Recently Deleted",
 		notes.ErrUnfinished:  "the change did not finish: the note may or may not be changed, and a copy of its old version named \"Previous version of ...\" may be in its folder or in Recently Deleted; read the note before trying again",
