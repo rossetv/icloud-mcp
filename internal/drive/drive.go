@@ -33,20 +33,33 @@ const (
 	sfDataless   = 0x40000000
 )
 
+// The conditions the tools report to Claude in plain words.
 var (
-	errLinks     = errors.New("links aren't followed")
-	errBadPath   = errors.New("path must be relative to iCloud Drive, without '..'")
-	errNotFound  = errors.New("not found")
-	errExists    = errors.New("already exists; set overwrite to replace it")
-	errIsFolder  = errors.New("that is a folder")
-	errNotFolder = errors.New("the parent is not a folder")
-	errTooBig    = errors.New("file is larger than 30 MB")
-	errRoot      = errors.New("that is a top-level folder and cannot be changed")
-	errCross     = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
-	errDownload  = errors.New("still downloading from iCloud; try again shortly")
-	errNotFile   = errors.New("not a regular file")
-	errChanged   = errors.New("the path changed while in use; try again")
+	ErrLinks     = errors.New("links aren't followed")
+	ErrBadPath   = errors.New("path must be relative to iCloud Drive, without '..'")
+	ErrNotFound  = errors.New("not found")
+	ErrExists    = errors.New("already exists; set overwrite to replace it")
+	ErrIsFolder  = errors.New("that is a folder")
+	ErrNotFolder = errors.New("the parent is not a folder")
+	ErrTooBig    = errors.New("file is larger than 30 MB")
+	ErrRoot      = errors.New("that is a top-level folder and cannot be changed")
+	ErrCross     = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
+	ErrDownload  = errors.New("still downloading from iCloud; try again shortly")
+	ErrNotFile   = errors.New("not a regular file")
+	ErrChanged   = errors.New("the path changed while in use; try again")
+	ErrBadCursor = errors.New("bad cursor")
+	ErrNoName    = errors.New("give part of a name to look for")
+	// ErrFolderExists means a folder to create is already there.
+	ErrFolderExists = errors.New("already exists")
 )
+
+// PermissionError means macOS denied access to iCloud Drive.
+type PermissionError struct{}
+
+func (*PermissionError) Error() string { return "permission denied" }
+
+// MissingPermission names the permission to grant.
+func (*PermissionError) MissingPermission() string { return "Full Disk Access" }
 
 // Drive is the fenced view of iCloud Drive.
 type Drive struct {
@@ -132,20 +145,20 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 		return target{root: d.roots[""], rel: "."}, nil
 	}
 	if p == "" || len(p) > maxPathBytes || strings.ContainsRune(p, 0) || strings.HasPrefix(p, "/") {
-		return target{}, errBadPath
+		return target{}, ErrBadPath
 	}
 	var parts []string
 	for _, c := range strings.Split(p, "/") {
 		switch c {
 		case "..":
-			return target{}, errBadPath
+			return target{}, ErrBadPath
 		case "", ".":
 		default:
 			parts = append(parts, c)
 		}
 	}
 	if len(parts) == 0 {
-		return target{}, errBadPath
+		return target{}, ErrBadPath
 	}
 	t := target{root: d.roots[""]}
 	if r, ok := d.roots[parts[0]]; ok {
@@ -165,7 +178,7 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 			return target{}, err
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
-			return target{}, errLinks
+			return target{}, ErrLinks
 		}
 	}
 	return t, nil
@@ -195,7 +208,7 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	offset := 0
 	if cursor != "" {
 		if offset, err = strconv.Atoi(cursor); err != nil || offset < 0 {
-			return Page{}, errors.New("bad cursor")
+			return Page{}, ErrBadCursor
 		}
 	}
 	dir, err := t.root.Open(t.rel)
@@ -205,7 +218,7 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	defer func() { _ = dir.Close() }()
 	ents, err := dir.ReadDir(-1)
 	if err != nil {
-		return Page{}, errNotFolder
+		return Page{}, ErrNotFolder
 	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	limit = clamp(limit)
@@ -251,7 +264,7 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 func (d *Drive) Search(ctx context.Context, nameContains, under string, limit int) (Found, error) {
 	needle := strings.ToLower(nameContains)
 	if needle == "" {
-		return Found{}, errors.New("give part of a name to look for")
+		return Found{}, ErrNoName
 	}
 	t, err := d.resolve(under, true)
 	if err != nil {
@@ -313,20 +326,20 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 		return attach.Result{}, err
 	}
 	if t.isRoot() {
-		return attach.Result{}, errIsFolder
+		return attach.Result{}, ErrIsFolder
 	}
 	fi, err := t.root.Lstat(t.rel)
 	if err != nil {
 		return attach.Result{}, mapErr(err)
 	}
 	if fi.IsDir() {
-		return attach.Result{}, errIsFolder
+		return attach.Result{}, ErrIsFolder
 	}
 	if !fi.Mode().IsRegular() {
-		return attach.Result{}, errNotFile
+		return attach.Result{}, ErrNotFile
 	}
 	if fi.Size() > maxFileBytes {
-		return attach.Result{}, errTooBig
+		return attach.Result{}, ErrTooBig
 	}
 	data, err := d.readFile(ctx, t, dataless(fi))
 	if err != nil {
@@ -344,11 +357,11 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 		}
 		defer func() { _ = f.Close() }()
 		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-			return nil, errNotFile
+			return nil, ErrNotFile
 		}
 		b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 		if err == nil && len(b) > maxFileBytes {
-			err = errTooBig
+			err = ErrTooBig
 		}
 		return b, err
 	}
@@ -365,7 +378,7 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 	case r := <-ch:
 		return r.b, r.err
 	case <-ctx.Done():
-		return nil, errDownload
+		return nil, ErrDownload
 	}
 }
 
@@ -376,28 +389,28 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		return Written{}, err
 	}
 	if t.isRoot() {
-		return Written{}, errRoot
+		return Written{}, ErrRoot
 	}
 	if len(data) > maxFileBytes {
-		return Written{}, errTooBig
+		return Written{}, ErrTooBig
 	}
 	if err := ctx.Err(); err != nil {
 		return Written{}, err
 	}
 	dir := path.Dir(t.rel)
 	if fi, err := t.root.Stat(dir); err != nil || !fi.IsDir() {
-		return Written{}, errNotFolder
+		return Written{}, ErrNotFolder
 	}
 	replaced, mode := false, fs.FileMode(0o644)
 	if fi, err := t.root.Lstat(t.rel); err == nil {
 		if fi.IsDir() {
-			return Written{}, errIsFolder
+			return Written{}, ErrIsFolder
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
-			return Written{}, errLinks
+			return Written{}, ErrLinks
 		}
 		if !overwrite {
-			return Written{}, errExists
+			return Written{}, ErrExists
 		}
 		replaced = true
 		if fi.Mode().IsRegular() {
@@ -444,11 +457,11 @@ func (d *Drive) MakeFolder(ctx context.Context, p string) (string, error) {
 		return "", err
 	}
 	if t.isRoot() {
-		return "", errRoot
+		return "", ErrRoot
 	}
 	if err := t.root.Mkdir(t.rel, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return "", errors.New("already exists")
+			return "", ErrFolderExists
 		}
 		return "", mapErr(err)
 	}
@@ -466,10 +479,10 @@ func (d *Drive) Move(ctx context.Context, from, to string, overwrite bool) (Writ
 		return Written{}, err
 	}
 	if src.root != dst.root {
-		return Written{}, errCross
+		return Written{}, ErrCross
 	}
 	if src.isRoot() || dst.isRoot() {
-		return Written{}, errRoot
+		return Written{}, ErrRoot
 	}
 	if err := ctx.Err(); err != nil {
 		return Written{}, err
@@ -481,10 +494,10 @@ func (d *Drive) Move(ctx context.Context, from, to string, overwrite bool) (Writ
 	replaced := false
 	if dfi, err := dst.root.Lstat(dst.rel); err == nil {
 		if dfi.IsDir() || sfi.IsDir() {
-			return Written{}, errExists
+			return Written{}, ErrExists
 		}
 		if !overwrite {
-			return Written{}, errExists
+			return Written{}, ErrExists
 		}
 		replaced = true
 	}
@@ -501,7 +514,7 @@ func (d *Drive) Delete(ctx context.Context, p string) (Deleted, error) {
 		return Deleted{}, err
 	}
 	if t.isRoot() {
-		return Deleted{}, errRoot
+		return Deleted{}, ErrRoot
 	}
 	if err := ctx.Err(); err != nil {
 		return Deleted{}, err
@@ -511,7 +524,7 @@ func (d *Drive) Delete(ctx context.Context, p string) (Deleted, error) {
 		return Deleted{}, mapErr(err)
 	}
 	if fi.Mode()&fs.ModeSymlink != 0 {
-		return Deleted{}, errLinks
+		return Deleted{}, ErrLinks
 	}
 	dest, err := d.trashFenced(t, fi)
 	if err != nil {
@@ -532,7 +545,7 @@ func (d *Drive) trashFenced(t target, want fs.FileInfo) (string, error) {
 	}
 	// Names compare unreliably (case, Unicode form), so the file itself is compared.
 	if !sameFile(want, opened) || !strings.HasPrefix(got, rootPath+"/") {
-		return "", errChanged
+		return "", ErrChanged
 	}
 	// Trashing by path after the check leaves a small race that NSFileManager cannot close.
 	return d.trash(got)
@@ -576,11 +589,11 @@ func dataless(fi fs.FileInfo) bool {
 func mapErr(err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return errNotFound
+		return ErrNotFound
 	case errors.Is(err, fs.ErrPermission):
-		return errors.New("permission denied; grant Full Disk Access")
+		return &PermissionError{}
 	case strings.Contains(err.Error(), "path escapes"):
-		return errBadPath
+		return ErrBadPath
 	}
 	return err
 }
