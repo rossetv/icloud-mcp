@@ -59,9 +59,9 @@ func (f *fakeDrive) MakeFolder(_ context.Context, p string) (string, error) {
 	return p, f.err
 }
 
-func (f *fakeDrive) Move(_ context.Context, from, to string, overwrite bool) (drive.Written, error) {
+func (f *fakeDrive) Move(_ context.Context, from, to string) (drive.Written, error) {
 	f.calls = append(f.calls, "move")
-	f.path, f.to, f.overwrite = from, to, overwrite
+	f.path, f.to = from, to
 	return drive.Written{Path: to}, f.err
 }
 
@@ -236,15 +236,15 @@ func TestDriveReplaceOverwritesAndIsAudited(t *testing.T) {
 	}
 }
 
-func TestDriveMoveNeverOverwrites(t *testing.T) {
+func TestDriveMoveNamesBothPathsAndIsAudited(t *testing.T) {
 	f := &fakeDrive{}
 	a, call := driveHandler(t, f)
 	r := call("drive_move", map[string]any{"from": "a.txt", "to": "b.txt"})
 	if r.IsError {
 		t.Fatalf("result %+v", r)
 	}
-	if f.overwrite || f.path != "a.txt" || f.to != "b.txt" {
-		t.Errorf("store got %q -> %q overwrite %v", f.path, f.to, f.overwrite)
+	if f.path != "a.txt" || f.to != "b.txt" {
+		t.Errorf("store got %q -> %q", f.path, f.to)
 	}
 	if e := lastAudit(a); len(e.ItemIDs) != 2 || e.ItemIDs[0] != "a.txt" || e.ItemIDs[1] != "b.txt" {
 		t.Errorf("audit %+v", e)

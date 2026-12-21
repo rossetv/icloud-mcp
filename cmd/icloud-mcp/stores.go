@@ -160,8 +160,8 @@ func (d lazyDrive) MakeFolder(ctx context.Context, p string) (string, error) {
 	return use(d.lazy, func(s *drive.Drive) (string, error) { return s.MakeFolder(ctx, p) })
 }
 
-func (d lazyDrive) Move(ctx context.Context, from, to string, overwrite bool) (drive.Written, error) {
-	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Move(ctx, from, to, overwrite) })
+func (d lazyDrive) Move(ctx context.Context, from, to string) (drive.Written, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Move(ctx, from, to) })
 }
 
 func (d lazyDrive) Delete(ctx context.Context, p string) (drive.Deleted, error) {

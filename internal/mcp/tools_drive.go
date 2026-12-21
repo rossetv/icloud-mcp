@@ -21,7 +21,7 @@ type DriveStore interface {
 	Read(ctx context.Context, p string) (attach.Result, error)
 	Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error)
 	MakeFolder(ctx context.Context, p string) (string, error)
-	Move(ctx context.Context, from, to string, overwrite bool) (drive.Written, error)
+	Move(ctx context.Context, from, to string) (drive.Written, error)
 	Delete(ctx context.Context, p string) (drive.Deleted, error)
 }
 
@@ -251,7 +251,7 @@ func DriveTools(d DriveStore) Register {
 			if err := needPath(in.To); err != nil {
 				return driveMoveOut{}, err
 			}
-			w, err := d.Move(ctx, in.From, in.To, false)
+			w, err := d.Move(ctx, in.From, in.To)
 			return driveMoveOut{From: in.From, To: w.Path}, err
 		})
 
@@ -340,6 +340,7 @@ var driveErrors = []plainError{
 	{drive.ErrNotFile, "not a regular file"},
 	{drive.ErrChanged, "the path changed while in use; try again"},
 	{drive.ErrBadCursor, "invalid cursor; list again from the start"},
+	{drive.ErrNoExclusive, "this disk can't save a file without the risk of overwriting another, so nothing was changed"},
 	{drive.ErrNoName, "give part of a name to look for"},
 	{drive.ErrNoTrash, "the old file could not be moved to the Trash, so nothing was changed"},
 	{drive.ErrTaken, "the old file is in the Trash, but something else appeared at that path and the new content was not saved"},

@@ -325,6 +325,81 @@ func TestReplaceNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {
 	noTemp(t, e)
 }
 
+func TestParallelCreatesOfOnePathKeepTheFirstFile(t *testing.T) {
+	e := newEnv(t, false)
+	// The other create lands after this one has found the path free.
+	rename := e.d.rename
+	e.d.rename = func(r *os.Root, from, to string) error {
+		e.d.rename = rename
+		if _, err := e.d.Write(ctx, "a.txt", []byte("first"), false); err != nil {
+			t.Error(err)
+		}
+		return rename(r, from, to)
+	}
+	if _, err := e.d.Write(ctx, "a.txt", []byte("second"), false); !errors.Is(err, ErrExists) {
+		t.Errorf("got %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.base, "a.txt")); string(b) != "first" {
+		t.Errorf("got %q", b)
+	}
+	noTemp(t, e)
+}
+
+func TestMoveNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "a")
+	rename := e.d.rename
+	e.d.rename = func(r *os.Root, from, to string) error {
+		write(t, filepath.Join(e.base, "b.txt"), "someone else")
+		return rename(r, from, to)
+	}
+	if _, err := e.d.Move(ctx, "a.txt", "b.txt"); !errors.Is(err, ErrExists) {
+		t.Errorf("got %v", err)
+	}
+	for name, want := range map[string]string{"a.txt": "a", "b.txt": "someone else"} {
+		if b, _ := os.ReadFile(filepath.Join(e.base, name)); string(b) != want {
+			t.Errorf("%s: got %q", name, b)
+		}
+	}
+}
+
+func TestADiskWithoutExclusiveRenameIsRefusedAndNothingChanges(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "old")
+	e.d.rename = func(*os.Root, string, string) error { return syscall.ENOTSUP }
+	_, create := e.d.Write(ctx, "new.txt", []byte("x"), false)
+	_, replace := e.d.Write(ctx, "a.txt", []byte("x"), true)
+	_, move := e.d.Move(ctx, "a.txt", "b.txt")
+	for name, err := range map[string]error{"create": create, "replace": replace, "move": move} {
+		if !errors.Is(err, ErrNoExclusive) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	if ents, _ := os.ReadDir(e.base); len(ents) != 1 || len(e.trashed) != 0 {
+		t.Errorf("left %v, trashed %v", ents, e.trashed)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.base, "a.txt")); string(b) != "old" {
+		t.Errorf("got %q", b)
+	}
+}
+
+func TestReplaceSaysWhenTheNewContentCouldNotBePlaced(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "old")
+	rename := e.d.rename
+	e.d.rename = func(r *os.Root, from, to string) error {
+		if to == "a.txt" {
+			return syscall.EIO
+		}
+		return rename(r, from, to)
+	}
+	_, err := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	if !errors.Is(err, ErrNotPlaced) || errors.Is(err, ErrTaken) || len(e.trashed) != 1 {
+		t.Errorf("got %v, trashed %v", err, e.trashed)
+	}
+	noTemp(t, e)
+}
+
 func TestWriteKeepsPermissions(t *testing.T) {
 	e := newEnv(t, false)
 	if _, err := e.d.Write(ctx, "new.txt", []byte("x"), false); err != nil {
@@ -375,27 +450,23 @@ func TestMakeFolderAndMove(t *testing.T) {
 	}
 	write(t, filepath.Join(e.base, "a.txt"), "a")
 	write(t, filepath.Join(e.base, "b.txt"), "b")
-	if _, err := e.d.Move(ctx, "a.txt", "Projects/a.txt", false); err != nil {
+	if _, err := e.d.Move(ctx, "a.txt", "Projects/a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.d.Move(ctx, "b.txt", "Projects/a.txt", false); err == nil {
+	if _, err := e.d.Move(ctx, "b.txt", "Projects/a.txt"); err == nil {
 		t.Fatal("moved over a file")
 	}
-	m, err := e.d.Move(ctx, "b.txt", "Projects/a.txt", true)
-	if err != nil || !m.Replaced {
-		t.Fatalf("%v %+v", err, m)
-	}
-	if b, _ := os.ReadFile(filepath.Join(e.base, "Projects", "a.txt")); string(b) != "b" {
+	if b, _ := os.ReadFile(filepath.Join(e.base, "Projects", "a.txt")); string(b) != "a" {
 		t.Fatalf("got %q", b)
 	}
 	write(t, filepath.Join(e.base, "c.txt"), "c")
-	if _, err := e.d.Move(ctx, "c.txt", "Desktop/c.txt", false); err == nil || !strings.Contains(err.Error(), "isn't supported") {
+	if _, err := e.d.Move(ctx, "c.txt", "Desktop/c.txt"); err == nil || !strings.Contains(err.Error(), "isn't supported") {
 		t.Fatalf("cross-root move: %v", err)
 	}
-	if _, err := e.d.Move(ctx, "Desktop", "Other", false); err == nil {
+	if _, err := e.d.Move(ctx, "Desktop", "Other"); err == nil {
 		t.Fatal("moved a root")
 	}
-	if _, err := e.d.Move(ctx, "../c.txt", "d.txt", false); err == nil {
+	if _, err := e.d.Move(ctx, "../c.txt", "d.txt"); err == nil {
 		t.Fatal("escaped")
 	}
 }

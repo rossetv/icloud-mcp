@@ -20,6 +20,8 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
 )
@@ -57,6 +59,8 @@ var (
 	ErrNoName    = errors.New("give part of a name to look for")
 	// ErrFolderExists means a folder to create is already there.
 	ErrFolderExists = errors.New("already exists")
+	// ErrNoExclusive means the disk cannot rename without the risk of overwriting, so nothing was tried.
+	ErrNoExclusive = errors.New("this disk can't save a file without the risk of overwriting another, so nothing was changed")
 )
 
 // PermissionError means macOS denied access to iCloud Drive.
@@ -71,6 +75,8 @@ func (*PermissionError) MissingPermission() string { return "Full Disk Access" }
 type Drive struct {
 	roots map[string]*os.Root // "" is iCloud Drive; "Desktop" and "Documents" when synced
 	trash func(string) (string, error)
+	// rename is renameExclusive, replaced in tests.
+	rename func(r *os.Root, from, to string) error
 }
 
 // New opens iCloud Drive under home. Desktop and Documents are separate roots
@@ -81,7 +87,7 @@ func New(home string) (*Drive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("iCloud Drive not available: %w", err)
 	}
-	d := &Drive{roots: map[string]*os.Root{"": drive}, trash: files.Trash}
+	d := &Drive{roots: map[string]*os.Root{"": drive}, trash: files.Trash, rename: renameExclusive}
 	for _, name := range []string{"Desktop", "Documents"} {
 		want := filepath.Join(home, name)
 		if dest, err := os.Readlink(filepath.Join(base, name)); err != nil || dest != want {
@@ -444,11 +450,21 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		return Written{}, mapErr(werr)
 	}
 	if !replaced {
-		if err := t.root.Rename(tmp, t.rel); err != nil {
+		err := d.rename(t.root, tmp, t.rel)
+		if errors.Is(err, fs.ErrExist) {
+			return Written{}, ErrExists
+		}
+		if err != nil {
 			return Written{}, mapErr(err)
 		}
 		return Written{Path: t.show(t.rel), Size: len(data)}, nil
 	}
+	// A disk without the exclusive rename must be found out before the old file leaves.
+	ready := strings.TrimSuffix(tmp, ".tmp") + "-ready.tmp"
+	if err := d.rename(t.root, tmp, ready); err != nil {
+		return Written{}, mapErr(err)
+	}
+	defer func() { _ = t.root.Remove(ready) }()
 	trashedTo, err := d.trashFenced(t, old)
 	if err != nil {
 		if errors.Is(err, ErrChanged) {
@@ -456,14 +472,29 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		}
 		return Written{}, fmt.Errorf("%w: %w", ErrNoTrash, err)
 	}
-	// A link, unlike a rename, never replaces something that appeared since the old file left.
-	if err := t.root.Link(tmp, t.rel); err != nil {
+	if err := d.rename(t.root, ready, t.rel); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return Written{}, fmt.Errorf("%w: %w", ErrTaken, err)
 		}
 		return Written{}, fmt.Errorf("%w: %w", ErrNotPlaced, err)
 	}
 	return Written{Path: t.show(t.rel), Size: len(data), Replaced: true, TrashedTo: trashedTo}, nil
+}
+
+// renameExclusive renames from to to inside r and fails if anything is at to, in one step. There is
+// no plain rename to fall back on: that one overwrites.
+func renameExclusive(r *os.Root, from, to string) error {
+	src, err := r.Open(path.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := r.Open(path.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dst.Close() }()
+	return unix.RenameatxNp(int(src.Fd()), path.Base(from), int(dst.Fd()), path.Base(to), unix.RENAME_EXCL)
 }
 
 // MakeFolder creates one folder at p; the parent must exist.
@@ -487,8 +518,8 @@ func (d *Drive) MakeFolder(ctx context.Context, p string) (string, error) {
 	return t.show(t.rel), nil
 }
 
-// Move renames from to to inside one root; it will not replace unless overwrite is set.
-func (d *Drive) Move(ctx context.Context, from, to string, overwrite bool) (Written, error) {
+// Move renames from to to inside one root; it never replaces what is there.
+func (d *Drive) Move(ctx context.Context, from, to string) (Written, error) {
 	src, err := d.resolve(from, false)
 	if err != nil {
 		return Written{}, err
@@ -510,20 +541,14 @@ func (d *Drive) Move(ctx context.Context, from, to string, overwrite bool) (Writ
 	if err != nil {
 		return Written{}, mapErr(err)
 	}
-	replaced := false
-	if dfi, err := dst.root.Lstat(dst.rel); err == nil {
-		if dfi.IsDir() || sfi.IsDir() {
-			return Written{}, ErrExists
-		}
-		if !overwrite {
-			return Written{}, ErrExists
-		}
-		replaced = true
+	err = d.rename(src.root, src.rel, dst.rel)
+	if errors.Is(err, fs.ErrExist) {
+		return Written{}, ErrExists
 	}
-	if err := src.root.Rename(src.rel, dst.rel); err != nil {
+	if err != nil {
 		return Written{}, mapErr(err)
 	}
-	return Written{Path: dst.show(dst.rel), Size: int(sfi.Size()), Replaced: replaced}, nil
+	return Written{Path: dst.show(dst.rel), Size: int(sfi.Size())}, nil
 }
 
 // Delete moves the file or folder at p to the Trash, where it can be recovered.
@@ -611,6 +636,8 @@ func mapErr(err error) error {
 		return ErrNotFound
 	case errors.Is(err, fs.ErrPermission):
 		return &PermissionError{}
+	case errors.Is(err, errors.ErrUnsupported):
+		return ErrNoExclusive
 	case strings.Contains(err.Error(), "path escapes"):
 		return ErrBadPath
 	}
