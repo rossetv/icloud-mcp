@@ -19,28 +19,36 @@ static void fail(NSString *msg) {
 static NSString *str(id v) { return [v isKindOfClass:NSString.class] ? v : nil; }
 
 // Times cross the bridge as RFC 3339 instants, or as YYYY-MM-DD for all-day.
-static NSDate *parseTime(NSString *s) {
-	if (s.length == 0) return nil;
-	if (s.length == 10) {
-		NSDateFormatter *f = [NSDateFormatter new];
+// Calls are serialised, and the formatters are made once; the date-only one
+// follows the system zone as it changes.
+static NSDateFormatter *dayFormatter(void) {
+	static NSDateFormatter *f;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		f = [NSDateFormatter new];
 		f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
 		f.timeZone = NSTimeZone.localTimeZone;
 		f.dateFormat = @"yyyy-MM-dd";
-		return [f dateFromString:s];
-	}
-	return [[NSISO8601DateFormatter new] dateFromString:s];
+	});
+	return f;
+}
+
+static NSISO8601DateFormatter *instantFormatter(void) {
+	static NSISO8601DateFormatter *f;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ f = [NSISO8601DateFormatter new]; });
+	return f;
+}
+
+static NSDate *parseTime(NSString *s) {
+	if (s.length == 0) return nil;
+	if (s.length == 10) return [dayFormatter() dateFromString:s];
+	return [instantFormatter() dateFromString:s];
 }
 
 static NSString *fmtTime(NSDate *d, BOOL dateOnly) {
 	if (!d) return @"";
-	if (dateOnly) {
-		NSDateFormatter *f = [NSDateFormatter new];
-		f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-		f.timeZone = NSTimeZone.localTimeZone;
-		f.dateFormat = @"yyyy-MM-dd";
-		return [f stringFromDate:d];
-	}
-	return [[NSISO8601DateFormatter new] stringFromDate:d];
+	return dateOnly ? [dayFormatter() stringFromDate:d] : [instantFormatter() stringFromDate:d];
 }
 
 static NSString *hexColor(EKCalendar *c) {
@@ -167,12 +175,20 @@ static NSDate *endOfDay(NSDate *d) {
 	return [next dateByAddingTimeInterval:-1];
 }
 
+// parseURL maps an empty string to nil, which clears the URL, and refuses text that is not a URL.
+static NSURL *parseURL(NSString *s) {
+	if (s.length == 0) return nil;
+	NSURL *u = [NSURL URLWithString:s];
+	if (!u) fail(@"bad url");
+	return u;
+}
+
 static void applyEvent(EKEvent *e, NSDictionary *a) {
 	if (a[@"allDay"]) e.allDay = [a[@"allDay"] boolValue];
 	if (str(a[@"title"])) e.title = a[@"title"];
 	if (str(a[@"location"])) e.location = a[@"location"];
 	if (str(a[@"notes"])) e.notes = a[@"notes"];
-	if (str(a[@"url"])) e.URL = [a[@"url"] length] ? [NSURL URLWithString:a[@"url"]] : nil;
+	if (str(a[@"url"])) e.URL = parseURL(a[@"url"]);
 	if (str(a[@"timeZone"])) {
 		NSTimeZone *tz = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;
 		if ([a[@"timeZone"] length] && !tz) fail(@"unknown time zone");
@@ -212,15 +228,17 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 		if ([fn isEqualToString:@"weekly"]) f = EKRecurrenceFrequencyWeekly;
 		else if ([fn isEqualToString:@"monthly"]) f = EKRecurrenceFrequencyMonthly;
 		else if ([fn isEqualToString:@"yearly"]) f = EKRecurrenceFrequencyYearly;
+		NSInteger count = [rec[@"count"] integerValue], interval = [rec[@"interval"] integerValue];
+		if (count < 0 || count > 1000 || interval < 0 || interval > 999) fail(@"bad recurrence");
 		EKRecurrenceEnd *end = nil;
-		if ([rec[@"count"] intValue] > 0) end = [EKRecurrenceEnd recurrenceEndWithOccurrenceCount:[rec[@"count"] intValue]];
+		if (count > 0) end = [EKRecurrenceEnd recurrenceEndWithOccurrenceCount:(NSUInteger)count];
 		else if (str(rec[@"until"])) {
 			NSDate *u = parseTime(rec[@"until"]);
 			if (!u) fail(@"bad recurrence end");
 			end = [EKRecurrenceEnd recurrenceEndWithEndDate:u];
 		}
 		for (EKRecurrenceRule *old in [e.recurrenceRules copy]) [e removeRecurrenceRule:old];
-		[e addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:f interval:MAX(1, [rec[@"interval"] intValue]) end:end]];
+		[e addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:f interval:MAX(1, interval) end:end]];
 	}
 }
 
@@ -288,7 +306,7 @@ static EKReminder *findReminder(NSString *rid) {
 static void applyReminder(EKReminder *r, NSDictionary *a) {
 	if (str(a[@"title"])) r.title = a[@"title"];
 	if (str(a[@"notes"])) r.notes = a[@"notes"];
-	if (str(a[@"url"])) r.URL = [a[@"url"] length] ? [NSURL URLWithString:a[@"url"]] : nil;
+	if (str(a[@"url"])) r.URL = parseURL(a[@"url"]);
 	if (a[@"priority"]) r.priority = [a[@"priority"] unsignedIntegerValue];
 	if (str(a[@"due"])) {
 		NSString *s = a[@"due"];
@@ -346,6 +364,7 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"createEvent"]) {
 		EKEvent *e = [EKEvent eventWithEventStore:store()];
 		EKCalendar *c = str(a[@"calendarId"]) ? [store() calendarWithIdentifier:a[@"calendarId"]] : store().defaultCalendarForNewEvents;
+		if (!c && str(a[@"calendarId"])) fail(@"unknown calendar");
 		checkWritable(c);
 		e.calendar = c;
 		applyEvent(e, a);
@@ -358,6 +377,7 @@ static id run(NSString *op, NSDictionary *a) {
 		needOccurrence(e, a);
 		if (str(a[@"calendarId"])) {
 			EKCalendar *c = [store() calendarWithIdentifier:a[@"calendarId"]];
+			if (!c) fail(@"unknown calendar");
 			checkWritable(c);
 			e.calendar = c;
 		}
@@ -398,6 +418,7 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"createReminder"]) {
 		EKReminder *r = [EKReminder reminderWithEventStore:store()];
 		EKCalendar *c = str(a[@"listId"]) ? [store() calendarWithIdentifier:a[@"listId"]] : store().defaultCalendarForNewReminders;
+		if (!c && str(a[@"listId"])) fail(@"unknown calendar");
 		checkWritable(c);
 		r.calendar = c;
 		applyReminder(r, a);

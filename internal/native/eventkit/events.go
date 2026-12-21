@@ -3,6 +3,7 @@ package eventkit
 import (
 	"context"
 	"errors"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 const (
 	maxRange    = 366 * 24 * time.Hour
 	maxAlarmMin = 40320
+	maxCount    = 1000
+	maxInterval = 999
 )
 
 // Span says how far a change to a repeating event reaches.
@@ -52,11 +55,14 @@ func (r *Recurrence) wire() (*Recurrence, error) {
 	default:
 		return nil, Invalid("recurrence must be daily, weekly, monthly or yearly")
 	}
-	if out.Interval < 0 {
-		return nil, Invalid("recurrence interval must be positive")
+	if out.Interval < 0 || out.Interval > maxInterval {
+		return nil, Invalid("recurrence interval must be 1 to 999")
 	}
 	if out.Interval == 0 {
 		out.Interval = 1
+	}
+	if out.Count > maxCount {
+		return nil, Invalid("recurrence count must be at most 1000")
 	}
 	if out.Count < 0 || (out.Count > 0 && out.Until != nil) {
 		return nil, Invalid("recurrence takes a count or an end date, not both")
@@ -180,6 +186,28 @@ func checkZone(name *string) error {
 	return nil
 }
 
+// checkURL allows a web or mail link; nil and an empty string (which clears the URL) pass.
+func checkURL(raw *string) error {
+	if raw == nil || *raw == "" {
+		return nil
+	}
+	u, err := url.Parse(*raw)
+	if err != nil {
+		return Invalid("bad url")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		if u.Host != "" {
+			return nil
+		}
+	case "mailto":
+		if u.Opaque != "" {
+			return nil
+		}
+	}
+	return Invalid("the url must be http, https or mailto")
+}
+
 func occurrenceArg(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -296,6 +324,9 @@ func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 	if err := checkZone(&in.TimeZone); err != nil {
 		return Event{}, err
 	}
+	if err := checkURL(&in.URL); err != nil {
+		return Event{}, err
+	}
 	rec, err := in.Recurrence.wire()
 	if err != nil {
 		return Event{}, err
@@ -351,6 +382,9 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *tim
 		return Event{}, Invalid("the event ends before it starts")
 	}
 	if err := checkAlarms(p.Alarms); err != nil {
+		return Event{}, err
+	}
+	if err := checkURL(p.URL); err != nil {
 		return Event{}, err
 	}
 	rec, err := p.Recurrence.wire()

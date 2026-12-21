@@ -168,6 +168,9 @@ func (s *Store) CreateReminder(ctx context.Context, in ReminderInput) (Reminder,
 	if err := checkPriority(in.Priority); err != nil {
 		return Reminder{}, err
 	}
+	if err := checkURL(&in.URL); err != nil {
+		return Reminder{}, err
+	}
 	a := reminderArgs{Title: &in.Title, Due: wireTimePtr(in.Due, in.DueAllDay), Priority: &in.Priority}
 	if in.ListID != "" {
 		a.ListID = &in.ListID
@@ -208,6 +211,9 @@ func (s *Store) UpdateReminder(ctx context.Context, id string, p ReminderPatch) 
 	}
 	if p.ClearDue && p.Due != nil {
 		return Reminder{}, Invalid("set a due date or clear it, not both")
+	}
+	if err := checkURL(p.URL); err != nil {
+		return Reminder{}, err
 	}
 	a := reminderArgs{ID: id, Title: p.Title, Notes: p.Notes, Due: wireTimePtr(p.Due, p.DueAllDay), Priority: p.Priority, URL: p.URL}
 	if p.ClearDue {
