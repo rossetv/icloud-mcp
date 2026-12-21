@@ -31,6 +31,9 @@ type MailStore interface {
 	Mailboxes(ctx context.Context) ([]mail.Mailbox, error)
 	Search(ctx context.Context, q mail.Query) (mail.Page, error)
 	Message(ctx context.Context, id int64) (mail.Message, error)
+	Lookup(ctx context.Context, id int64) (mail.Summary, error)
+	RecipientCount(ctx context.Context, id int64) (int, error)
+	NewestID(ctx context.Context) (int64, error)
 	Thread(ctx context.Context, id int64) ([]mail.Summary, error)
 	Raw(ctx context.Context, id int64) ([]byte, error)
 	Attachment(ctx context.Context, id int64, index int) (attach.Result, error)
@@ -44,7 +47,7 @@ type MailApp interface {
 	Compose(ctx context.Context, d mailapp.Draft) (mailapp.Acted, error)
 	Reply(ctx context.Context, ref mailapp.Ref, o mailapp.ReplyOpts) (mailapp.Acted, error)
 	Forward(ctx context.Context, ref mailapp.Ref, o mailapp.ForwardOpts) (mailapp.Acted, error)
-	SendDraft(ctx context.Context, ref mailapp.Ref) (mailapp.Acted, error)
+	SendDraft(ctx context.Context, ref mailapp.Ref, own []string) (mailapp.Acted, error)
 	SetRead(ctx context.Context, ref mailapp.Ref, read bool) (mailapp.Acted, error)
 	SetFlagged(ctx context.Context, ref mailapp.Ref, flagged bool) (mailapp.Acted, error)
 	Move(ctx context.Context, ref mailapp.Ref, mailbox string) (mailapp.Acted, error)
@@ -78,7 +81,7 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 		Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. A sent message cannot be recalled."}, m.sendNew)
 		Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled."}, m.sendReply)
 		Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. A sent message cannot be recalled."}, m.sendForward)
-		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, and only with all its attachments downloaded. A sent message cannot be recalled."}, m.sendDraft)
+		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, only with all its attachments downloaded and only if its sender is one of Mail's own addresses. The message is rebuilt from the draft's plain text, recipients and attachments, so rich formatting, inline images and reply threading headers are lost; to keep them, send from the Mail app. A sent message cannot be recalled."}, m.sendDraft)
 
 		Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
@@ -97,6 +100,8 @@ var mailErrors = []plainError{
 	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was moved"},
 	{mailapp.ErrInTrash, "already in Trash, so nothing was changed; it can be erased there, in the Mail app"},
 	{mailapp.ErrIsTrash, errMoveToTrashText},
+	{mailapp.ErrIsDrafts, errMoveToDraftsText},
+	{mailapp.ErrNotOwnSender, errNotOwnSenderText},
 	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
@@ -123,74 +128,122 @@ func mailIds(id int64) []string {
 	return []string{strconv.FormatInt(id, 10)}
 }
 
-// ownAddresses is every address Mail sends from, lower-cased.
-func (m *mailTools) ownAddresses(ctx context.Context) (map[string]bool, error) {
-	accounts, err := m.app.Accounts(ctx)
+// accountList asks Mail for its accounts at most once, however many times a call needs them.
+type accountList struct {
+	app  MailApp
+	ctx  context.Context
+	done bool
+	list []mailapp.Account
+	err  error
+}
+
+func (m *mailTools) accounts(ctx context.Context) *accountList {
+	return &accountList{app: m.app, ctx: ctx}
+}
+
+func (a *accountList) get() ([]mailapp.Account, error) {
+	if !a.done {
+		a.list, a.err = a.app.Accounts(a.ctx)
+		a.done = true
+	}
+	return a.list, a.err
+}
+
+// ownAddresses is every address Mail sends from, keyed by its lower-case form and
+// holding the address as Mail lists it.
+func ownAddresses(al *accountList) (map[string]string, error) {
+	accounts, err := al.get()
 	if err != nil {
 		return nil, err
 	}
-	own := map[string]bool{}
+	own := map[string]string{}
 	for _, a := range accounts {
 		for _, addr := range a.Addresses {
-			own[strings.ToLower(addr)] = true
+			if k := strings.ToLower(addr); own[k] == "" {
+				own[k] = addr
+			}
 		}
 	}
 	return own, nil
 }
 
 // checkFrom refuses a sender that is not one of Mail's own addresses.
-func checkFrom(from string, own map[string]bool) error {
+func checkFrom(from string, own map[string]string) error {
 	if from == "" {
 		return nil
 	}
 	a, err := netmail.ParseAddress(from)
-	if err != nil || !own[strings.ToLower(a.Address)] {
+	if err != nil || own[strings.ToLower(a.Address)] == "" {
 		return Problem("from is not an address Mail sends from; leave it out to use the account's own address")
 	}
 	return nil
 }
 
-func (m *mailTools) checkSender(ctx context.Context, from string) error {
+func checkSender(al *accountList, from string) error {
 	if from == "" {
 		return nil
 	}
-	own, err := m.ownAddresses(ctx)
+	own, err := ownAddresses(al)
 	if err != nil {
 		return err
 	}
 	return checkFrom(from, own)
 }
 
+// located is a message as Mail is told of it. sum is the store's row for it, nil
+// when the store could not be read.
+type located struct {
+	ref   mailapp.Ref
+	local bool // the message sits in an On My Mac mailbox, which the store knows by its local URL
+	sum   *mail.Summary
+}
+
+// newDraftMargin is how far above the newest row in the database an id may sit and
+// still go to Mail: a draft Mail made a moment ago is a few ids past what the database
+// has read, while any larger id would only make Mail scan every mailbox for nothing.
+const newDraftMargin = 50
+
 // locate names a message for Mail with the account and mailbox the store has it
-// in, so that Mail looks there before scanning every mailbox. Where the store
-// cannot say, the ref holds the id alone. local is true when the message sits in
-// an On My Mac mailbox, which the store knows by its local URL.
-func (m *mailTools) locate(ctx context.Context, id int64) (ref mailapp.Ref, local bool, err error) {
-	if ref, err = mailRef(id); err != nil {
-		return ref, false, err
-	}
-	msg, err := m.store.Message(ctx, id)
+// in, so that Mail looks there before scanning every mailbox. A message the store
+// does not have is not found, without asking Mail, unless its id is just above the
+// newest the store holds: a draft Mail has just made may not be there yet. Where the
+// store cannot say otherwise, the ref holds the id alone.
+func (m *mailTools) locate(ctx context.Context, id int64, al *accountList) (located, error) {
+	ref, err := mailRef(id)
 	if err != nil {
-		return ref, false, nil
+		return located{ref: ref}, err
 	}
+	l := located{ref: ref}
+	sum, err := m.store.Lookup(ctx, id)
+	if errors.Is(err, mail.ErrNotFound) {
+		if newest, nerr := m.store.NewestID(ctx); nerr == nil && (id <= newest || id > newest+newDraftMargin) {
+			return l, err
+		}
+		return l, nil
+	}
+	if err != nil {
+		return l, nil
+	}
+	l.sum = &sum
 	boxes, err := m.store.Mailboxes(ctx)
 	if err != nil {
-		return ref, false, nil
+		return l, nil
 	}
-	i := slices.IndexFunc(boxes, func(b mail.Mailbox) bool { return b.ID == msg.MailboxID })
+	i := slices.IndexFunc(boxes, func(b mail.Mailbox) bool { return b.ID == sum.MailboxID })
 	if i < 0 {
-		return ref, false, nil
+		return l, nil
 	}
-	accounts, err := m.app.Accounts(ctx)
+	accounts, err := al.get()
 	if err != nil || len(accounts) == 0 {
-		return ref, false, nil
+		return l, nil
 	}
 	j := slices.IndexFunc(accounts, func(a mailapp.Account) bool { return a.ID != "" && strings.EqualFold(a.ID, boxes[i].Account) })
 	if j < 0 {
-		return ref, boxes[i].Local, nil
+		l.local = boxes[i].Local
+		return l, nil
 	}
-	ref.Account, ref.Mailbox = accounts[j].Name, boxes[i].Name
-	return ref, false, nil
+	l.ref.Account, l.ref.Mailbox = accounts[j].Name, boxes[i].Name
+	return l, nil
 }
 
 // fixLocal says plainly that a message Mail could not find is in a local mailbox.
@@ -662,7 +715,7 @@ func mailSent(a mailapp.Acted, n int) mailSentOut {
 }
 
 func (m *mailTools) compose(ctx context.Context, in mailComposeIn, send bool) (mailapp.Acted, int, error) {
-	if err := m.checkSender(ctx, in.From); err != nil {
+	if err := checkSender(m.accounts(ctx), in.From); err != nil {
 		return mailapp.Acted{}, 0, err
 	}
 	paths, done, err := m.stage(ctx, in.mailFilesIn)
@@ -692,7 +745,8 @@ func (m *mailTools) sendNew(ctx context.Context, in mailComposeIn) (mailSentOut,
 }
 
 func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (mailapp.Acted, int, error) {
-	r, local, err := m.locate(ctx, in.ID)
+	al := m.accounts(ctx)
+	l, err := m.locate(ctx, in.ID, al)
 	if err != nil {
 		return mailapp.Acted{}, 0, err
 	}
@@ -700,7 +754,7 @@ func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (maila
 	if err != nil {
 		return mailapp.Acted{}, 0, err
 	}
-	own, err := m.ownAddresses(ctx)
+	own, err := ownAddresses(al)
 	if err != nil {
 		return mailapp.Acted{}, 0, err
 	}
@@ -716,15 +770,15 @@ func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (maila
 		return mailapp.Acted{}, 0, err
 	}
 	defer m.app.AfterCall(ctx, done)
-	a, err := m.app.Reply(ctx, r, mailapp.ReplyOpts{All: in.All, Body: in.Body + "\n\n" + mime.QuoteForReply(msg),
+	a, err := m.app.Reply(ctx, l.ref, mailapp.ReplyOpts{All: in.All, Body: in.Body + "\n\n" + mime.QuoteForReply(msg),
 		From: from, Attachments: paths, Send: send})
-	return a, mailRepliedTo(msg, own, in.All), fixLocal(err, local)
+	return a, mailRepliedTo(msg, own, in.All), fixLocal(err, l.local)
 }
 
 // mailAddressedTo is the first of the original's recipients that is one of Mail's own addresses.
-func mailAddressedTo(msg *mime.Message, own map[string]bool) string {
+func mailAddressedTo(msg *mime.Message, own map[string]string) string {
 	for _, a := range append(append([]mime.Address{}, msg.To...), msg.Cc...) {
-		if own[strings.ToLower(a.Address)] {
+		if own[strings.ToLower(a.Address)] != "" {
 			return a.Address
 		}
 	}
@@ -732,11 +786,11 @@ func mailAddressedTo(msg *mime.Message, own map[string]bool) string {
 }
 
 // mailRepliedTo counts the people a reply goes to: the sender, and with all the others on it.
-func mailRepliedTo(msg *mime.Message, own map[string]bool, all bool) int {
+func mailRepliedTo(msg *mime.Message, own map[string]string, all bool) int {
 	who := map[string]bool{}
 	add := func(as []mime.Address) {
 		for _, a := range as {
-			if k := strings.ToLower(a.Address); k != "" && !own[k] {
+			if k := strings.ToLower(a.Address); k != "" && own[k] == "" {
 				who[k] = true
 			}
 		}
@@ -770,7 +824,8 @@ func (m *mailTools) sendReply(ctx context.Context, in mailReplyIn) (mailSentOut,
 }
 
 func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (mailapp.Acted, int, error) {
-	r, local, err := m.locate(ctx, in.ID)
+	al := m.accounts(ctx)
+	l, err := m.locate(ctx, in.ID, al)
 	if err != nil {
 		return mailapp.Acted{}, 0, err
 	}
@@ -778,7 +833,7 @@ func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (m
 	if err != nil {
 		return mailapp.Acted{}, 0, err
 	}
-	if err := m.checkSender(ctx, in.From); err != nil {
+	if err := checkSender(al, in.From); err != nil {
 		return mailapp.Acted{}, 0, err
 	}
 	paths, done, err := m.stage(ctx, in.mailFilesIn)
@@ -786,9 +841,9 @@ func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (m
 		return mailapp.Acted{}, 0, err
 	}
 	defer m.app.AfterCall(ctx, done)
-	a, err := m.app.Forward(ctx, r, mailapp.ForwardOpts{To: in.To, Body: in.Body + "\n\n" + mailForwarded(msg),
+	a, err := m.app.Forward(ctx, l.ref, mailapp.ForwardOpts{To: in.To, Body: in.Body + "\n\n" + mailForwarded(msg),
 		From: in.From, IncludeAttachments: !in.SkipAttachments, Attachments: paths, Send: send})
-	return a, len(in.To), fixLocal(err, local)
+	return a, len(in.To), fixLocal(err, l.local)
 }
 
 func mailForwarded(msg *mime.Message) string {
@@ -830,17 +885,27 @@ func (m *mailTools) sendForward(ctx context.Context, in mailForwardIn) (mailSent
 }
 
 func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut, error) {
-	r, local, err := m.locate(ctx, in.ID)
+	al := m.accounts(ctx)
+	l, err := m.locate(ctx, in.ID, al)
 	if err != nil {
 		return mailSentOut{}, err
 	}
-	// Best effort: the draft's own recipients, to count them; Bcc is not stored where it can be read.
-	n := 0
-	if d, derr := m.store.Message(ctx, in.ID); derr == nil {
-		n = len(d.To) + len(d.Cc)
+	own, err := ownAddresses(al)
+	if err != nil {
+		return mailSentOut{}, err
 	}
-	a, err := m.app.SendDraft(ctx, r)
-	err = fixLocal(err, local)
+	// Best effort: the draft's To and Cc rows, to count them; Bcc is not stored where it can be read.
+	n := 0
+	if l.sum != nil {
+		if c, err := m.store.RecipientCount(ctx, in.ID); err == nil {
+			n = c
+		}
+		if err := draftSenderIsOwn(l.sum.From, own); err != nil {
+			return mailSentOut{}, err
+		}
+	}
+	a, err := m.app.SendDraft(ctx, l.ref, ownList(own))
+	err = fixLocal(err, l.local)
 	removed := err == nil
 	if errors.Is(err, mailapp.ErrDraftKept) {
 		err = nil
@@ -856,6 +921,29 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 	}
 	return out, nil
 }
+
+// draftSenderIsOwn refuses a draft whose sender is plainly not one of Mail's own
+// addresses. A sender it cannot read is left to Mail, which checks the draft itself.
+func draftSenderIsOwn(from string, own map[string]string) error {
+	a, err := netmail.ParseAddress(from)
+	if err != nil || own[strings.ToLower(a.Address)] != "" {
+		return nil
+	}
+	return errNotOwnSender
+}
+
+func ownList(own map[string]string) []string {
+	out := make([]string, 0, len(own))
+	for _, a := range own {
+		out = append(out, a)
+	}
+	slices.Sort(out)
+	return out
+}
+
+const errNotOwnSenderText = "that draft's sender is not an address Mail sends from, so nothing was sent"
+
+var errNotOwnSender = Problem(errNotOwnSenderText)
 
 // --- organising
 
@@ -873,12 +961,12 @@ type mailChangedOut struct {
 func (o mailChangedOut) Audit() audit.Entry { return audit.Entry{ItemIDs: mailIds(o.was)} }
 
 func (m *mailTools) change(ctx context.Context, id int64, done string, do func(mailapp.Ref) (mailapp.Acted, error)) (mailChangedOut, error) {
-	r, local, err := m.locate(ctx, id)
+	l, err := m.locate(ctx, id, m.accounts(ctx))
 	if err != nil {
 		return mailChangedOut{}, err
 	}
-	a, err := do(r)
-	if err = fixLocal(err, local); err != nil {
+	a, err := do(l.ref)
+	if err = fixLocal(err, l.local); err != nil {
 		return mailChangedOut{}, err
 	}
 	return mailChangedOut{Done: done, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, was: id}, nil
@@ -922,31 +1010,46 @@ func (m *mailTools) move(ctx context.Context, in mailMoveIn) (mailChangedOut, er
 	return m.change(ctx, in.ID, "moved", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Move(ctx, r, in.Mailbox) })
 }
 
-// trashNames are the last path parts that name a Trash mailbox, whatever the account calls it.
-var trashNames = []string{"trash", "bin", "deleted messages", "deleted items"}
+// trashNames and draftsNames are the last path parts that name a Trash or a
+// Drafts mailbox, whatever the account calls it.
+var (
+	trashNames  = []string{"trash", "bin", "deleted messages", "deleted items"}
+	draftsNames = []string{"drafts", "draft"}
+)
 
 // refuseTrash keeps mail_move from filing into the Trash, which has its own
-// tool. It fails closed: if the mailbox list cannot be read, nothing moves.
+// tool, or into Drafts, which only a draft tool may fill. It fails closed: if
+// the mailbox list cannot be read, nothing moves.
 func (m *mailTools) refuseTrash(ctx context.Context, in mailMoveIn) error {
 	name := strings.TrimSpace(in.Mailbox)
 	last := name[strings.LastIndex(name, "/")+1:]
 	if slices.Contains(trashNames, strings.ToLower(last)) {
 		return errMoveToTrash
 	}
+	if slices.Contains(draftsNames, strings.ToLower(last)) {
+		return errMoveToDrafts
+	}
 	boxes, err := m.store.Mailboxes(ctx)
 	if err != nil {
-		return Problem("could not check whether that mailbox is the Trash, so nothing was moved; try again")
+		return Problem("could not check whether that mailbox is the Trash or Drafts, so nothing was moved; try again")
 	}
 	for _, b := range boxes {
-		if b.Role != mail.RoleTrash {
+		if b.Role != mail.RoleTrash && b.Role != mail.RoleDrafts {
 			continue
 		}
 		if strings.EqualFold(b.Name, name) || strings.EqualFold(b.Name[strings.LastIndex(b.Name, "/")+1:], last) {
+			if b.Role == mail.RoleDrafts {
+				return errMoveToDrafts
+			}
 			return errMoveToTrash
 		}
 	}
 	return nil
 }
+
+const errMoveToDraftsText = "mail_move does not file into Drafts; save a draft with mail_draft_new, mail_draft_reply or mail_draft_forward"
+
+var errMoveToDrafts = Problem(errMoveToDraftsText)
 
 const errMoveToTrashText = "mail_move does not file into the Trash; to remove a message use mail_move_to_trash"
 
@@ -970,12 +1073,12 @@ func (o mailRemovedOut) Audit() audit.Entry {
 }
 
 func (m *mailTools) moveToTrash(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
-	r, local, err := m.locate(ctx, in.ID)
+	l, err := m.locate(ctx, in.ID, m.accounts(ctx))
 	if err != nil {
 		return mailRemovedOut{}, err
 	}
-	a, err := m.app.Delete(ctx, r)
-	if err = fixLocal(err, local); err != nil {
+	a, err := m.app.Delete(ctx, l.ref)
+	if err = fixLocal(err, l.local); err != nil {
 		return mailRemovedOut{}, err
 	}
 	return mailRemovedOut{MovedToTrash: true, ID: in.ID, Subject: a.Subject,

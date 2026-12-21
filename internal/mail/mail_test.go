@@ -774,3 +774,73 @@ func TestOverlappingNewSinceCallsNeverRepeatAMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSinceIgnoresAnOldMessageMailMovedToANewRowID(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "first", date: noon.Add(-5 * time.Hour)})
+	f.add(msg{id: 2, subject: "second", date: noon.Add(-2 * time.Hour)})
+	s := f.open()
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.NewSince(ctx, markers, 10); err != nil || len(p.Items) != 2 {
+		t.Fatalf("first = %v %v", ids(p.Items), err)
+	}
+	// Archiving gives a two-year-old message a new row id and keeps its date.
+	f2 := newFixture(t, true)
+	f2.add(msg{id: 1, subject: "first", date: noon.Add(-5 * time.Hour)})
+	f2.add(msg{id: 2, subject: "second", date: noon.Add(-2 * time.Hour)})
+	f2.add(msg{id: 3, subject: "archived", box: 6, date: noon.Add(-2 * 365 * 24 * time.Hour)})
+	f2.add(msg{id: 4, subject: "fresh", date: noon.Add(-30 * time.Minute)})
+	s2 := f2.open()
+	p, err := s2.NewSince(ctx, markers, 10)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{4}) {
+		t.Fatalf("after = %v %v", ids(p.Items), err)
+	}
+}
+
+func TestNewSinceKeepsAMessageDatedBeforeAnEarlierPagesLastOne(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "recent", date: noon.Add(-time.Hour)})
+	f.add(msg{id: 2, subject: "older", date: noon.Add(-60 * time.Hour)})
+	s := f.open()
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markers.Set("mail", marker.Position{Time: noon.Add(-48 * time.Hour), ID: 0}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.NewSince(ctx, markers, 1)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{1}) || !p.More {
+		t.Fatalf("first = %v more=%v %v", ids(p.Items), p.More, err)
+	}
+	p, err = s.NewSince(ctx, markers, 1)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Fatalf("second = %v %v", ids(p.Items), err)
+	}
+}
+
+func TestNewSinceDeliversMailAnAccountSyncedHoursLate(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "first", date: noon.Add(-time.Hour)})
+	s := f.open()
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.NewSince(ctx, markers, 10); err != nil || len(p.Items) != 1 {
+		t.Fatalf("first = %v %v", ids(p.Items), err)
+	}
+	f2 := newFixture(t, true)
+	f2.add(msg{id: 1, subject: "first", date: noon.Add(-time.Hour)})
+	f2.add(msg{id: 2, subject: "late", box: 6, date: noon.Add(-10 * time.Hour)})
+	p, err := f2.open().NewSince(ctx, markers, 10)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Fatalf("after = %v %v", ids(p.Items), err)
+	}
+}

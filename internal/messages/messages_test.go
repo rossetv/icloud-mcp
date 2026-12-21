@@ -79,6 +79,7 @@ type msg struct {
 	att              bool
 	sent, delivered  bool
 	code             int
+	blankText        bool // text is '' rather than NULL
 }
 
 // newHome builds a home folder with a fixture chat.db whose dates use unit ticks per second.
@@ -93,7 +94,9 @@ func newHome(t *testing.T, unit int64, extra string, msgs ...msg) string {
 	sb.WriteString(schema + extra)
 	for _, m := range msgs {
 		text := "NULL"
-		if m.text != "" {
+		if m.blankText {
+			text = "''"
+		} else if m.text != "" {
 			text = "'" + strings.ReplaceAll(m.text, "'", "''") + "'"
 		}
 		body := "NULL"
@@ -532,5 +535,62 @@ func TestOpeningAnAttachmentAllocatesAboutItsSizeOnce(t *testing.T) {
 	}
 	if got > size+size/5 {
 		t.Errorf("allocated %d bytes for a %d byte file", got, size)
+	}
+}
+
+func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
+	year1 := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	year9999 := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+	for _, unit := range []int64{1, 1_000_000_000} {
+		s := open(t, newHome(t, unit, "", msg{id: 1, chat: 1, handle: 1, text: "needle", at: base}))
+		ctx := context.Background()
+		if p, err := s.Messages(ctx, 1, &year9999, 5); err != nil || len(p.Messages) != 1 {
+			t.Errorf("unit %d: before year 9999: %v %+v", unit, err, p)
+		}
+		if p, _ := s.Messages(ctx, 1, &year1, 5); len(p.Messages) != 0 {
+			t.Errorf("unit %d: before year 1 kept a message", unit)
+		}
+		if r, err := s.Search(ctx, "needle", nil, &year1, nil, 5); err != nil || len(r.Messages) != 1 {
+			t.Errorf("unit %d: since year 1: %v %+v", unit, err, r)
+		}
+		if r, _ := s.Search(ctx, "needle", nil, &year9999, nil, 5); len(r.Messages) != 0 {
+			t.Errorf("unit %d: since year 9999 kept a message", unit)
+		}
+	}
+}
+
+func TestSearchFindsBodiesOfMessagesWithEmptyText(t *testing.T) {
+	s := open(t, newHome(t, 1_000_000_000, "", msg{id: 1, chat: 1, handle: 1, blankText: true, body: blob("Hello Needle"), at: base}))
+	r, err := s.Search(context.Background(), "needle", nil, nil, nil, 10)
+	if err != nil || len(r.Messages) != 1 || r.Messages[0].Text != "Hello Needle" {
+		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+func TestAttachmentsOfAPageComeFromOneQuery(t *testing.T) {
+	var ms []msg
+	extra := ""
+	for i := 1; i <= 200; i++ {
+		ms = append(ms, msg{id: i, chat: 1, handle: 1, text: "pic", at: base.Add(time.Duration(i) * time.Second), att: true})
+		extra += fmt.Sprintf("insert into attachment values (%d,'~/Library/Messages/Attachments/ab/f%d.txt','','text/plain',1);\n", i, i)
+		extra += fmt.Sprintf("insert into message_attachment_join values (%d,%d);\n", i, i)
+	}
+	extra += "insert into attachment values (900,'x','second.txt','text/plain',1);insert into message_attachment_join values (7,900);"
+	s := open(t, newHome(t, 1_000_000_000, extra, ms...))
+	p, err := s.Messages(context.Background(), 1, nil, 200)
+	if err != nil || len(p.Messages) != 200 {
+		t.Fatalf("%v %d", err, len(p.Messages))
+	}
+	if n := s.queries.Load(); n != 1 {
+		t.Errorf("%d attachment queries for one page, want 1", n)
+	}
+	for _, m := range p.Messages {
+		want := 1
+		if m.ID == 7 {
+			want = 2
+		}
+		if len(m.Attachments) != want || m.Attachments[0].ID != m.ID || m.Attachments[0].Name != fmt.Sprintf("f%d.txt", m.ID) {
+			t.Fatalf("message %d attachments %+v", m.ID, m.Attachments)
+		}
 	}
 }

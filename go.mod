@@ -2,6 +2,8 @@ module github.com/rossetv/icloud-mcp
 
 go 1.27
 
+toolchain go1.27.5
+
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1

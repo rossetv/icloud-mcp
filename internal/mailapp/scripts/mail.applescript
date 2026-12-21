@@ -1,3 +1,6 @@
+use framework "Foundation"
+use scripting additions
+
 on listAccounts()
 	with timeout of 30 seconds
 		tell application "Mail"
@@ -47,7 +50,7 @@ on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, p
 	end timeout
 end forwardMessage
 
-on sendDraft(pId, pAcct, pBox, pDir)
+on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 	with timeout of 300 seconds
 		set dm to my findDraft(pId, pAcct, pBox)
 		tell application "Mail"
@@ -67,8 +70,9 @@ on sendDraft(pId, pAcct, pBox, pDir)
 				set end of bccL to address of r
 			end repeat
 		end tell
+		set ownSender to my requireOwnSender(theSender, pOwn)
 		set paths to my saveAttachments(dm, pDir)
-		set m to my buildMessage(theSender, toL, ccL, bccL, theSubject, theBody, paths)
+		set m to my buildMessage(ownSender, toL, ccL, bccL, theSubject, theBody, paths)
 		set d to my finish(m, true)
 		set trashed to false
 		try
@@ -80,6 +84,40 @@ on sendDraft(pId, pAcct, pBox, pDir)
 		return {0, theSubject, "", "", trashed}
 	end timeout
 end sendDraft
+
+-- A draft is sent with its own sender, so that sender must be one of Mail's addresses.
+-- pOwn holds those addresses as Mail lists them, and the draft's address is matched to one
+-- ignoring case. Returns the draft's display name with the matching listed address, or that
+-- address alone when the name is empty, the same as the address or not a plain name.
+on requireOwnSender(pSender, pOwn)
+	tell application "Mail"
+		set a to extract address from pSender
+		set n to extract name from pSender
+	end tell
+	ignoring case
+		repeat with o in pOwn
+			if a is not "" and a is (contents of o) then
+				set listed to contents of o
+				return my senderFor(n, listed)
+			end if
+		end repeat
+	end ignoring
+	error "sender is not one of Mail's addresses" number 9012
+end requireOwnSender
+
+-- A name is sent only when it is plain: letters of any script, digits, spaces and . - ' alone.
+-- Anything else (a comma, quote, @, <, >, brackets, a control character) could read as a
+-- second address, so the listed address is sent on its own.
+on senderFor(pName, pListed)
+	if pName is "" or pName is pListed then return pListed
+	set allowed to current application's NSCharacterSet's letterCharacterSet()'s mutableCopy()
+	allowed's formUnionWithCharacterSet:(current application's NSCharacterSet's decimalDigitCharacterSet())
+	allowed's addCharactersInString:" .-'"
+	set s to current application's NSString's stringWithString:pName
+	set r to s's rangeOfCharacterFromSet:(allowed's invertedSet())
+	if (r's |length|) is not 0 then return pListed
+	return pName & " <" & pListed & ">"
+end senderFor
 
 on setRead(pId, pAcct, pBox, pValue)
 	with timeout of 60 seconds
@@ -107,6 +145,7 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 			if tgt is missing value then error "mailbox not found" number 9002
 			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
 			my refuseTrash(m, my pathOf(tgt))
+			my refuseDrafts(m, my pathOf(tgt))
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -126,6 +165,23 @@ on refuseTrash(m, pTargetPath)
 	end try
 	my refuseSame(pTargetPath, p, 9010)
 end refuseTrash
+
+-- A message is not filed into Drafts, where mail_send_draft would send it as its own.
+on refuseDrafts(m, pTargetPath)
+	tell application "Mail"
+		set acct to account of (mailbox of m)
+		set acctId to id of acct
+		set boxes to mailboxes of drafts mailbox
+	end tell
+	set owners to {}
+	repeat with b in boxes
+		set end of owners to my accountIdOf(contents of b)
+	end repeat
+	set i to my pickOwned(acctId, owners)
+	if i is not 0 then my refuseSame(pTargetPath, my pathOf(item i of boxes), 9011)
+	set b to my namedMailbox(acct, {"Drafts"})
+	if b is not missing value then my refuseSame(pTargetPath, my pathOf(b), 9011)
+end refuseDrafts
 
 on archiveMessage(pId, pAcct, pBox)
 	with timeout of 120 seconds
