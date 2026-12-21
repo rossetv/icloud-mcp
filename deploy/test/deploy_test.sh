@@ -142,8 +142,9 @@ fresh() {
 	config_dir="$mac/Library/Application Support/icloud-mcp"
 	log_dir="$mac/Library/Logs/icloud-mcp"
 	agent="$T/home/Library/LaunchAgents/$label.plist"
+	daemon="$mac/Library/LaunchDaemons/$label.rotate.plist"
 	keychain="$mac/Library/Keychains/signing.keychain-db"
-	mkdir -p "$T/ctl" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/Keychains" "$mac/Library/Logs"
+	mkdir -p "$T/ctl" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/LaunchDaemons" "$mac/Library/Keychains" "$mac/Library/Logs"
 	: >"$T/calls"
 	echo 0 >"$T/ctl/uid"
 	echo "$tmp/fx/good.tar.gz" >"$T/ctl/release"
@@ -201,6 +202,15 @@ called '^chown -R root:wheel .*/iCloud MCP\.app\.new$' || fail "install: app not
 called "^install -m 0600 -o 4242 -g wheel /dev/null .*/gateway-secret\$" || fail "install: secret not the user's alone"
 called "^chflags -h sappnd $log_dir/audit\.log\$" || fail "install: audit log not append-only"
 called "^install -m 0600 -o 4242 -g wheel /dev/null $log_dir/stderr\.log\$" || fail "install: error log not the user's alone"
+[ "$(plutil -extract Label raw -o - "$daemon" 2>/dev/null)" = "$label.rotate" ] || fail "install: rotation job not in LaunchDaemons"
+[ "$(plutil -extract ProgramArguments.2 raw -o - "$daemon" 2>/dev/null)" = --rotate-audit ] &&
+	[ "$(plutil -extract ProgramArguments.4 raw -o - "$daemon" 2>/dev/null)" = testowner ] &&
+	[ "$(plutil -extract ProgramArguments.6 raw -o - "$daemon" 2>/dev/null)" = "$label" ] || fail "install: rotation job does not rotate for the user and label"
+[ "$(plutil -extract ProgramArguments.1 raw -o - "$daemon" 2>/dev/null)" = "/Library/Application Support/icloud-mcp/install.sh" ] ||
+	fail "install: rotation job does not run the root-owned copy"
+cmp -s "$deploy/install.sh" "$config_dir/install.sh" || fail "install: root-owned copy of the script not made"
+[ "$(stat -f %Lp "$daemon" 2>/dev/null)" = 644 ] || fail "install: rotation job not mode 0644"
+called "^launchctl bootstrap system $daemon\$" || fail "install: rotation job not bootstrapped in the system domain"
 lock="$(grep -nE '^security lock-keychain' "$T/calls" | head -1 | cut -d: -f1)"
 chown_at="$(grep -nE '^chown ' "$T/calls" | head -1 | cut -d: -f1)"
 [ -n "$lock" ] && [ -n "$chown_at" ] && [ "$lock" -lt "$chown_at" ] || fail "install: keychain still unlocked when the app is replaced"
@@ -216,6 +226,7 @@ run install.sh "${install_args[@]}"
 [ "$(cat "$config_dir/gateway-secret")" = old-secret ] || fail "update: secret overwritten"
 called '^openssl rand' && fail "update: made a new secret"
 [ ! -e "$app/stale" ] || fail "update: old app not replaced"
+called "^launchctl bootout system/$label\\.rotate\$" || fail "update: old rotation job not stopped before it is replaced"
 
 # --- an old service that takes a few polls to end does not stop the install.
 fresh
@@ -224,7 +235,7 @@ run install.sh "${install_args[@]}"
 [ "$status" = 0 ] || fail "lingering service: exit $status: $out"
 [ "$(grep -c '^launchctl print ' "$T/calls")" = 4 ] || fail "lingering service: not polled until gone"
 last_print="$(grep -nE '^launchctl print ' "$T/calls" | tail -1 | cut -d: -f1)"
-boot_at="$(grep -nE '^launchctl bootstrap ' "$T/calls" | cut -d: -f1)"
+boot_at="$(grep -nE '^launchctl bootstrap ' "$T/calls" | head -1 | cut -d: -f1)"
 [ "$last_print" -lt "$boot_at" ] || fail "lingering service: bootstrapped before it ended"
 
 # --- one that never ends stops the install with the old app still in place.
@@ -392,9 +403,11 @@ run install.sh --rotate-audit --user testowner
 # --- uninstall removes the app and the user's agent, and keeps configuration and logs.
 fresh
 mkdir -p "$app" "$config_dir" "$log_dir" "$(dirname "$agent")"
-touch "$agent" "$mac/Library/LaunchAgents/$label.plist"
+touch "$agent" "$mac/Library/LaunchAgents/$label.plist" "$daemon" "$config_dir/install.sh"
 run uninstall.sh --user testowner
 [ "$status" = 0 ] || fail "uninstall: exit $status: $out"
+[ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] || fail "uninstall: rotation job or its script left"
+called "^launchctl bootout system/$label\\.rotate\$" || fail "uninstall: rotation job not stopped"
 [ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$mac/Library/LaunchAgents/$label.plist" ] || fail "uninstall: app or agent left"
 [ -d "$config_dir" ] && [ -d "$log_dir" ] || fail "uninstall: removed configuration or logs without --purge"
 called "^launchctl bootout gui/4242/$label\$" || fail "uninstall: agent not stopped"
@@ -415,6 +428,7 @@ expect_refused "uninstall without root"
 [ -d "$app" ] || fail "uninstall without root: removed the app"
 
 # --- the shipped examples parse.
+plutil -lint -s "$deploy/rotate.plist.example" || fail "rotation job example does not parse"
 plutil -lint -s "$deploy/launchagent.plist.example" || fail "launch agent example does not parse"
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$deploy/config.example.json" || fail "config example does not parse"
 

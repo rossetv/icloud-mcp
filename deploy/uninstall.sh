@@ -65,6 +65,8 @@ fi
 [ "$(id -u)" = 0 ] || die "run with sudo"
 
 launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+launchctl bootout "system/$label.rotate" 2>/dev/null || true
+rm -f "$prefix/Library/LaunchDaemons/$label.rotate.plist" "$config_dir/install.sh"
 # Removed as the user, so root never follows a link in the user's folder.
 sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist"
 # Earlier versions installed the agent here.

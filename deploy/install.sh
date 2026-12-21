@@ -53,6 +53,7 @@ wait_unloaded() {
 	die "the old service did not stop within 30 seconds; the installed app is unchanged, and the service is now stopped: run the install again"
 }
 
+rotate_label="" rotate_plist=""
 mode=install_release version="" sha256="" identity="" keychain="" user=""
 label="io.github.rossetv.icloud-mcp"
 repo="rossetv/icloud-mcp"
@@ -239,13 +240,16 @@ install_release() {
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version: must be X.Y.Z"
 	[[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || die "--sha256: must be 64 lower-case hex digits"
 	check_label
+	rotate_label="$label.rotate"
+	rotate_plist="$prefix/Library/LaunchDaemons/$rotate_label.plist"
 	[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo: must be OWNER/REPO"
 	resolve_user
 	[ -f "$entitlements" ] || die "$entitlements not found: run from a checkout of the repository"
 	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo
 	check_keychain
 	check_cosign
-	no_link "$app" "$new_app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log"
+	no_link "$app" "$new_app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
+		"$config_dir/install.sh" "$rotate_plist"
 
 	local arch=amd64
 	if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -348,6 +352,18 @@ install_release() {
 		sh "$agents" "$agents/$label.plist" <"$work/agent.plist"
 	launchctl bootstrap "gui/$uid" "$agents/$label.plist"
 	launchctl kickstart -k "gui/$uid/$label"
+
+	# 8. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
+	# this script in the root-owned configuration folder, so nothing a user can write is run as root.
+	install -m 0755 -o root -g wheel "$here/install.sh" "$config_dir/install.sh"
+	cp "$here/rotate.plist.example" "$work/rotate.plist"
+	plutil -replace Label -string "$rotate_label" "$work/rotate.plist"
+	plutil -replace ProgramArguments.4 -string "$user" "$work/rotate.plist"
+	plutil -replace ProgramArguments.6 -string "$label" "$work/rotate.plist"
+	plutil -lint -s "$work/rotate.plist"
+	launchctl bootout "system/$rotate_label" 2>/dev/null || true
+	install -m 0644 -o root -g wheel "$work/rotate.plist" "$rotate_plist"
+	launchctl bootstrap system "$rotate_plist"
 	echo "installed $app_name $version for $user"
 }
 
