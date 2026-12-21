@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,6 +241,88 @@ func TestWriteRules(t *testing.T) {
 			t.Fatalf("temp file left: %s", x.Name())
 		}
 	}
+}
+
+// noTemp fails the test if a temporary file of Write is left in the drive.
+func noTemp(t *testing.T, e *env) {
+	t.Helper()
+	ents, _ := os.ReadDir(e.base)
+	for _, x := range ents {
+		if strings.HasSuffix(x.Name(), ".tmp") {
+			t.Fatalf("temp file left: %s", x.Name())
+		}
+	}
+}
+
+func TestReplaceTrashesTheOldVersionAfterTheNewOneIsWritten(t *testing.T) {
+	e := newEnv(t, false)
+	p := filepath.Join(e.base, "a.txt")
+	write(t, p, "old")
+	trash := e.d.trash
+	e.d.trash = func(path string) (string, error) {
+		// The new content must already sit beside the old file, so the owner is never left with neither.
+		ents, _ := os.ReadDir(e.base)
+		found := false
+		for _, x := range ents {
+			if b, _ := os.ReadFile(filepath.Join(e.base, x.Name())); strings.HasSuffix(x.Name(), ".tmp") && string(b) == "new" {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("the old file was trashed before the new content was written")
+		}
+		return trash(path)
+	}
+	w, err := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	if err != nil || !w.Replaced || w.TrashedTo != "/trash/a.txt" || len(e.trashed) != 1 {
+		t.Fatalf("%v %+v trashed %v", err, w, e.trashed)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("got %q", b)
+	}
+	noTemp(t, e)
+}
+
+func TestCreateDoesNotTrashAnything(t *testing.T) {
+	e := newEnv(t, false)
+	if w, err := e.d.Write(ctx, "a.txt", []byte("x"), false); err != nil || w.TrashedTo != "" || len(e.trashed) != 0 {
+		t.Fatalf("%v %+v trashed %v", err, w, e.trashed)
+	}
+}
+
+func TestReplaceRefusesAndChangesNothingWhenTheOldFileCannotBeTrashed(t *testing.T) {
+	e := newEnv(t, false)
+	p := filepath.Join(e.base, "a.txt")
+	write(t, p, "old")
+	e.d.trash = func(string) (string, error) { return "", errors.New("trash failed") }
+	_, err := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	if !errors.Is(err, ErrNoTrash) {
+		t.Fatalf("got %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "old" {
+		t.Fatalf("the old file changed: %q", b)
+	}
+	noTemp(t, e)
+}
+
+func TestReplaceNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {
+	e := newEnv(t, false)
+	p := filepath.Join(e.base, "a.txt")
+	write(t, p, "old")
+	trash := e.d.trash
+	e.d.trash = func(path string) (string, error) {
+		dest, err := trash(path)
+		write(t, p, "someone else")
+		return dest, err
+	}
+	_, err := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	if !errors.Is(err, ErrTaken) {
+		t.Fatalf("got %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "someone else" {
+		t.Fatalf("got %q", b)
+	}
+	noTemp(t, e)
 }
 
 func TestWriteKeepsPermissions(t *testing.T) {

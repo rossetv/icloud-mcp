@@ -48,6 +48,12 @@ var (
 	ErrNotFile   = errors.New("not a regular file")
 	ErrChanged   = errors.New("the path changed while in use; try again")
 	ErrBadCursor = errors.New("bad cursor")
+	// ErrNoTrash means the old file could not be moved to the Trash, so a replacement changed nothing.
+	ErrNoTrash = errors.New("the old file could not be moved to the Trash, so nothing was changed")
+	// ErrTaken means the old file is in the Trash but something else took its place, so the new content was not saved.
+	ErrTaken = errors.New("the old file is in the Trash, but something else appeared at that path and the new content was not saved")
+	// ErrNotPlaced means the old file is in the Trash and the new content could not be put in its place.
+	ErrNotPlaced = errors.New("the old file is in the Trash, and the new content could not be saved in its place")
 	ErrNoName    = errors.New("give part of a name to look for")
 	// ErrFolderExists means a folder to create is already there.
 	ErrFolderExists = errors.New("already exists")
@@ -110,11 +116,12 @@ type Found struct {
 	Partial bool
 }
 
-// Written reports what Write did.
+// Written reports what Write did; TrashedTo is where the old file went when it was replaced.
 type Written struct {
-	Path     string
-	Size     int
-	Replaced bool
+	Path      string
+	Size      int
+	Replaced  bool
+	TrashedTo string
 }
 
 // Deleted reports what Delete did.
@@ -382,7 +389,8 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 	}
 }
 
-// Write saves data at p. The parent folder must exist.
+// Write saves data at p. The parent folder must exist. A file it replaces goes to the
+// Trash first, and the new content is written beside it beforehand, so one of the two always exists.
 func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool) (Written, error) {
 	t, err := d.resolve(p, false)
 	if err != nil {
@@ -402,6 +410,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		return Written{}, ErrNotFolder
 	}
 	replaced, mode := false, fs.FileMode(0o644)
+	var old fs.FileInfo
 	if fi, err := t.root.Lstat(t.rel); err == nil {
 		if fi.IsDir() {
 			return Written{}, ErrIsFolder
@@ -412,7 +421,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		if !overwrite {
 			return Written{}, ErrExists
 		}
-		replaced = true
+		replaced, old = true, fi
 		if fi.Mode().IsRegular() {
 			mode = fi.Mode().Perm()
 		}
@@ -429,22 +438,32 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 	if err != nil {
 		return Written{}, mapErr(err)
 	}
-	renamed := false
-	defer func() {
-		if !renamed {
-			_ = t.root.Remove(tmp)
-		}
-	}()
+	defer func() { _ = t.root.Remove(tmp) }()
 	_, werr := f.Write(data)
-	werr = errors.Join(werr, f.Chmod(mode), f.Close())
-	if werr == nil {
-		werr = t.root.Rename(tmp, t.rel)
-	}
-	if werr != nil {
+	if werr = errors.Join(werr, f.Chmod(mode), f.Close()); werr != nil {
 		return Written{}, mapErr(werr)
 	}
-	renamed = true
-	return Written{Path: t.show(t.rel), Size: len(data), Replaced: replaced}, nil
+	if !replaced {
+		if err := t.root.Rename(tmp, t.rel); err != nil {
+			return Written{}, mapErr(err)
+		}
+		return Written{Path: t.show(t.rel), Size: len(data)}, nil
+	}
+	trashedTo, err := d.trashFenced(t, old)
+	if err != nil {
+		if errors.Is(err, ErrChanged) {
+			return Written{}, err
+		}
+		return Written{}, fmt.Errorf("%w: %w", ErrNoTrash, err)
+	}
+	// A link, unlike a rename, never replaces something that appeared since the old file left.
+	if err := t.root.Link(tmp, t.rel); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return Written{}, fmt.Errorf("%w: %w", ErrTaken, err)
+		}
+		return Written{}, fmt.Errorf("%w: %w", ErrNotPlaced, err)
+	}
+	return Written{Path: t.show(t.rel), Size: len(data), Replaced: true, TrashedTo: trashedTo}, nil
 }
 
 // MakeFolder creates one folder at p; the parent must exist.
