@@ -13,6 +13,7 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -128,7 +129,7 @@ type Message struct {
 // Parse parses a raw RFC 5322 message.
 func Parse(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
-	data, err := io.ReadAll(io.LimitReader(r, int64(lim.MaxMessageBytes)+1))
+	data, err := readUpTo(r, int64(lim.MaxMessageBytes), sizeHint(r))
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +175,8 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 	if n > lim.MaxMessageBytes {
 		n = lim.MaxMessageBytes
 	}
-	return io.ReadAll(io.LimitReader(br, int64(n)))
+	// n is only what the file claims; the file's real size caps the buffer.
+	return readUpTo(br, int64(n)-1, min(int64(n), sizeHint(r)))
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
@@ -643,4 +645,35 @@ func invisible(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// readUpTo reads r to its end, or to limit+1 bytes, into a buffer sized from
+// hint so a file of the hinted size is read without the buffer growing. A wrong
+// hint only costs growth: the read stays bounded by limit+1.
+func readUpTo(r io.Reader, limit, hint int64) ([]byte, error) {
+	lr := io.LimitReader(r, limit+1)
+	buf := make([]byte, min(max(hint, 0), limit)+1)
+	n, err := io.ReadFull(lr, buf)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return buf[:n], nil
+	}
+	if err != nil {
+		return buf[:n], err
+	}
+	rest, err := io.ReadAll(lr)
+	return append(buf, rest...), err
+}
+
+// sizeHint is how many bytes r holds, where it says so: a file or an
+// in-memory reader. Zero means unknown.
+func sizeHint(r io.Reader) int64 {
+	switch v := r.(type) {
+	case interface{ Len() int }:
+		return int64(v.Len())
+	case interface{ Stat() (os.FileInfo, error) }:
+		if fi, err := v.Stat(); err == nil && fi.Mode().IsRegular() {
+			return fi.Size()
+		}
+	}
+	return 0
 }

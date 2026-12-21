@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 )
@@ -18,6 +19,8 @@ var (
 	ErrOutside = errors.New("attachment is outside the Messages attachments folder")
 	// ErrNoAttachment means no attachment has that id.
 	ErrNoAttachment = errors.New("no such attachment")
+	// ErrNotFile means an attachment's path is not a regular file.
+	ErrNotFile = errors.New("attachment is not a regular file")
 )
 
 // resolve expands ~ and returns the real path of an attachment file, which
@@ -96,7 +99,8 @@ FROM attachment WHERE ROWID=?`, id)
 	case err != nil:
 		return attach.Result{}, err
 	}
-	f, err := os.Open(p)
+	// Non-blocking so a pipe in place of the file cannot hang the open.
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return missing, nil
 	}
@@ -104,7 +108,14 @@ FROM attachment WHERE ROWID=?`, id)
 		return attach.Result{}, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxAttachmentBytes+1))
+	fi, err := f.Stat()
+	if err != nil {
+		return attach.Result{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return attach.Result{}, ErrNotFile
+	}
+	data, err := readUpTo(f, maxAttachmentBytes, fi.Size())
 	if err != nil {
 		return attach.Result{}, err
 	}
@@ -113,4 +124,21 @@ FROM attachment WHERE ROWID=?`, id)
 		return missing, nil
 	}
 	return attach.Open(ctx, data, name, mime, attach.DefaultLimits())
+}
+
+// readUpTo reads r to its end, or to limit+1 bytes, into a buffer sized from
+// hint so a file of the hinted size is read without the buffer growing. A wrong
+// hint only costs growth: the read stays bounded by limit+1.
+func readUpTo(r io.Reader, limit, hint int64) ([]byte, error) {
+	lr := io.LimitReader(r, limit+1)
+	buf := make([]byte, min(max(hint, 0), limit)+1)
+	n, err := io.ReadFull(lr, buf)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return buf[:n], nil
+	}
+	if err != nil {
+		return buf[:n], err
+	}
+	rest, err := io.ReadAll(lr)
+	return append(buf, rest...), err
 }
