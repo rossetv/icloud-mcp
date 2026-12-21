@@ -794,7 +794,7 @@ func TestNewSinceIgnoresAnOldMessageMailMovedToANewRowID(t *testing.T) {
 	f2 := newFixture(t, true)
 	f2.add(msg{id: 1, subject: "first", date: noon.Add(-5 * time.Hour)})
 	f2.add(msg{id: 2, subject: "second", date: noon.Add(-2 * time.Hour)})
-	f2.add(msg{id: 3, subject: "archived", box: 6, date: noon.Add(-2 * 365 * 24 * time.Hour)})
+	f2.add(msg{id: 3, subject: "archived", box: 6, read: true, date: noon.Add(-2 * 365 * 24 * time.Hour)})
 	f2.add(msg{id: 4, subject: "fresh", date: noon.Add(-30 * time.Minute)})
 	s2 := f2.open()
 	p, err := s2.NewSince(ctx, markers, 10)
@@ -841,6 +841,27 @@ func TestNewSinceDeliversMailAnAccountSyncedHoursLate(t *testing.T) {
 	f2 := newFixture(t, true)
 	f2.add(msg{id: 1, subject: "first", date: noon.Add(-time.Hour)})
 	f2.add(msg{id: 2, subject: "late", box: 6, date: noon.Add(-10 * time.Hour)})
+	p, err := f2.open().NewSince(ctx, markers, 10)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Fatalf("after = %v %v", ids(p.Items), err)
+	}
+}
+
+func TestNewSinceDeliversUnreadMailDatedMoreThanADayBeforeThePosition(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "first", date: noon.Add(-time.Hour)})
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := f.open().NewSince(ctx, markers, 10); err != nil || len(p.Items) != 1 {
+		t.Fatalf("first = %v %v", ids(p.Items), err)
+	}
+	// An account that stopped syncing for over a day brings mail with new row ids and old dates.
+	f2 := newFixture(t, true)
+	f2.add(msg{id: 1, subject: "first", date: noon.Add(-time.Hour)})
+	f2.add(msg{id: 2, subject: "very late", box: 6, date: noon.Add(-30 * time.Hour)})
 	p, err := f2.open().NewSince(ctx, markers, 10)
 	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
 		t.Fatalf("after = %v %v", ids(p.Items), err)
