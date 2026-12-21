@@ -1,0 +1,302 @@
+package drive
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type env struct {
+	home, base string
+	d          *Drive
+	trashed    []string
+}
+
+func write(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newEnv builds a fake home; sync links Desktop and Documents like iCloud does.
+func newEnv(t *testing.T, sync bool) *env {
+	t.Helper()
+	home := t.TempDir()
+	base := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+	for _, p := range []string{base, filepath.Join(home, "Desktop"), filepath.Join(home, "Documents")} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sync {
+		for _, n := range []string{"Desktop", "Documents"} {
+			if err := os.Symlink(filepath.Join(home, n), filepath.Join(base, n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d, err := New(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{home: home, base: base, d: d}
+	d.trash = func(p string) (string, error) {
+		e.trashed = append(e.trashed, p)
+		return "/trash/" + filepath.Base(p), os.Rename(p, filepath.Join(t.TempDir(), "x"))
+	}
+	return e
+}
+
+var ctx = context.Background()
+
+func TestFenceRefusesEscapes(t *testing.T) {
+	e := newEnv(t, true)
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "secret"), "s")
+	write(t, filepath.Join(e.base, "real.txt"), "r")
+	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
+	_ = os.Symlink(filepath.Join(e.base, "real.txt"), filepath.Join(e.base, "alias.txt"))
+	cases := []string{
+		"../x", "/etc/passwd", "a/../../x", "Desktop/../../.ssh/id_ed25519",
+		"out/secret", "out", "alias.txt", "bad\x00name", strings.Repeat("a/", 3000), "",
+	}
+	for _, p := range cases {
+		if _, err := e.d.Read(ctx, p); err == nil {
+			t.Errorf("Read(%.20q) allowed", p)
+		}
+		if _, err := e.d.Write(ctx, p, []byte("x"), true); err == nil {
+			t.Errorf("Write(%.20q) allowed", p)
+		}
+		if _, err := e.d.Delete(ctx, p); err == nil {
+			t.Errorf("Delete(%.20q) allowed", p)
+		}
+	}
+	if _, err := e.d.Read(ctx, "alias.txt"); err == nil || !strings.Contains(err.Error(), "links aren't followed") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := e.d.List(ctx, "out", 0, ""); err == nil {
+		t.Fatal("listed through a link")
+	}
+	if len(e.trashed) != 0 {
+		t.Fatal("trash called")
+	}
+}
+
+func TestRoutingOnlyWhenLinksPointAtHome(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.home, "Desktop", "n.txt"), "hi")
+	r, err := e.d.Read(ctx, "Desktop/n.txt")
+	if err != nil || r.Text != "hi" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if _, err := e.d.Write(ctx, "Documents/d.txt", []byte("d"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.home, "Documents", "d.txt")); err != nil {
+		t.Fatal("not written to the real Documents")
+	}
+
+	// Not synced: Desktop is an ordinary folder inside Drive.
+	n := newEnv(t, false)
+	write(t, filepath.Join(n.base, "Desktop", "p.txt"), "plain")
+	if r, err := n.d.Read(ctx, "Desktop/p.txt"); err != nil || r.Text != "plain" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	// A link pointing elsewhere is not routed and is refused as a link.
+	w := newEnv(t, false)
+	_ = os.Symlink(t.TempDir(), filepath.Join(w.base, "Desktop"))
+	w.d, _ = New(w.home)
+	if _, err := w.d.List(ctx, "Desktop", 0, ""); err == nil {
+		t.Fatal("followed a foreign Desktop link")
+	}
+}
+
+func TestListPagesAndMarksCloudOnly(t *testing.T) {
+	e := newEnv(t, true)
+	for _, n := range []string{"a", "b", "c"} {
+		write(t, filepath.Join(e.base, n+".txt"), n)
+	}
+	_ = os.Mkdir(filepath.Join(e.base, "dir"), 0o755)
+	_ = os.Symlink("/etc", filepath.Join(e.base, "link"))
+	p, err := e.d.List(ctx, "", 2, "")
+	if err != nil || len(p.Entries) != 2 || p.Next == "" {
+		t.Fatalf("%v %+v", err, p)
+	}
+	rest, err := e.d.List(ctx, "", 50, p.Next)
+	if err != nil || rest.Next != "" {
+		t.Fatalf("%v %+v", err, rest)
+	}
+	var names []string
+	for _, x := range append(p.Entries, rest.Entries...) {
+		names = append(names, x.Name)
+		if x.CloudOnly {
+			t.Error("normal file marked cloud-only")
+		}
+	}
+	got := strings.Join(names, ",")
+	if got != "Desktop,Documents,a.txt,b.txt,c.txt,dir" {
+		t.Fatalf("got %s", got)
+	}
+	if _, err := e.d.List(ctx, "", 1, "x"); err == nil {
+		t.Fatal("bad cursor accepted")
+	}
+	if _, err := e.d.List(ctx, "a.txt", 1, ""); err == nil {
+		t.Fatal("listed a file")
+	}
+}
+
+func TestSearch(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.base, "Projects", "Plan.pdf"), "x")
+	write(t, filepath.Join(e.home, "Desktop", "plan-b.txt"), "x")
+	write(t, filepath.Join(e.base, "other.txt"), "x")
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "plan-secret"), "x")
+	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
+	f, err := e.d.Search(ctx, "PLAN", "", 10)
+	if err != nil || f.Partial || len(f.Entries) != 2 {
+		t.Fatalf("%v %+v", err, f)
+	}
+	paths := f.Entries[0].Path + " " + f.Entries[1].Path
+	if !strings.Contains(paths, "Projects/Plan.pdf") || !strings.Contains(paths, "Desktop/plan-b.txt") {
+		t.Fatal(paths)
+	}
+	f, _ = e.d.Search(ctx, "plan", "Desktop", 10)
+	if len(f.Entries) != 1 {
+		t.Fatalf("%+v", f)
+	}
+	f, _ = e.d.Search(ctx, "plan", "", 1)
+	if len(f.Entries) != 1 || !f.Partial {
+		t.Fatalf("limit not partial: %+v", f)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if f, _ := e.d.Search(cctx, "plan", "", 10); !f.Partial {
+		t.Fatal("cancelled search not partial")
+	}
+}
+
+func TestReadRefusals(t *testing.T) {
+	e := newEnv(t, true)
+	_ = os.Mkdir(filepath.Join(e.base, "dir"), 0o755)
+	if _, err := e.d.Read(ctx, "dir"); err == nil {
+		t.Fatal("read a folder")
+	}
+	if _, err := e.d.Read(ctx, "Desktop"); err == nil {
+		t.Fatal("read a root")
+	}
+	if _, err := e.d.Read(ctx, "missing"); err == nil || err.Error() != "not found" {
+		t.Fatalf("got %v", err)
+	}
+	big := filepath.Join(e.base, "big")
+	f, _ := os.Create(big)
+	_ = f.Truncate(maxFileBytes + 1)
+	_ = f.Close()
+	if _, err := e.d.Read(ctx, "big"); err == nil {
+		t.Fatal("read a huge file")
+	}
+}
+
+func TestWriteRules(t *testing.T) {
+	e := newEnv(t, true)
+	w, err := e.d.Write(ctx, "a.txt", []byte("one"), false)
+	if err != nil || w.Replaced {
+		t.Fatalf("%v %+v", err, w)
+	}
+	if _, err := e.d.Write(ctx, "a.txt", []byte("two"), false); err == nil {
+		t.Fatal("overwrote without permission")
+	}
+	w, err = e.d.Write(ctx, "a.txt", []byte("two"), true)
+	if err != nil || !w.Replaced {
+		t.Fatalf("%v %+v", err, w)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.base, "a.txt")); string(b) != "two" {
+		t.Fatalf("got %q", b)
+	}
+	if _, err := e.d.Write(ctx, "nope/b.txt", []byte("x"), false); err == nil {
+		t.Fatal("created parents")
+	}
+	_ = os.Mkdir(filepath.Join(e.base, "dir"), 0o755)
+	if _, err := e.d.Write(ctx, "dir", []byte("x"), true); err == nil {
+		t.Fatal("replaced a folder")
+	}
+	ents, _ := os.ReadDir(e.base)
+	for _, x := range ents {
+		if strings.HasSuffix(x.Name(), ".tmp") {
+			t.Fatalf("temp file left: %s", x.Name())
+		}
+	}
+}
+
+func TestMakeFolderAndMove(t *testing.T) {
+	e := newEnv(t, true)
+	if _, err := e.d.MakeFolder(ctx, "Projects"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.MakeFolder(ctx, "Projects"); err == nil {
+		t.Fatal("recreated folder")
+	}
+	if _, err := e.d.MakeFolder(ctx, "x/y"); err == nil {
+		t.Fatal("created parents")
+	}
+	write(t, filepath.Join(e.base, "a.txt"), "a")
+	write(t, filepath.Join(e.base, "b.txt"), "b")
+	if _, err := e.d.Move(ctx, "a.txt", "Projects/a.txt", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Move(ctx, "b.txt", "Projects/a.txt", false); err == nil {
+		t.Fatal("moved over a file")
+	}
+	m, err := e.d.Move(ctx, "b.txt", "Projects/a.txt", true)
+	if err != nil || !m.Replaced {
+		t.Fatalf("%v %+v", err, m)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.base, "Projects", "a.txt")); string(b) != "b" {
+		t.Fatalf("got %q", b)
+	}
+	write(t, filepath.Join(e.base, "c.txt"), "c")
+	if _, err := e.d.Move(ctx, "c.txt", "Desktop/c.txt", false); err == nil || !strings.Contains(err.Error(), "isn't supported") {
+		t.Fatalf("cross-root move: %v", err)
+	}
+	if _, err := e.d.Move(ctx, "Desktop", "Other", false); err == nil {
+		t.Fatal("moved a root")
+	}
+	if _, err := e.d.Move(ctx, "../c.txt", "d.txt", false); err == nil {
+		t.Fatal("escaped")
+	}
+}
+
+func TestDelete(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.home, "Desktop", "old.txt"), "x")
+	got, err := e.d.Delete(ctx, "Desktop/old.txt")
+	if err != nil || got.TrashedTo == "" || got.Folder {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if len(e.trashed) != 1 || e.trashed[0] != filepath.Join(e.home, "Desktop", "old.txt") {
+		t.Fatalf("trashed %v", e.trashed)
+	}
+	if _, err := e.d.Delete(ctx, "Desktop"); err == nil {
+		t.Fatal("deleted a root")
+	}
+	if _, err := e.d.Delete(ctx, "missing"); err == nil {
+		t.Fatal("deleted nothing")
+	}
+}
+
+func TestCancelledContext(t *testing.T) {
+	e := newEnv(t, false)
+	c, cancel := context.WithTimeout(ctx, time.Nanosecond)
+	defer cancel()
+	<-c.Done()
+	if _, err := e.d.Write(c, "a", nil, false); err == nil {
+		t.Fatal("wrote after cancel")
+	}
+}
