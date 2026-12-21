@@ -194,6 +194,11 @@ func parse(data []byte, lim Limits, keep int) (*Message, *walker, error) {
 // holding the decimal byte count, that many bytes of message, then a plist
 // that is ignored. A file shorter than its count yields what is there.
 func EMLX(r io.Reader, lim Limits) ([]byte, error) {
+	return emlxInto(r, lim, nil)
+}
+
+// emlxInto is EMLX reading into buf's storage when it is large enough.
+func emlxInto(r io.Reader, lim Limits, buf []byte) ([]byte, error) {
 	lim = lim.withDefaults()
 	hint := sizeHint(r) // before the peek takes bytes off an in-memory reader
 	br := bufio.NewReaderSize(r, 64)
@@ -214,7 +219,23 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 		n = lim.MaxMessageBytes
 	}
 	// n is only what the file claims; the file's real size caps the buffer.
-	return readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
+	if buf == nil {
+		return readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
+	}
+	lr := io.LimitReader(br, int64(n))
+	want := min(max(int(min(int64(n), hint)), 0)+1, n)
+	if cap(buf) < want {
+		buf = make([]byte, want)
+	}
+	got, err := io.ReadFull(lr, buf[:want])
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return buf[:got], nil
+	}
+	if err != nil {
+		return buf[:got], err
+	}
+	rest, err := io.ReadAll(lr)
+	return append(buf[:got], rest...), err
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
@@ -222,6 +243,23 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 func ParseEMLX(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
 	data, err := EMLX(r, lim)
+	if err != nil {
+		return nil, err
+	}
+	return parseBytes(data, lim)
+}
+
+// ParseEMLXReuse is ParseEMLX reading the file into *buf, which it grows when
+// the file needs more. The Message holds copies, so *buf may be reused at once.
+func ParseEMLXReuse(r io.Reader, lim Limits, buf *[]byte) (*Message, error) {
+	lim = lim.withDefaults()
+	if *buf == nil {
+		*buf = make([]byte, 0, 1)
+	}
+	data, err := emlxInto(r, lim, *buf)
+	if cap(data) > cap(*buf) {
+		*buf = data[:0]
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -659,6 +697,14 @@ func decodeBase64(body []byte) []byte {
 
 // toUTF8 converts body from the named charset to UTF-8, reading at most max bytes.
 func toUTF8(data []byte, label string, max int) string {
+	if l := strings.ToLower(strings.TrimSpace(label)); l == "" || l == "utf-8" || l == "utf8" {
+		// Already UTF-8: no reader, no growing buffer.
+		data = data[:min(len(data), max)]
+		if utf8.Valid(data) {
+			return string(data)
+		}
+		return string(bytes.ToValidUTF8(data, []byte("\uFFFD")))
+	}
 	var r io.Reader = bytes.NewReader(data)
 	if label != "" {
 		if cr, err := charset.NewReaderLabel(label, r); err == nil {
@@ -671,17 +717,24 @@ func toUTF8(data []byte, label string, max int) string {
 
 // cleanText normalises line ends and drops control and invisible characters.
 func cleanText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.Map(func(r rune) rune {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i, r := range s {
 		switch {
-		case r == '\n' || r == '\t':
-			return r
+		case r == '\r':
+			b.WriteByte('\n')
+		case r == '\n':
+			if i == 0 || s[i-1] != '\r' {
+				b.WriteByte('\n')
+			}
+		case r == '\t':
+			b.WriteByte('\t')
 		case unicode.IsControl(r), invisible(r):
-			return -1
+		default:
+			b.WriteRune(r)
 		}
-		return r
-	}, s)
+	}
+	return b.String()
 }
 
 func invisible(r rune) bool {

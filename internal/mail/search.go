@@ -207,13 +207,14 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 		needle := strings.ToLower(q.Text)
 		scanned := 0
 		files := &walkCache{}
+		var buf []byte
 		for _, c := range cands {
 			if ctx.Err() != nil {
 				incomplete = true
 				break
 			}
 			scanned++
-			if text, err := s.searchText(ctx, files, c); err == nil && strings.Contains(strings.ToLower(text), needle) {
+			if text, err := s.searchText(ctx, files, c, &buf); err == nil && strings.Contains(strings.ToLower(text), needle) {
 				items = append(items, c)
 			}
 		}
@@ -310,8 +311,8 @@ func snippet(s string) string {
 	return s
 }
 
-// searchText is a message's body text for a search; attachments are not decoded.
-func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary) (string, error) {
+// searchText is a message's body text for a search, read through *buf, which the caller reuses; attachments are not decoded.
+func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary, buf *[]byte) (string, error) {
 	p, _, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
 	if err != nil {
 		return "", err
@@ -321,7 +322,7 @@ func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary) (string
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	msg, err := mime.ParseEMLX(f, mime.Limits{TextOnly: true})
+	msg, err := mime.ParseEMLXReuse(f, mime.Limits{TextOnly: true}, buf)
 	if err != nil {
 		return "", err
 	}

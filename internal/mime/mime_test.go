@@ -3,8 +3,10 @@ package mime
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +386,53 @@ func TestHeaderOnlyPartDoesNotDropThePartsAfterIt(t *testing.T) {
 	}
 	if len(m.Parts) != 1 || m.Parts[0].Filename != "a.pdf" {
 		t.Errorf("parts = %+v", m.Parts)
+	}
+}
+
+func TestToUTF8KeepsUTF8AndRepairsOrConvertsTheRest(t *testing.T) {
+	cases := []struct {
+		name, label string
+		in          []byte
+		max         int
+		want        string
+	}{
+		{"no label", "", []byte("héllo"), 100, "héllo"},
+		{"utf-8 label", "UTF-8", []byte("héllo"), 100, "héllo"},
+		{"invalid byte", "utf-8", []byte("a\xffb"), 100, "a\uFFFDb"},
+		{"cut inside a rune", "utf-8", []byte("aé"), 2, "a\uFFFD"},
+		{"latin-1", "iso-8859-1", []byte("caf\xe9"), 100, "café"},
+	}
+	for _, c := range cases {
+		if got := toUTF8(c.in, c.label, c.max); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCleanTextNormalisesLineEndsAndDropsControls(t *testing.T) {
+	got := cleanText("a\r\nb\rc\nd\r\r\ne\tf\x00g\u200bh\u00ad\ufeffi")
+	if want := "a\nb\nc\nd\n\ne\tfghi"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestParseEMLXReuseMatchesParseEMLXAndKeepsNothingFromTheBuffer(t *testing.T) {
+	emlx := func(raw string) string { return fmt.Sprintf("%d\n%s", len(raw), raw) }
+	first := emlx("Subject: one\r\nContent-Type: text/plain\r\n\r\nfirst body " + strings.Repeat("a", 5000) + "\r\n")
+	second := emlx("Subject: two\r\nContent-Type: text/plain\r\n\r\nsecond\r\n")
+	var buf []byte
+	lim := Limits{TextOnly: true}
+	m1, err := ParseEMLXReuse(strings.NewReader(first), lim, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want1, _ := ParseEMLX(strings.NewReader(first), lim)
+	m2, err := ParseEMLXReuse(strings.NewReader(second), lim, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want2, _ := ParseEMLX(strings.NewReader(second), lim)
+	if !reflect.DeepEqual(m1, want1) || !reflect.DeepEqual(m2, want2) {
+		t.Errorf("reused parse differs: %+v / %+v", m1.Text[:10], m2.Text)
 	}
 }
