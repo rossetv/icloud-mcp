@@ -44,9 +44,14 @@ var sentinelWords = map[string]map[error]string{
 		mail.ErrCursor:         "invalid cursor; search again from the start",
 	},
 	"notes": {
-		notes.ErrLocked: "That note is locked.",
-		notes.ErrRich:   "this note has attachments, checklists, tables or drawings that a change would lose",
-		notes.ErrNoCopy: "the old version of the note could not be kept, so nothing was changed",
+		notes.ErrLocked:      "That note is locked.",
+		notes.ErrRich:        "this note has attachments, checklists, tables or drawings that a change would lose",
+		notes.ErrInTrash:     "that note is in Recently Deleted, so nothing was done; it can be restored or erased there, in the Notes app",
+		notes.ErrTrashFolder: "that folder is Recently Deleted, which is left out here; pick another with notes_list_folders",
+		notes.ErrNoTrash:     "this note's account keeps no Recently Deleted folder, so it could be lost for good: nothing was done; change it in the Notes app",
+		notes.ErrChanged:     "the note was edited meanwhile, so nothing was done; read it again first",
+		notes.ErrCopyMade:    "the note was not changed, but a copy of it named \"Previous version of ...\" may be in its folder or in Recently Deleted",
+		notes.ErrUnfinished:  "the change did not finish: the note may or may not be changed, and a copy of its old version named \"Previous version of ...\" may be in its folder or in Recently Deleted; read the note before trying again",
 	},
 	"drive": {
 		drive.ErrLinks:        "links aren't followed",

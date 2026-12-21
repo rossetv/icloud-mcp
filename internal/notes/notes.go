@@ -39,16 +39,40 @@ const (
 var (
 	ErrLocked = errors.New("This note is locked; it can't be read.") //nolint:staticcheck // shown to the user as a sentence
 	ErrRich   = errors.New("this note has attachments, checklists, tables or drawings that a change would lose")
-	// ErrNoCopy means the old version could not be kept, so the note was not changed.
-	ErrNoCopy = errors.New("the old version of the note could not be kept, so nothing was changed")
-	errShape  = errors.New("unexpected answer from Notes")
+	// ErrInTrash means the note is in Recently Deleted, where deleting it again would erase it.
+	ErrInTrash = errors.New("the note is in Recently Deleted, so nothing was done")
+	// ErrTrashFolder means the folder given is Recently Deleted, which is left out everywhere.
+	ErrTrashFolder = errors.New("that folder is Recently Deleted")
+	// ErrNoTrash means the note's account may keep no deleted notes, so deleting could erase it.
+	ErrNoTrash = errors.New("the note's account has no Recently Deleted folder, so nothing was done")
+	// ErrChanged means the note was edited after it was read, before anything was done.
+	ErrChanged = errors.New("the note changed meanwhile, so nothing was done")
+	// ErrCopyMade means the note was not changed, but a copy of it may have been made.
+	ErrCopyMade = errors.New("the note was not changed, but a copy of it may exist")
+	// ErrUnfinished means the note may have been changed, and a copy of its old version may exist.
+	ErrUnfinished = errors.New("the change did not finish")
+	errShape      = errors.New("unexpected answer from Notes")
 )
 
+// Script error numbers, see the script.
+var scriptErrors = map[int]error{
+	9011: ErrInTrash,
+	9012: ErrTrashFolder,
+	9013: ErrNoTrash,
+	9014: ErrChanged,
+	9015: ErrCopyMade,
+	9016: ErrUnfinished,
+}
+
 // Client talks to Notes through a Runner.
-type Client struct{ r Runner }
+type Client struct {
+	r Runner
+	// changing holds one value while a change reads a note and rewrites it.
+	changing chan struct{}
+}
 
 // New returns a Client over r.
-func New(r Runner) *Client { return &Client{r: r} }
+func New(r Runner) *Client { return &Client{r: r, changing: make(chan struct{}, 1)} }
 
 type Folder struct {
 	ID, Name, Account string
@@ -152,14 +176,21 @@ func (c *Client) newest(ctx context.Context, folderID string, limit int) (Found,
 	if len(ids) != len(dates) {
 		return Found{}, fmt.Errorf("listNotes: %w", errShape)
 	}
+	trashed := map[string]bool{}
+	for _, id := range strs(m, "trashed") {
+		trashed[id] = true
+	}
 	type dated struct {
 		id string
 		t  time.Time
 	}
-	all := make([]dated, len(ids))
+	all := make([]dated, 0, len(ids))
 	for i := range ids {
-		all[i].id, _ = ids[i].(string)
-		all[i].t, _ = dates[i].(time.Time)
+		id, _ := ids[i].(string)
+		t, _ := dates[i].(time.Time)
+		if !trashed[id] {
+			all = append(all, dated{id, t})
+		}
 	}
 	slices.SortStableFunc(all, func(a, b dated) int { return b.t.Compare(a.t) })
 	pick := make([]string, 0, min(limit, len(all)))
@@ -207,8 +238,15 @@ type Updated struct {
 }
 
 // Update rewrites a note's title and/or body; a nil argument keeps that part. The
-// old version is kept in Recently Deleted first, and without that nothing changes.
+// old version is kept in Recently Deleted first. ErrCopyMade and ErrUnfinished mean
+// that a copy may exist; after any other error nothing was made or changed.
 func (c *Client) Update(ctx context.Context, id string, title, body *string) (Updated, error) {
+	select {
+	case c.changing <- struct{}{}:
+		defer func() { <-c.changing }()
+	case <-ctx.Done():
+		return Updated{}, fmt.Errorf("%w: %w", osa.ErrNotStarted, ctx.Err())
+	}
 	m, err := c.get(ctx, "readNote", id)
 	if err != nil {
 		return Updated{}, err
@@ -216,10 +254,12 @@ func (c *Client) Update(ctx context.Context, id string, title, body *string) (Up
 	if boolean(m, "islocked") {
 		return Updated{}, ErrLocked
 	}
-	if isRich(str(m, "body"), len(strs(m, "files"))) {
+	oldBody := str(m, "body")
+	if isRich(oldBody, len(strs(m, "files"))) {
 		return Updated{}, ErrRich
 	}
-	curTitle, curBody, _ := strings.Cut(mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), "\n")
+	// Text is never longer than its HTML, so this limit cuts nothing.
+	curTitle, curBody, _ := strings.Cut(mime.HTMLToText(strings.NewReader(oldBody), len(oldBody)+1), "\n")
 	if title == nil {
 		title = &curTitle
 	}
@@ -228,24 +268,23 @@ func (c *Client) Update(ctx context.Context, id string, title, body *string) (Up
 		body = &curBody
 	}
 	out := Updated{CopyName: previousVersionPrefix + oneLine(str(m, "nname"))}
-	oldBody := str(m, "body")
-	kept, err := c.get(ctx, "copyNote", id, "<div><h1>"+html.EscapeString(out.CopyName)+"</h1></div>"+oldBody)
+	m, err = c.get(ctx, "changeNote", id, oldBody, "<div><h1>"+html.EscapeString(out.CopyName)+"</h1></div>"+oldBody, textToHTML(*title, *body))
 	if err != nil {
-		return Updated{}, fmt.Errorf("%w: %w", ErrNoCopy, err)
+		// The script says itself how far it got; when it gave no answer, a copy may already exist.
+		var oe *osa.Error
+		cut := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+		if errors.Is(err, osa.ErrNotStarted) || errors.As(err, &oe) && !cut {
+			return Updated{}, err
+		}
+		return Updated{}, fmt.Errorf("%w: %w", ErrUnfinished, err)
 	}
-	if _, err := c.get(ctx, "deleteNote", str(kept, "nid")); err != nil {
-		out.CopyLeft = true
-	}
-	m, err = c.get(ctx, "updateNote", id, textToHTML(*title, *body))
-	if err != nil {
-		return Updated{}, err
-	}
-	out.Note = toNote(m)
+	out.Note, out.CopyLeft = toNote(m), boolean(m, "copyleft")
 	return out, nil
 }
 
 const previousVersionPrefix = "Previous version of "
 
+// Delete moves a note to Recently Deleted. One already there is left alone, with ErrInTrash.
 func (c *Client) Delete(ctx context.Context, id string) (Deleted, error) {
 	m, err := c.get(ctx, "deleteNote", id)
 	if err != nil {
@@ -295,6 +334,12 @@ func (c *Client) call(ctx context.Context, handler string, args ...any) (any, er
 	v, err := c.r.Call(ctx, handler, args...)
 	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, osa.ErrNotStarted) {
 		return nil, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Notes"}, err)
+	}
+	var oe *osa.Error
+	if errors.As(err, &oe) && oe.Kind == osa.KindScript {
+		if known, ok := scriptErrors[oe.Number]; ok {
+			return nil, fmt.Errorf("%w: %w", known, err)
+		}
 	}
 	return v, err
 }

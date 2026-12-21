@@ -15,6 +15,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
+	"github.com/rossetv/icloud-mcp/internal/notes"
 )
 
 const maxErrorRunes = 300
@@ -159,7 +160,8 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
-	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), oldFileTrashed(err):
+	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), oldFileTrashed(err),
+		errors.Is(err, notes.ErrCopyMade), errors.Is(err, notes.ErrUnfinished):
 		return audit.OutcomeError
 	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":
 		return audit.OutcomeRefused

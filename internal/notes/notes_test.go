@@ -2,10 +2,14 @@ package notes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,11 +209,7 @@ func TestIsRich(t *testing.T) {
 func noteReply(html string, locked bool, files ...any) map[string]func([]any) (any, error) {
 	return map[string]func([]any) (any, error){
 		"readNote":   ret(map[string]any{"nid": "1", "nname": "T", "fname": "Notes", "islocked": locked, "body": html, "files": files}),
-		"copyNote":   ret(map[string]any{"nid": "copy1", "nname": "Previous version of T", "fname": "Notes"}),
-		"deleteNote": ret(map[string]any{"nname": "Previous version of T", "fname": "Notes"}),
-		"updateNote": func([]any) (any, error) {
-			return map[string]any{"nid": "1", "nname": "T2", "fname": "Notes"}, nil
-		},
+		"changeNote": ret(map[string]any{"nid": "1", "nname": "T2", "fname": "Notes", "copyleft": false}),
 	}
 }
 
@@ -247,52 +247,193 @@ func TestUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := f.calls[len(f.calls)-1]
-		if got.handler != "updateNote" || got.args[0] != "1" || got.args[1] != "<div><h1>New</h1></div><div>old body</div>" {
+		if got.handler != "changeNote" || got.args[0] != "1" || got.args[3] != "<div><h1>New</h1></div><div>old body</div>" {
 			t.Fatalf("got %+v", got)
 		}
 	})
-	t.Run("keeps the old version in Recently Deleted before overwriting", func(t *testing.T) {
+	t.Run("hands over the body it read, a copy of it and the new one", func(t *testing.T) {
 		f := &fake{reply: noteReply("<div><h1>Old</h1></div><div>old body</div>", false)}
 		got, err := New(f).Update(context.Background(), hostile, str("New"), nil)
-		if err != nil || got.CopyLeft || got.CopyName != "Previous version of T" {
+		if err != nil || got.CopyLeft || got.CopyName != "Previous version of T" || got.Name != "T2" {
 			t.Fatalf("got %+v, %v", got, err)
 		}
-		var order []string
-		for _, c := range f.calls {
-			order = append(order, c.handler)
-		}
-		if !slices.Equal(order, []string{"readNote", "copyNote", "deleteNote", "updateNote"}) {
-			t.Fatalf("calls %v", order)
-		}
-		cp := f.calls[1]
-		if cp.args[0] != hostile || cp.args[1] != "<div><h1>Previous version of T</h1></div><div><h1>Old</h1></div><div>old body</div>" {
-			t.Errorf("copy args %+v", cp.args)
-		}
-		if f.calls[2].args[0] != "copy1" {
-			t.Errorf("deleted %v, not the copy", f.calls[2].args)
+		want := []any{hostile, "<div><h1>Old</h1></div><div>old body</div>",
+			"<div><h1>Previous version of T</h1></div><div><h1>Old</h1></div><div>old body</div>", "<div><h1>New</h1></div><div>old body</div>"}
+		if len(f.calls) != 2 || !slices.Equal(f.calls[1].args, want) {
+			t.Errorf("calls %+v", f.calls)
 		}
 	})
-	t.Run("refuses and changes nothing when the old version cannot be kept", func(t *testing.T) {
+	t.Run("says when the copy stayed in the folder", func(t *testing.T) {
 		r := noteReply("<div>Old</div>", false)
-		r["copyNote"] = func([]any) (any, error) { return nil, errors.New("no") }
-		f := &fake{reply: r}
-		if _, err := New(f).Update(context.Background(), "1", str("New"), nil); !errors.Is(err, ErrNoCopy) {
-			t.Fatalf("got %v", err)
-		}
-		for _, c := range f.calls {
-			if c.handler == "updateNote" || c.handler == "deleteNote" {
-				t.Fatalf("went on to %s", c.handler)
-			}
-		}
-	})
-	t.Run("still changes the note when the copy cannot be moved to Recently Deleted", func(t *testing.T) {
-		r := noteReply("<div>Old</div>", false)
-		r["deleteNote"] = func([]any) (any, error) { return nil, errors.New("no") }
+		r["changeNote"] = ret(map[string]any{"nid": "1", "nname": "T2", "copyleft": true})
 		got, err := New(&fake{reply: r}).Update(context.Background(), "1", str("New"), nil)
-		if err != nil || !got.CopyLeft || got.Name != "T2" {
+		if err != nil || !got.CopyLeft {
 			t.Fatalf("got %+v, %v", got, err)
 		}
 	})
+	t.Run("a new title does not cut a long text", func(t *testing.T) {
+		long := strings.Repeat("x", maxTextLen) + "END"
+		f := &fake{reply: noteReply("<div><h1>Old</h1></div><div>"+long+"</div>", false)}
+		if _, err := New(f).Update(context.Background(), "1", str("New"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := f.calls[1].args[3].(string); got != "<div><h1>New</h1></div><div>"+long+"</div>" {
+			t.Errorf("wrote %d characters", len(got))
+		}
+	})
+}
+
+func TestAChangeWithoutAnAnswerSaysACopyMayExist(t *testing.T) {
+	str := "New"
+	unknown := map[string]error{
+		"deadline":   context.DeadlineExceeded,
+		"cancelled":  context.Canceled,
+		"unreadable": errors.New("unreadable result"),
+	}
+	for name, cause := range unknown {
+		r := noteReply("<div>Old</div>", false)
+		r["changeNote"] = func([]any) (any, error) { return nil, cause }
+		if _, err := New(&fake{reply: r}).Update(context.Background(), "1", &str, nil); !errors.Is(err, ErrUnfinished) || !errors.Is(err, cause) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	for name, cause := range map[string]error{
+		"never started": fmt.Errorf("%w: %w", osa.ErrNotStarted, context.DeadlineExceeded),
+		"no such note":  &osa.Error{Kind: osa.KindScript, App: "Notes", Number: -1719},
+	} {
+		r := noteReply("<div>Old</div>", false)
+		r["changeNote"] = func([]any) (any, error) { return nil, cause }
+		if _, err := New(&fake{reply: r}).Update(context.Background(), "1", &str, nil); !errors.Is(err, cause) || errors.Is(err, ErrUnfinished) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
+	for num, want := range map[int]error{9011: ErrInTrash, 9012: ErrTrashFolder, 9013: ErrNoTrash, 9014: ErrChanged, 9015: ErrCopyMade, 9016: ErrUnfinished} {
+		if !strings.Contains(source, strconv.Itoa(num)) {
+			t.Errorf("the script never raises %d", num)
+		}
+		f := &fake{reply: map[string]func([]any) (any, error){"deleteNote": func([]any) (any, error) {
+			return nil, &osa.Error{Kind: osa.KindScript, App: "Notes", Number: num}
+		}}}
+		if _, err := New(f).Delete(context.Background(), "1"); !errors.Is(err, want) {
+			t.Errorf("%d: %v", num, err)
+		}
+	}
+}
+
+func TestChangesWaitForEachOther(t *testing.T) {
+	f := &fake{reply: noteReply("<div>Old</div>", false)}
+	c := New(f)
+	c.changing <- struct{}{} // another change is under way
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	title := "New"
+	if _, err := c.Update(ctx, "1", &title, nil); !errors.Is(err, osa.ErrNotStarted) || len(f.calls) != 0 {
+		t.Fatalf("got %v after %d calls", err, len(f.calls))
+	}
+	<-c.changing
+	for range 2 {
+		if _, err := c.Update(context.Background(), "1", &title, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// handlerOf returns the body of one handler of the script.
+func handlerOf(t *testing.T, name string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(source, "\non "+name+"(")
+	body, _, ended := strings.Cut(rest, "\nend "+name)
+	if !ok || !ended {
+		t.Fatalf("no handler %s", name)
+	}
+	return body
+}
+
+// inOrder checks that each step appears in the handler after the one before it.
+func inOrder(t *testing.T, name string, steps ...string) {
+	t.Helper()
+	rest := handlerOf(t, name)
+	for _, s := range steps {
+		_, after, ok := strings.Cut(rest, s)
+		if !ok {
+			t.Errorf("%s: %q is missing or out of order", name, s)
+			return
+		}
+		rest = after
+	}
+}
+
+func TestNotesInRecentlyDeletedAreNeverDeletedOrChanged(t *testing.T) {
+	// Notes erases a note for good when it is deleted there.
+	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "delete n")
+	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "make new note", "set body of n")
+	inOrder(t, "refuseUnrecoverable", `if nid does not contain "/ICNote/" then error`, "if my trashedIds() contains nid then error")
+	for _, h := range []string{"findByName", "findByBody", "createNote", "listNotes"} {
+		inOrder(t, h, "my folderWithId(folderID)")
+	}
+	inOrder(t, "listFolders", "if not my isTrash(f) then")
+}
+
+func TestAChangeKeepsTheOldVersionBesideTheNoteBeforeItWrites(t *testing.T) {
+	inOrder(t, "changeNote",
+		"if not my sameText(cur, oldBody) then error",
+		"set c to container of n",
+		"make new note at c with properties {body:copyBody}",
+		"delete k",
+		"my trashedIds() does not contain kid",
+		"if not my sameText(cur, oldBody) then error",
+		"set failNum to 9016",
+		"set body of n to newBody")
+}
+
+func TestRecentlyDeletedIsKnownInEveryLanguageOfNotes(t *testing.T) {
+	const table = "/System/Library/PrivateFrameworks/NotesShared.framework/Resources/Localizable.loctable"
+	out, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", table).Output()
+	if err != nil {
+		t.Skip("Notes' own names are not here")
+	}
+	var languages map[string]map[string]any
+	if err := json.Unmarshal(out, &languages); err != nil {
+		t.Fatal(err)
+	}
+	s, err := osa.Compile("Notes", Source())
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := 0
+	for lang, words := range languages {
+		name, ok := words["Recently Deleted"].(string)
+		if !ok {
+			continue
+		}
+		known++
+		if v, err := s.Call(context.Background(), "isTrashName", name); err != nil || v != true {
+			t.Errorf("%s: %q is not recognised: %v", lang, name, err)
+		}
+	}
+	if known == 0 {
+		t.Error("Notes no longer names the folder under this key")
+	}
+	if v, err := s.Call(context.Background(), "isTrashName", "Notes"); err != nil || v != false {
+		t.Errorf("an ordinary folder is taken for it: %v %v", v, err)
+	}
+}
+
+func TestBodiesAreComparedExactly(t *testing.T) {
+	s, err := osa.Compile("Notes", Source())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = "<div>Call Zoë - at 5.</div>\n"
+	for _, other := range []string{body, "<div>call Zoë - at 5.</div>\n", "<div>Call Zoe - at 5.</div>\n", "<div>Call Zoë at 5.</div>\n",
+		"<div>Call Zoë - at 5</div>\n", "<div>Call Zoë  - at 5.</div>\n", "<div>Call Zoë - at 5.</div>"} {
+		if v, err := s.Call(context.Background(), "sameText", body, other); err != nil || v != (body == other) {
+			t.Errorf("%q: got %v %v", other, v, err)
+		}
+	}
 }
 
 func TestDelete(t *testing.T) {
@@ -349,7 +490,7 @@ func TestScriptVariablesAreNotAppleScriptTerms(t *testing.T) {
 func TestFindWithoutTextListsTheNewestNotesOnly(t *testing.T) {
 	at := func(h int) time.Time { return time.Date(2026, 3, 1, h, 0, 0, 0, time.UTC) }
 	f := &fake{reply: map[string]func([]any) (any, error){
-		"listNotes":     ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}}),
+		"listNotes":     ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}, "trashed": []any{}}),
 		"describeNotes": ret([]any{row("newest", false, ""), row("middle", false, "")}),
 	}}
 	got, err := New(f).Find(context.Background(), "", "fid", 2)
@@ -360,6 +501,19 @@ func TestFindWithoutTextListsTheNewestNotesOnly(t *testing.T) {
 		t.Fatalf("calls %+v", f.calls)
 	}
 	if ids, _ := f.calls[1].args[0].([]string); !slices.Equal(ids, []string{"newest", "middle"}) {
+		t.Fatalf("described %v", f.calls[1].args)
+	}
+}
+
+func TestFindWithoutTextLeavesOutRecentlyDeleted(t *testing.T) {
+	f := &fake{reply: map[string]func([]any) (any, error){
+		"listNotes":     ret(map[string]any{"ids": []any{"gone", "kept"}, "mtimes": []any{time.Unix(2, 0), time.Unix(1, 0)}, "trashed": []any{"gone"}}),
+		"describeNotes": ret([]any{row("kept", false, "")}),
+	}}
+	if _, err := New(f).Find(context.Background(), "", "", 5); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := f.calls[1].args[0].([]string); !slices.Equal(ids, []string{"kept"}) {
 		t.Fatalf("described %v", f.calls[1].args)
 	}
 }

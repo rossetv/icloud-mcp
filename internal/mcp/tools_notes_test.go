@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -229,6 +230,24 @@ func TestNotesChangeRefusalFromTheStoreIsShownAndAudited(t *testing.T) {
 	}
 	if e := a.all()[0]; len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n1" || e.Outcome == audit.OutcomeOK {
 		t.Errorf("a failed change must still record its target: %+v", e)
+	}
+}
+
+func TestAChangeThatMayHaveLeftACopyIsAnErrorThatSaysWhere(t *testing.T) {
+	for err, outcome := range map[error]string{
+		notes.ErrCopyMade: audit.OutcomeError, notes.ErrUnfinished: audit.OutcomeError,
+		notes.ErrChanged: audit.OutcomeRefused, notes.ErrInTrash: audit.OutcomeRefused,
+	} {
+		// As the client gives it: with the cut-short call's own error, which has words of its own.
+		a, call := noteHandler(t, &fakeNotes{err: fmt.Errorf("%w: %w", err, context.DeadlineExceeded)})
+		r := call("notes_change", map[string]any{"id": "n1", "title": "x"})
+		says := strings.Contains(r.text(), "Previous version of") && strings.Contains(r.text(), "in its folder or in Recently Deleted")
+		if !r.IsError || says != (outcome == audit.OutcomeError) {
+			t.Errorf("%v: said %q", err, r.text())
+		}
+		if e := a.all()[0]; e.Outcome != outcome || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n1" {
+			t.Errorf("%v: audit %+v", err, e)
+		}
 	}
 }
 
