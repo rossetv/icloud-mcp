@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -35,6 +34,9 @@ const (
 	// CallMargin lets the MCP handler's own call timeout fire first and write
 	// its answer; a deadline here first would leave Claude an empty reply.
 	CallMargin = 10 * time.Second
+	// BusyWait is how long a request waits for room in the bytes-in-flight bound
+	// before it is told to retry; it must stay well under the read timeout.
+	BusyWait = 5 * time.Second
 )
 
 // AccessChecker verifies a Cloudflare Access assertion and returns the email it names.
@@ -60,6 +62,7 @@ type Options struct {
 	now        func() time.Time // tests only
 	failDelay  time.Duration    // tests only
 	callMargin time.Duration    // tests only
+	busyWait   time.Duration    // tests only
 }
 
 type emailKey struct{}
@@ -114,6 +117,9 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	}
 	if opts.callMargin == 0 {
 		opts.callMargin = CallMargin
+	}
+	if opts.busyWait == 0 {
+		opts.busyWait = BusyWait
 	}
 	if opts.failDelay == 0 {
 		opts.failDelay = failDelay
@@ -286,18 +292,28 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	weight := f.opts.MaxRequestBytes
-	if n := req.ContentLength; n > 0 && n < weight {
-		weight = n
-	}
-	if !f.acquire(req.Context(), weight) {
-		rec.refuse(http.StatusServiceUnavailable, "busy")
+	limit := f.opts.MaxRequestBytes
+	if req.ContentLength > limit {
+		rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
-	defer f.release(weight)
+	// A known length is charged as it is; an unknown one is charged in full
+	// until it has been read. An empty body costs nothing.
+	weight := req.ContentLength
+	if weight < 0 {
+		weight = limit
+	}
+	if weight > 0 {
+		if !f.acquire(req.Context(), weight) {
+			rec.Header().Set("Retry-After", "5")
+			rec.refuse(http.StatusServiceUnavailable, "busy")
+			return
+		}
+		defer func() { f.release(weight) }()
+	}
 
-	req.Body = http.MaxBytesReader(rec, req.Body, f.opts.MaxRequestBytes)
-	body, err := readBody(req.Body, req.ContentLength, f.opts.MaxRequestBytes)
+	req.Body = http.MaxBytesReader(rec, req.Body, limit)
+	body, err := readBody(req.Body, req.ContentLength, limit)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		var ne net.Error
@@ -311,10 +327,13 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
+	if real := int64(len(body)); real < weight {
+		f.release(weight - real)
+		weight = real
+	}
 	info := peekRPC(body)
 	rpc = info.label()
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	body = nil
+	req.Body = &sliceBody{b: body}
 
 	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+f.opts.callMargin)
 	defer cancel()
@@ -325,6 +344,11 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		rec.answer(info, "response_too_large", "result too large; nothing was cut off and delivered")
 		return
 	case ctx.Err() != nil && len(h.body) == 0 && h.status <= http.StatusOK:
+		if req.Context().Err() != nil {
+			// The caller hung up; there is nobody to answer.
+			rec.kind = "client_gone"
+			return
+		}
 		// The work outlived even the margin and nothing was said; the work may have been done.
 		rec.answer(info, "timeout", "timed out; check whether it was done before trying again")
 		return
@@ -333,6 +357,24 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rec.WriteHeader(max(h.status, http.StatusOK))
 	_, _ = rec.Write(h.body)
 }
+
+// sliceBody serves a request body from memory and lets go of the bytes once
+// they have all been read, so a long call does not keep them alive.
+type sliceBody struct{ b []byte }
+
+func (s *sliceBody) Read(p []byte) (int, error) {
+	if len(s.b) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.b)
+	s.b = s.b[n:]
+	if len(s.b) == 0 {
+		s.b = nil
+	}
+	return n, nil
+}
+
+func (s *sliceBody) Close() error { s.b = nil; return nil }
 
 // readBody reads the whole body. With a known length it fills one buffer of
 // that size, where io.ReadAll would double its way up and leave a copy behind.
@@ -350,9 +392,12 @@ func readBody(r io.Reader, length, limit int64) ([]byte, error) {
 	return buf, nil
 }
 
-// acquire waits until weight fits in the bytes-in-flight bound, or ctx ends.
-// Weight is the real size of the request, so small ones do not queue behind big ones.
+// acquire waits until weight fits in the bytes-in-flight bound, or ctx ends, or
+// the busy wait runs out: a wait must end well inside the read timeout.
+// The bound is by bytes, so a small request waits only while it is full.
 func (f *front) acquire(ctx context.Context, weight int64) bool {
+	wait := time.NewTimer(f.opts.busyWait)
+	defer wait.Stop()
 	for {
 		f.flightMu.Lock()
 		if f.inFlight+weight <= 2*f.opts.MaxRequestBytes {
@@ -365,6 +410,8 @@ func (f *front) acquire(ctx context.Context, weight int64) bool {
 		select {
 		case <-wake:
 		case <-ctx.Done():
+			return false
+		case <-wait.C:
 			return false
 		}
 	}
