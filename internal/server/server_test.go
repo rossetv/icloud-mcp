@@ -52,7 +52,7 @@ type env struct {
 func newEnv(t *testing.T, mod func(*Options)) *env {
 	t.Helper()
 	e := &env{logs: &bytes.Buffer{}, clk: &clock{time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}}
-	e.reply = func(w http.ResponseWriter) { io.WriteString(w, `{"ok":true}`) }
+	e.reply = func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"ok":true}`) }
 	mcp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.calls++
 		e.seen = r
@@ -224,7 +224,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestResponseCap(t *testing.T) {
 	e := newEnv(t, nil)
-	e.reply = func(w http.ResponseWriter) { w.Write(bytes.Repeat([]byte("a"), 200)) }
+	e.reply = func(w http.ResponseWriter) { _, _ = w.Write(bytes.Repeat([]byte("a"), 200)) }
 	w := e.do(req(nil))
 	if w.Body.Len() != 64 {
 		t.Fatalf("body %d bytes", w.Body.Len())
@@ -256,7 +256,10 @@ func TestCallTimeoutSet(t *testing.T) {
 
 func TestLogsHoldNoSecrets(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.Token, o.Access = nil, fakeAccess{} })
-	e.do(req(func(r *http.Request) { r.Header.Set(accessHeader, "good"); r.Header.Set("Authorization", "Bearer "+goodToken) }))
+	e.do(req(func(r *http.Request) {
+		r.Header.Set(accessHeader, "good")
+		r.Header.Set("Authorization", "Bearer "+goodToken)
+	}))
 	e.do(req(func(r *http.Request) { r.Header.Set(accessHeader, "bad-assertion-xyz") }))
 	logs := e.logs.String()
 	for _, s := range []string{goodToken, "me@example.com", "SECRETBODY", "bad-assertion-xyz", "good"} {

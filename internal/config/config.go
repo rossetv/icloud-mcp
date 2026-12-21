@@ -1,0 +1,311 @@
+// Package config loads and checks the service's JSON configuration and the
+// secret files it points to.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// DefaultPath is where the service looks for its configuration.
+const DefaultPath = "/Library/Application Support/icloud-mcp/config.json"
+
+const (
+	minSecretLen   = 32
+	maxConfigBytes = 1 << 20
+
+	ModeCloudflare = "cloudflare"
+	ModeToken      = "token"
+)
+
+// Config is the checked configuration with its secrets loaded.
+type Config struct {
+	Listen            string     `json:"listen"`
+	AllowNonLoopback  bool       `json:"allow_non_loopback"`
+	PublicHost        string     `json:"public_host"`
+	Auth              Auth       `json:"auth"`
+	GatewaySecretFile string     `json:"gateway_secret_file"`
+	AuditLog          string     `json:"audit_log"`
+	Limits            Limits     `json:"-"`
+	RawLimits         limitsFile `json:"limits"`
+
+	// GatewaySecret is empty when no gateway secret file is configured.
+	GatewaySecret Secret `json:"-"`
+}
+
+// Auth selects exactly one way of proving who is calling.
+type Auth struct {
+	Mode       string      `json:"mode"`
+	Cloudflare *Cloudflare `json:"cloudflare"`
+	TokenFile  string      `json:"token_file"`
+
+	// Token is set in token mode.
+	Token Secret `json:"-"`
+}
+
+// Cloudflare holds the Cloudflare Access settings.
+type Cloudflare struct {
+	TeamDomain    string   `json:"team_domain"`
+	Audience      string   `json:"audience"`
+	AllowedEmails []string `json:"allowed_emails"`
+}
+
+// Limits bound what one request and one tool call may cost.
+type Limits struct {
+	MaxRequestBytes    int64
+	MaxResponseBytes   int64
+	CallTimeoutSeconds int
+	RequestsPerMinute  int
+}
+
+type limitsFile struct {
+	MaxRequestBytes    *int64 `json:"max_request_bytes"`
+	MaxResponseBytes   *int64 `json:"max_response_bytes"`
+	CallTimeoutSeconds *int   `json:"call_timeout_seconds"`
+	RequestsPerMinute  *int   `json:"requests_per_minute"`
+}
+
+var defaultLimits = Limits{
+	MaxRequestBytes:    40 << 20,
+	MaxResponseBytes:   8 << 20,
+	CallTimeoutSeconds: 60,
+	RequestsPerMinute:  300,
+}
+
+const (
+	maxRequestBytesCap  = 256 << 20
+	maxResponseBytesCap = 64 << 20
+	callTimeoutCap      = 600
+	requestsPerMinCap   = 100000
+)
+
+// Load reads, checks and returns the configuration at path, with the token and
+// gateway secret read from their files. All problems come back together.
+func Load(path string) (Config, error) {
+	return load(path, realFileCheck())
+}
+
+func load(path string, fc fileCheck) (Config, error) {
+	if err := fc.check(path, configForbidden); err != nil {
+		return Config{}, fmt.Errorf("config file: %w", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, errors.New("config file: cannot be read")
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil || len(data) > maxConfigBytes {
+		return Config{}, errors.New("config file: cannot be read or is too large")
+	}
+
+	var cfg Config
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("config file: %w", err)
+	}
+	if dec.More() {
+		return Config{}, errors.New("config file: unexpected data after the object")
+	}
+
+	errs := cfg.validate()
+	if cfg.Auth.Mode == ModeToken && cfg.Auth.TokenFile != "" && filepath.IsAbs(cfg.Auth.TokenFile) {
+		s, err := fc.readSecret(cfg.Auth.TokenFile, minSecretLen)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("auth.token_file: %w", err))
+		}
+		cfg.Auth.Token = s
+	}
+	if cfg.GatewaySecretFile != "" && filepath.IsAbs(cfg.GatewaySecretFile) {
+		s, err := fc.readSecret(cfg.GatewaySecretFile, minSecretLen)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("gateway_secret_file: %w", err))
+		}
+		cfg.GatewaySecret = s
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c *Config) validate() []error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	if err := checkListen(c.Listen, c.AllowNonLoopback); err != nil {
+		bad("listen: %v", err)
+	}
+	if err := checkHostPort(c.PublicHost); err != nil {
+		bad("public_host: %v", err)
+	}
+	if !filepath.IsAbs(c.AuditLog) {
+		bad("audit_log: must be an absolute path")
+	}
+	if c.GatewaySecretFile != "" && !filepath.IsAbs(c.GatewaySecretFile) {
+		bad("gateway_secret_file: must be an absolute path")
+	}
+
+	a := &c.Auth
+	switch a.Mode {
+	case ModeCloudflare:
+		if a.TokenFile != "" {
+			bad("auth.token_file: not allowed in cloudflare mode")
+		}
+		if a.Cloudflare == nil {
+			bad("auth.cloudflare: required in cloudflare mode")
+		} else {
+			errs = append(errs, a.Cloudflare.validate()...)
+		}
+	case ModeToken:
+		if a.Cloudflare != nil {
+			bad("auth.cloudflare: not allowed in token mode")
+		}
+		if !filepath.IsAbs(a.TokenFile) {
+			bad("auth.token_file: must be an absolute path")
+		}
+	default:
+		bad(`auth.mode: must be "cloudflare" or "token"`)
+	}
+
+	var lerr []error
+	c.Limits, lerr = c.RawLimits.resolve()
+	return append(errs, lerr...)
+}
+
+func (cf *Cloudflare) validate() []error {
+	var errs []error
+	if !validHostname(cf.TeamDomain) {
+		errs = append(errs, errors.New("auth.cloudflare.team_domain: must be a bare hostname"))
+	}
+	if strings.TrimSpace(cf.Audience) == "" {
+		errs = append(errs, errors.New("auth.cloudflare.audience: required"))
+	}
+	if len(cf.AllowedEmails) == 0 {
+		errs = append(errs, errors.New("auth.cloudflare.allowed_emails: needs at least one address"))
+	}
+	for i, e := range cf.AllowedEmails {
+		e = strings.ToLower(strings.TrimSpace(e))
+		cf.AllowedEmails[i] = e
+		if !validEmail(e) {
+			errs = append(errs, fmt.Errorf("auth.cloudflare.allowed_emails[%d]: not an email address", i))
+		}
+	}
+	return errs
+}
+
+func (l limitsFile) resolve() (Limits, []error) {
+	out := defaultLimits
+	var errs []error
+	i64 := func(name string, in *int64, cap int64, dst *int64) {
+		if in == nil {
+			return
+		}
+		if *in <= 0 || *in > cap {
+			errs = append(errs, fmt.Errorf("limits.%s: must be between 1 and %d", name, cap))
+			return
+		}
+		*dst = *in
+	}
+	i := func(name string, in *int, cap int, dst *int) {
+		if in == nil {
+			return
+		}
+		if *in <= 0 || *in > cap {
+			errs = append(errs, fmt.Errorf("limits.%s: must be between 1 and %d", name, cap))
+			return
+		}
+		*dst = *in
+	}
+	i64("max_request_bytes", l.MaxRequestBytes, maxRequestBytesCap, &out.MaxRequestBytes)
+	i64("max_response_bytes", l.MaxResponseBytes, maxResponseBytesCap, &out.MaxResponseBytes)
+	i("call_timeout_seconds", l.CallTimeoutSeconds, callTimeoutCap, &out.CallTimeoutSeconds)
+	i("requests_per_minute", l.RequestsPerMinute, requestsPerMinCap, &out.RequestsPerMinute)
+	return out, errs
+}
+
+func checkListen(addr string, allowNonLoopback bool) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("must be host:port")
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return errors.New("port must be 1 to 65535")
+	}
+	if !isLoopback(host) && !allowNonLoopback {
+		return errors.New("must be a loopback address unless allow_non_loopback is true")
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func checkHostPort(v string) error {
+	host := v
+	if strings.Contains(v, ":") {
+		h, port, err := net.SplitHostPort(v)
+		if err != nil {
+			return errors.New("must be a hostname with an optional port, no scheme or path")
+		}
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+			return errors.New("port must be 1 to 65535")
+		}
+		host = h
+	}
+	if !validHostname(host) {
+		return errors.New("must be a hostname with an optional port, no scheme or path")
+	}
+	return nil
+}
+
+var labelRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+func validHostname(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if !labelRe.MatchString(l) {
+			return false
+		}
+	}
+	return true
+}
+
+func validEmail(e string) bool {
+	local, domain, ok := strings.Cut(e, "@")
+	if !ok || local == "" || len(local) > 64 || strings.ContainsAny(local, " @,;<>()\"\\") {
+		return false
+	}
+	return strings.Contains(domain, ".") && validHostname(domain)
+}
+
+// RealHome returns the signed-in user's home directory from the account
+// database. Under the App Sandbox $HOME is the container, so it is not used.
+func RealHome() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", errors.New("cannot look up the current user")
+	}
+	if !filepath.IsAbs(u.HomeDir) {
+		return "", errors.New("home directory is not an absolute path")
+	}
+	return u.HomeDir, nil
+}

@@ -1,0 +1,236 @@
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const secretA = "token-secret-0123456789abcdef0123456789"
+const secretB = "gateway-secret-0123456789abcdef012345"
+
+type env struct {
+	dir, tokenFile, gwFile string
+}
+
+func newEnv(t *testing.T) env {
+	t.Helper()
+	d := t.TempDir()
+	e := env{dir: d, tokenFile: filepath.Join(d, "token"), gwFile: filepath.Join(d, "gw")}
+	for p, v := range map[string]string{e.tokenFile: secretA + "\n", e.gwFile: secretB + "\n"} {
+		if err := os.WriteFile(p, []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e
+}
+
+func (e env) cf(over map[string]string) string {
+	m := map[string]string{
+		"listen":  `"127.0.0.1:8765"`,
+		"allow":   `false`,
+		"host":    `"icloud.example.com"`,
+		"auth":    `{"mode":"cloudflare","cloudflare":{"team_domain":"example.cloudflareaccess.com","audience":"aud123","allowed_emails":["You@Example.com"]}}`,
+		"gateway": fmt.Sprintf("%q", e.gwFile),
+		"audit":   `"/tmp/audit.log"`,
+		"limits":  `{}`,
+	}
+	for k, v := range over {
+		m[k] = v
+	}
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"])
+}
+
+func (e env) load(t *testing.T, body string) (Config, error) {
+	t.Helper()
+	p := filepath.Join(e.dir, "config.json")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p)
+}
+
+func TestLoadValidCloudflare(t *testing.T) {
+	e := newEnv(t)
+	cfg, err := e.load(t, e.cf(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Auth.Cloudflare.AllowedEmails[0]; got != "you@example.com" {
+		t.Errorf("email not lowercased: %q", got)
+	}
+	if cfg.Limits != defaultLimits {
+		t.Errorf("limits %+v, want defaults", cfg.Limits)
+	}
+	if cfg.GatewaySecret.Reveal() != secretB {
+		t.Error("gateway secret not loaded")
+	}
+}
+
+func TestLoadValidTokenMode(t *testing.T) {
+	e := newEnv(t)
+	auth := fmt.Sprintf(`{"mode":"token","token_file":%q}`, e.tokenFile)
+	cfg, err := e.load(t, e.cf(map[string]string{"auth": auth, "gateway": `""`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.Token.Reveal() != secretA {
+		t.Error("token not loaded")
+	}
+	if cfg.GatewaySecret.IsSet() {
+		t.Error("gateway secret set without a file")
+	}
+}
+
+func TestLoadRefusals(t *testing.T) {
+	e := newEnv(t)
+	cfAuth := func(inner string) string {
+		return `{"mode":"cloudflare","cloudflare":{` + inner + `}}`
+	}
+	good := `"team_domain":"example.cloudflareaccess.com","audience":"a","allowed_emails":["a@example.com"]`
+	cases := []struct {
+		name string
+		over map[string]string
+		want string
+	}{
+		{"unknown mode", map[string]string{"auth": `{"mode":"basic"}`}, "auth.mode"},
+		{"cloudflare mode with token file", map[string]string{"auth": `{"mode":"cloudflare","token_file":"/x","cloudflare":{` + good + `}}`}, "auth.token_file"},
+		{"token mode with cloudflare block", map[string]string{"auth": `{"mode":"token","token_file":"` + e.tokenFile + `","cloudflare":{` + good + `}}`}, "auth.cloudflare"},
+		{"cloudflare mode without block", map[string]string{"auth": `{"mode":"cloudflare"}`}, "auth.cloudflare"},
+		{"token mode without file", map[string]string{"auth": `{"mode":"token"}`}, "auth.token_file"},
+		{"team domain with scheme", map[string]string{"auth": cfAuth(`"team_domain":"https://x.example.com","audience":"a","allowed_emails":["a@example.com"]`)}, "team_domain"},
+		{"team domain with path", map[string]string{"auth": cfAuth(`"team_domain":"x.example.com/p","audience":"a","allowed_emails":["a@example.com"]`)}, "team_domain"},
+		{"no audience", map[string]string{"auth": cfAuth(`"team_domain":"x.example.com","allowed_emails":["a@example.com"]`)}, "audience"},
+		{"no emails", map[string]string{"auth": cfAuth(`"team_domain":"x.example.com","audience":"a","allowed_emails":[]`)}, "allowed_emails"},
+		{"bad email", map[string]string{"auth": cfAuth(`"team_domain":"x.example.com","audience":"a","allowed_emails":["nope"]`)}, "allowed_emails[0]"},
+		{"listen without port", map[string]string{"listen": `"127.0.0.1"`}, "listen"},
+		{"listen bad port", map[string]string{"listen": `"127.0.0.1:99999"`}, "listen"},
+		{"listen all interfaces", map[string]string{"listen": `"0.0.0.0:8765"`}, "listen"},
+		{"listen empty host", map[string]string{"listen": `":8765"`}, "listen"},
+		{"listen public ip", map[string]string{"listen": `"192.0.2.1:8765"`}, "listen"},
+		{"public host with scheme", map[string]string{"host": `"https://icloud.example.com"`}, "public_host"},
+		{"public host with path", map[string]string{"host": `"icloud.example.com/x"`}, "public_host"},
+		{"public host empty", map[string]string{"host": `""`}, "public_host"},
+		{"audit log relative", map[string]string{"audit": `"audit.log"`}, "audit_log"},
+		{"gateway file relative", map[string]string{"gateway": `"gw"`}, "gateway_secret_file"},
+		{"limit zero", map[string]string{"limits": `{"requests_per_minute":0}`}, "requests_per_minute"},
+		{"limit negative", map[string]string{"limits": `{"call_timeout_seconds":-1}`}, "call_timeout_seconds"},
+		{"limit too big", map[string]string{"limits": `{"max_request_bytes":99999999999}`}, "max_request_bytes"},
+		{"unknown field", map[string]string{"limits": `{"bogus":1}`}, "bogus"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.load(t, e.cf(tc.over))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadAllowsNonLoopbackWhenSaid(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.load(t, e.cf(map[string]string{"listen": `"192.0.2.1:8765"`, "allow": `true`})); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{`"[::1]:8765"`, `"localhost:8765"`, `"127.5.5.5:1"`} {
+		if _, err := e.load(t, e.cf(map[string]string{"listen": l})); err != nil {
+			t.Errorf("%s refused: %v", l, err)
+		}
+	}
+}
+
+func TestLoadReportsAllProblemsWithoutValues(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.load(t, e.cf(map[string]string{"listen": `"203.0.113.77:1"`, "host": `"https://leak.example.org"`, "audit": `"relative-audit-name"`}))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	msg := err.Error()
+	for _, name := range []string{"listen", "public_host", "audit_log"} {
+		if !strings.Contains(msg, name) {
+			t.Errorf("missing %s in %q", name, msg)
+		}
+	}
+	for _, v := range []string{"203.0.113.77", "leak.example.org", "relative-audit-name"} {
+		if strings.Contains(msg, v) {
+			t.Errorf("error shows value %q", v)
+		}
+	}
+}
+
+func TestLoadRefusesBadSecretFiles(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(e.gwFile, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.load(t, e.cf(nil)); err == nil || !strings.Contains(err.Error(), "gateway_secret_file") {
+		t.Fatalf("short secret: %v", err)
+	}
+	if err := os.WriteFile(e.gwFile, []byte(secretB), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(e.gwFile, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.load(t, e.cf(nil))
+	if err == nil || !strings.Contains(err.Error(), "too open") || strings.Contains(err.Error(), secretB) {
+		t.Fatalf("open mode: %v", err)
+	}
+}
+
+func TestLoadRefusesWritableConfigFile(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.dir, "config.json")
+	if err := os.WriteFile(p, []byte(e.cf(nil)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("world-writable config accepted")
+	}
+}
+
+func TestLoadRefusesTrailingData(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.load(t, e.cf(nil)+` {}`); err == nil {
+		t.Fatal("trailing data accepted")
+	}
+}
+
+func TestSecretsNeverPrint(t *testing.T) {
+	e := newEnv(t)
+	auth := fmt.Sprintf(`{"mode":"token","token_file":%q}`, e.tokenFile)
+	cfg, err := e.load(t, e.cf(map[string]string{"auth": auth}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	logger.Info("cfg", "config", cfg, "token", cfg.Auth.Token, "gw", cfg.GatewaySecret)
+	logger.Info("cfg", slog.Any("auth", cfg.Auth))
+	out := buf.String() + fmt.Sprintf("%v|%+v|%#v|%s|%v", cfg, cfg, cfg, cfg.Auth.Token, cfg.GatewaySecret)
+	for _, s := range []string{secretA, secretB} {
+		if strings.Contains(out, s) {
+			t.Fatalf("secret shown in output")
+		}
+	}
+}
+
+func TestRealHomeIsAbsolute(t *testing.T) {
+	t.Setenv("HOME", "/nonexistent/container")
+	h, err := RealHome()
+	if err != nil {
+		t.Skipf("no current user: %v", err)
+	}
+	if !filepath.IsAbs(h) || h == "/nonexistent/container" {
+		t.Fatalf("home %q", h)
+	}
+}
