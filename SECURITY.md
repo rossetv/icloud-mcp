@@ -43,7 +43,7 @@ system, which could hold your data; a missing macOS permission is named.
 
 - Claude's instructions and tool descriptions are not a security control. Anything Claude reads, such as mail,
   messages, notes, files, event text, may try to steer it. The control is the connector's permission settings
-  in Claude: sending, deleting and overwriting tools are marked destructive so you can require approval for
+  in Claude: sending, trashing, deleting and overwriting tools are marked destructive so you can require approval for
   them.
 - Malware running as your user can do what you can do, and can read the secret files, which in `token`
   mode is enough to call the program. It cannot change the app or the settings, or rewrite the audit log.

@@ -11,20 +11,20 @@ sending, changing and deleting. Not included: Find My, Photos, Keychain and Pass
 `mail_new_since` and `messages_new` return what arrived since their last call, so Claude can ask "anything new?"
 whenever it is asked. Scheduling that is up to you, in Claude.
 
-| | Looks | Adds or changes | Sends, overwrites or deletes |
+| | Looks | Adds or changes | Sends, overwrites, trashes or deletes |
 |---|---|---|---|
-| Mail `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `delete` |
+| Mail `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
 | Calendars `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `delete_event` |
 | Reminders `reminder_` | `list_lists` `find` | `create` `complete` | `update` `delete` |
 | Contacts `contact_` | `search` `read` | `create` | `update` `delete` |
-| Notes `notes_` | `list_folders` `find` `read` | `create` | `change` `delete` |
-| iCloud Drive `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` | `replace_file` `delete` |
+| Notes `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
+| iCloud Drive `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` | `replace_file` `move_to_trash` |
 | Messages `messages_` | `list_chats` `read` `search` `new` `read_attachment` | | `send_text` `send_file` |
 
 The right-hand column is marked destructive to Claude, so its connector settings can hold those tools back
-for your approval. The deletes in Calendars, Reminders and Contacts are permanent; Mail, Drive and Notes
-move what they delete to the Trash or Recently Deleted. Nothing here erases mail for good; do that in the
-Mail app.
+for your approval. The `delete` tools in Calendars, Reminders and Contacts are permanent. The `move_to_trash` tools in Mail,
+Notes and Drive put the item in the Trash or Recently Deleted, where you can restore it. Nothing here
+erases mail for good; do that in the Mail app.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
 it may return only notes whose names match, marked partial.

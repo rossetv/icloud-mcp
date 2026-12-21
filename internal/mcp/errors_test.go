@@ -30,7 +30,7 @@ var sentinelWords = map[string]map[error]string{
 		mailapp.ErrSendUnknown: "the send was cut short: it may have been sent; check Sent before trying again",
 		mailapp.ErrNotSent:     "not sent: Mail was busy; try again",
 		mailapp.ErrSendFailed:  "Mail could not send it; check Sent before trying again",
-		mailapp.ErrNoTrash:     "this account has no Trash mailbox, so nothing was deleted",
+		mailapp.ErrNoTrash:     "this account has no Trash mailbox, so nothing was moved",
 		mailapp.ErrInTrash:     "already in Trash, so nothing was changed; it can be erased there, in the Mail app",
 		mailapp.ErrNoMailbox:   "no such mailbox in this message's account; list the mailboxes first",
 		mailapp.ErrNoArchive:   "this account has no Archive mailbox",
@@ -137,11 +137,11 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 	tools := map[string]tool{
 		"notes read": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) }, "notes_list_folders", map[string]any{}, false},
 		"notes write": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) },
-			"notes_delete", map[string]any{"id": "n1"}, true},
+			"notes_move_to_trash", map[string]any{"id": "n1"}, true},
 		"drive read": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
 			"drive_list", map[string]any{}, false},
 		"drive write": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
-			"drive_delete", map[string]any{"path": "a.txt"}, true},
+			"drive_move_to_trash", map[string]any{"path": "a.txt"}, true},
 		"messages read": {func(t *testing.T, err error) Register {
 			r := newMessagesRig(t)
 			r.store.err = err

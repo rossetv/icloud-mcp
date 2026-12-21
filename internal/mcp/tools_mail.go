@@ -83,7 +83,7 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
 		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account. Mail gives it a new id, so search again to find it."}, m.move)
 		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox. Mail gives it a new id, so search again to find it."}, m.archive)
-		Destructive(ts, Tool{Name: "mail_delete", OpenWorld: true, Description: "Delete a message or a draft by moving it to its account's Trash. It stays there and can be moved back; it is not permanent. Nothing here erases mail permanently: that is done in the Mail app."}, m.delete)
+		Destructive(ts, Tool{Name: "mail_move_to_trash", OpenWorld: true, Description: "Move a message or a draft to its account's Trash. It stays there and can be moved back; this is not a permanent delete. Nothing here erases mail permanently: that is done in the Mail app."}, m.moveToTrash)
 	}
 }
 
@@ -91,7 +91,7 @@ var mailErrors = []plainError{
 	{mailapp.ErrSendUnknown, "the send was cut short: it may have been sent; check Sent before trying again"},
 	{mailapp.ErrNotSent, "not sent: Mail was busy; try again"},
 	{mailapp.ErrSendFailed, "Mail could not send it; check Sent before trying again"},
-	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was deleted"},
+	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was moved"},
 	{mailapp.ErrInTrash, "already in Trash, so nothing was changed; it can be erased there, in the Mail app"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
@@ -817,20 +817,20 @@ func (m *mailTools) archive(ctx context.Context, in mailArchiveIn) (mailChangedO
 	return m.change(in.ID, "archived", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Archive(ctx, r) })
 }
 
-// mailRemovedOut names the message that was deleted and whether that can be undone.
+// mailRemovedOut names the message that was moved to Trash and whether that can be undone.
 type mailRemovedOut struct {
-	Deleted   bool   `json:"deleted"`
-	Permanent bool   `json:"permanent"`
-	ID        int64  `json:"id"`
-	Subject   string `json:"subject"`
-	Note      string `json:"note"`
+	MovedToTrash bool   `json:"moved_to_trash"`
+	Permanent    bool   `json:"permanent"`
+	ID           int64  `json:"id"`
+	Subject      string `json:"subject"`
+	Note         string `json:"note"`
 }
 
 func (o mailRemovedOut) Audit() audit.Entry {
-	return audit.Entry{ItemIDs: mailIds(o.ID), Deleted: o.Deleted, Permanent: o.Permanent}
+	return audit.Entry{ItemIDs: mailIds(o.ID), Deleted: o.MovedToTrash, Permanent: o.Permanent}
 }
 
-func (m *mailTools) delete(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
+func (m *mailTools) moveToTrash(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
 	r, err := mailRef(in.ID)
 	if err != nil {
 		return mailRemovedOut{}, err
@@ -839,6 +839,6 @@ func (m *mailTools) delete(ctx context.Context, in mailTargetIn) (mailRemovedOut
 	if err != nil {
 		return mailRemovedOut{}, err
 	}
-	return mailRemovedOut{Deleted: true, ID: in.ID, Subject: a.Subject,
+	return mailRemovedOut{MovedToTrash: true, ID: in.ID, Subject: a.Subject,
 		Note: "moved to " + a.Mailbox + "; it can be moved back, and it has a new id there"}, nil
 }

@@ -64,11 +64,11 @@ type noteIDIn struct {
 	ID string `json:"id" jsonschema:"the note's id"`
 }
 
-type noteDeleteIn struct {
+type noteTrashIn struct {
 	ID string `json:"id" jsonschema:"the note's id"`
 }
 
-func (in noteDeleteIn) AuditTargets() []string { return []string{in.ID} }
+func (in noteTrashIn) AuditTargets() []string { return []string{in.ID} }
 
 type noteReadOut struct {
 	noteInfo
@@ -98,14 +98,14 @@ type noteCreateOut struct{ noteInfo }
 
 func (o noteCreateOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.ID}} }
 
-type noteDeleteOut struct {
+type noteTrashOut struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Folder string `json:"folder,omitempty"`
 	Note   string `json:"note"`
 }
 
-func (o noteDeleteOut) Audit() audit.Entry {
+func (o noteTrashOut) Audit() audit.Entry {
 	return audit.Entry{ItemIDs: []string{o.ID}, Deleted: true}
 }
 
@@ -207,18 +207,18 @@ func NoteTools(n NoteStore) Register {
 		})
 
 		Destructive(ts, Tool{
-			Name: "notes_delete",
-			Description: "Delete a note. The Notes app moves it to its Recently Deleted folder, where it stays for a while before it is removed for good; " +
-				"this server cannot bring it back.",
-		}, func(ctx context.Context, in noteDeleteIn) (noteDeleteOut, error) {
+			Name: "notes_move_to_trash",
+			Description: "Move a note to the Notes app's Recently Deleted folder, where the owner can restore it in the Notes app for a while before it is removed for good. " +
+				"This server cannot restore it, and this is not a permanent delete.",
+		}, func(ctx context.Context, in noteTrashIn) (noteTrashOut, error) {
 			if err := needNoteID(in.ID); err != nil {
-				return noteDeleteOut{}, err
+				return noteTrashOut{}, err
 			}
 			d, err := n.Delete(ctx, in.ID)
 			if err != nil {
-				return noteDeleteOut{}, err
+				return noteTrashOut{}, err
 			}
-			return noteDeleteOut{ID: in.ID, Name: d.Name, Folder: d.Folder, Note: "moved to Recently Deleted in the Notes app"}, nil
+			return noteTrashOut{ID: in.ID, Name: d.Name, Folder: d.Folder, Note: "moved to Recently Deleted in the Notes app"}, nil
 		})
 	}
 }

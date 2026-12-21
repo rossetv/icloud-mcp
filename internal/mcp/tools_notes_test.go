@@ -84,7 +84,7 @@ func TestNoteToolsCarryTheRightHints(t *testing.T) {
 			t.Errorf("%s is not read-only", name)
 		}
 	}
-	for _, name := range []string{"notes_change", "notes_delete"} {
+	for _, name := range []string{"notes_change", "notes_move_to_trash"} {
 		if d := got[name].DestructiveHint; d == nil || !*d {
 			t.Errorf("%s is not marked destructive", name)
 		}
@@ -210,18 +210,18 @@ func TestNotesChangeRefusalFromTheStoreIsShownAndAudited(t *testing.T) {
 	}
 }
 
-func TestNotesDeleteNamesWhatWentToRecentlyDeleted(t *testing.T) {
+func TestNotesMoveToTrashNamesWhatWentToRecentlyDeleted(t *testing.T) {
 	a, call := noteHandler(t, &fakeNotes{})
-	r := call("notes_delete", map[string]any{"id": "n9"})
+	r := call("notes_move_to_trash", map[string]any{"id": "n9"})
 	s := string(r.StructuredContent)
 	if r.IsError || !strings.Contains(s, "Old list") || !strings.Contains(s, "Recently Deleted") || !strings.Contains(s, `"id":"n9"`) {
 		t.Fatalf("result %+v", r)
 	}
-	if e := a.all()[0]; e.Tool != "notes_delete" || !e.Deleted || e.Permanent || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n9" {
+	if e := a.all()[0]; e.Tool != "notes_move_to_trash" || !e.Deleted || e.Permanent || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n9" {
 		t.Errorf("audit %+v", e)
 	}
 	for _, tool := range listTools(t, NoteTools(&fakeNotes{})) {
-		if tool.Name == "notes_delete" && !strings.Contains(tool.Description, "Recently Deleted") {
+		if tool.Name == "notes_move_to_trash" && !strings.Contains(tool.Description, "Recently Deleted") {
 			t.Errorf("description %q", tool.Description)
 		}
 	}

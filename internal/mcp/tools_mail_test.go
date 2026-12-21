@@ -273,7 +273,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false},
 		"mail_send_new": {false, true}, "mail_send_reply": {false, true}, "mail_send_forward": {false, true},
-		"mail_send_draft": {false, true}, "mail_delete": {false, true},
+		"mail_send_draft": {false, true}, "mail_move_to_trash": {false, true},
 	}
 	got := map[string]hints{}
 	for _, tool := range listTools(t, r) {
@@ -282,7 +282,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		if strings.HasPrefix(tool.Name, "mail_send_") && !*a.OpenWorldHint {
 			t.Errorf("%s: sending is not marked open-world", tool.Name)
 		}
-		if tool.Name == "mail_delete" && !strings.Contains(tool.Description, "Trash") {
+		if tool.Name == "mail_move_to_trash" && !strings.Contains(tool.Description, "Trash") {
 			t.Errorf("%s: description does not say what is removed: %q", tool.Name, tool.Description)
 		}
 	}
@@ -494,18 +494,18 @@ func TestMailSendErrorsAreSaidInPlainWords(t *testing.T) {
 	}
 }
 
-func TestMailDeleteMovesToTrash(t *testing.T) {
+func TestMailMoveToTrash(t *testing.T) {
 	r := newMailRig(t)
 	r.app.acted = mailapp.Acted{Subject: "Old", Mailbox: "Deleted Messages"}
-	res := r.call(t, "mail_delete", map[string]any{"id": 42})
+	res := r.call(t, "mail_move_to_trash", map[string]any{"id": 42})
 	if res.IsError {
 		t.Fatal(res.text())
 	}
 	if e := r.lastAudit(t); !slices.Equal(e.ItemIDs, []string{"42"}) || !e.Deleted || e.Permanent {
-		t.Errorf("delete audit %+v", e)
+		t.Errorf("trash audit %+v", e)
 	}
-	if s := string(res.StructuredContent); !strings.Contains(s, `"permanent":false`) || !strings.Contains(s, "Deleted Messages") || !strings.Contains(s, `"id":42`) {
-		t.Errorf("delete result %s", s)
+	if s := string(res.StructuredContent); !strings.Contains(s, `"moved_to_trash":true`) || !strings.Contains(s, `"permanent":false`) || !strings.Contains(s, "Deleted Messages") || !strings.Contains(s, `"id":42`) {
+		t.Errorf("trash result %s", s)
 	}
 	if r.app.ref.ID != 42 {
 		t.Errorf("ref %+v", r.app.ref)
@@ -513,7 +513,7 @@ func TestMailDeleteMovesToTrash(t *testing.T) {
 
 }
 
-func TestMailDeleteErrorsAreSaidInPlainWords(t *testing.T) {
+func TestMailMoveToTrashErrorsAreSaidInPlainWords(t *testing.T) {
 	cases := map[error]string{
 		mailapp.ErrNoTrash:    "no Trash",
 		mailapp.ErrInTrash:    "already in Trash, so nothing was changed",
@@ -525,12 +525,12 @@ func TestMailDeleteErrorsAreSaidInPlainWords(t *testing.T) {
 	for err, want := range cases {
 		r := newMailRig(t)
 		r.app.err = err
-		res := r.call(t, "mail_delete", map[string]any{"id": 1})
+		res := r.call(t, "mail_move_to_trash", map[string]any{"id": 1})
 		if !res.IsError || !strings.Contains(res.text(), want) {
 			t.Errorf("%v: got %q, want it to say %q", err, res.text(), want)
 		}
 		if e := r.lastAudit(t); e.Deleted || !slices.Equal(e.ItemIDs, []string{"1"}) || e.Outcome != audit.OutcomeRefused && e.Outcome != audit.OutcomeError {
-			t.Errorf("%v: failed delete audited as %+v", err, e)
+			t.Errorf("%v: failed move audited as %+v", err, e)
 		}
 	}
 }
@@ -763,10 +763,10 @@ func TestMailFailedDestructiveCallsStillRecordTheirTarget(t *testing.T) {
 	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
 	r.app.err = mailapp.ErrSendUnknown
 	for tool, args := range map[string]map[string]any{
-		"mail_send_draft":   {"id": 5},
-		"mail_send_reply":   {"id": 5, "body": "x"},
-		"mail_send_forward": {"id": 5, "to": []string{"a@example.org"}},
-		"mail_delete":       {"id": 5},
+		"mail_send_draft":    {"id": 5},
+		"mail_send_reply":    {"id": 5, "body": "x"},
+		"mail_send_forward":  {"id": 5, "to": []string{"a@example.org"}},
+		"mail_move_to_trash": {"id": 5},
 	} {
 		if res := r.call(t, tool, args); !res.IsError {
 			t.Fatalf("%s: no error", tool)

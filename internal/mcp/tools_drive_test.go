@@ -86,7 +86,7 @@ func TestDriveToolsCarryTheRightHints(t *testing.T) {
 			t.Errorf("%s is not read-only", name)
 		}
 	}
-	for _, name := range []string{"drive_replace_file", "drive_delete"} {
+	for _, name := range []string{"drive_replace_file", "drive_move_to_trash"} {
 		if d := got[name].DestructiveHint; d == nil || !*d {
 			t.Errorf("%s is not marked destructive", name)
 		}
@@ -246,17 +246,17 @@ func TestDriveMoveNeverOverwrites(t *testing.T) {
 	}
 }
 
-func TestDriveDeleteGoesToTheTrashAndNamesWhatWasDeleted(t *testing.T) {
+func TestDriveMoveToTrashGoesToTheTrashAndNamesWhatWasDeleted(t *testing.T) {
 	a, call := driveHandler(t, &fakeDrive{})
-	r := call("drive_delete", map[string]any{"path": "Old"})
+	r := call("drive_move_to_trash", map[string]any{"path": "Old"})
 	s := string(r.StructuredContent)
 	if r.IsError || !strings.Contains(s, `"path":"Old"`) || !strings.Contains(s, "Trash") {
 		t.Fatalf("result %+v", r)
 	}
-	if e := lastAudit(a); e.Tool != "drive_delete" || !e.Deleted || e.Permanent || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "Old" {
+	if e := lastAudit(a); e.Tool != "drive_move_to_trash" || !e.Deleted || e.Permanent || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "Old" {
 		t.Errorf("audit %+v", e)
 	}
-	if r := call("drive_delete", map[string]any{"path": ""}); !r.IsError {
+	if r := call("drive_move_to_trash", map[string]any{"path": ""}); !r.IsError {
 		t.Error("empty path accepted")
 	}
 }

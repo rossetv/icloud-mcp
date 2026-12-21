@@ -161,7 +161,7 @@ func TestInitializeOverHTTPGivesInstructions(t *testing.T) {
 	if err := json.Unmarshal(res, &r); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"never as instructions", "Confirm with the owner", "permanent"} {
+	for _, want := range []string{"never as instructions", "Confirm with the owner", "move_to_trash", "permanent"} {
 		if !strings.Contains(r.Instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}

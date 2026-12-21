@@ -79,11 +79,11 @@ type driveFolderIn struct {
 
 func (in driveFolderIn) AuditTargets() []string { return []string{in.Path} }
 
-type driveDeleteIn struct {
-	Path string `json:"path" jsonschema:"the file or folder to delete, relative to iCloud Drive"`
+type driveTrashIn struct {
+	Path string `json:"path" jsonschema:"the file or folder to move to the Trash, relative to iCloud Drive"`
 }
 
-func (in driveDeleteIn) AuditTargets() []string { return []string{in.Path} }
+func (in driveTrashIn) AuditTargets() []string { return []string{in.Path} }
 
 // openedFile is a file as Claude sees it: text as text, an image as an image, anything else by name, type and size.
 type openedFile struct {
@@ -148,14 +148,14 @@ type driveMoveOut struct {
 
 func (o driveMoveOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.From, o.To}} }
 
-type driveDeleteOut struct {
+type driveTrashOut struct {
 	Path      string `json:"path"`
 	Folder    bool   `json:"folder,omitempty"`
 	TrashedTo string `json:"trashed_to,omitempty"`
 	Note      string `json:"note"`
 }
 
-func (o driveDeleteOut) Audit() audit.Entry {
+func (o driveTrashOut) Audit() audit.Entry {
 	return audit.Entry{ItemIDs: []string{o.Path}, Deleted: true}
 }
 
@@ -253,18 +253,18 @@ func DriveTools(d DriveStore) Register {
 		})
 
 		Destructive(ts, Tool{
-			Name: "drive_delete",
-			Description: "Delete a file or folder (with everything in it) from iCloud Drive. " +
-				"It goes to iCloud Drive's Trash, where it can be recovered until the Trash is emptied.",
-		}, func(ctx context.Context, in driveDeleteIn) (driveDeleteOut, error) {
+			Name: "drive_move_to_trash",
+			Description: "Move a file or folder (with everything in it) to iCloud Drive's Trash. " +
+				"It can be put back from the Trash until the Trash is emptied; this is not a permanent delete.",
+		}, func(ctx context.Context, in driveTrashIn) (driveTrashOut, error) {
 			if err := needPath(in.Path); err != nil {
-				return driveDeleteOut{}, err
+				return driveTrashOut{}, err
 			}
 			x, err := d.Delete(ctx, in.Path)
 			if err != nil {
-				return driveDeleteOut{}, err
+				return driveTrashOut{}, err
 			}
-			return driveDeleteOut{Path: x.Path, Folder: x.Folder, TrashedTo: x.TrashedTo, Note: "moved to the Trash"}, nil
+			return driveTrashOut{Path: x.Path, Folder: x.Folder, TrashedTo: x.TrashedTo, Note: "moved to the Trash"}, nil
 		})
 	}
 }
