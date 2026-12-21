@@ -582,6 +582,19 @@ run install.sh "${install_args[@]}"
 called '^launchctl kickstart ' && fail "link at the app path: the service was started through the link"
 called "^launchctl bootstrap gui/4242 $agent\$" && fail "link at the app path: the agent was started through the link"
 
+# --- a failure before the install wrote its own agent plist leaves the user's plist alone, even when a global one is in place.
+fresh
+old_app
+old_agent_plist
+plutil -insert Comment -string "mine" "$agent"
+cp "$agent" "$T/agent.before"
+cp "$agent" "$mac/Library/LaunchAgents/$label.plist"
+mkdir -p "$T/target/Contents"
+touch "$T/ctl/link-app"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "link at the app path, global plist: exit $status, not 4: $out"
+cmp -s "$agent" "$T/agent.before" || fail "link at the app path, global plist: the user's own agent plist was removed or changed"
+
 # --- a failed first install takes away what it added, and says nothing changed (exit 1).
 fresh
 touch "$T/ctl/agent-down"

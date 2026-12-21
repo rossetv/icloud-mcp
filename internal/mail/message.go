@@ -425,6 +425,10 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		// sync gives unread mail new row ids and old dates, and that is delivered.
 		// A read message moved within a day may be reported again.
 		floor = pos.Time
+		// A time ahead of now (stored by a clock that later stepped back) would start the window in the future.
+		if now := s.now(); floor.After(now) {
+			floor = now
+		}
 		if !floor.IsZero() {
 			since = floor.Add(-newSinceAge).Unix()
 		}
