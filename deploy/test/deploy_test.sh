@@ -299,11 +299,12 @@ mkdir -p "$app/Contents"
 echo old >"$app/Contents/marker"
 echo forever >"$T/ctl/lingers"
 run install.sh "${install_args[@]}"
-[ "$status" = 3 ] || fail "service that never ends: exit $status, not 3: $out"
+[ "$status" = 5 ] || fail "service that never ends: exit $status, not 5: $out"
 [ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "service that never ends: the old app was replaced"
 called '^launchctl bootstrap gui/' || fail "service that never ends: the old agent was not started again"
 case "$out" in *"did not stop"*) ;; *) fail "service that never ends: no plain message: $out" ;; esac
-case "$out" in *"is back and running"*) ;; *) fail "service that never ends: not said the old app is back: $out" ;; esac
+case "$out" in *"nothing changed"*) ;; *) fail "service that never ends: not said nothing changed: $out" ;; esac
+[ ! -e "$config_dir/previous" ] || fail "service that never ends: the app was set aside"
 
 # --- a wrong digest stops before anything changes.
 fresh
@@ -456,6 +457,40 @@ touch "$T/ctl/agent-down"
 run install.sh "${install_args[@]}"
 [ "$status" = 3 ] || fail "plist rollback: exit $status, not 3: $out"
 [ "$(plutil -extract Marker raw -o - "$agent" 2>/dev/null)" = old-agent ] || fail "plist rollback: the old agent plist was not restored"
+
+# --- an old agent plist that was the global one stays, and the rollback starts it.
+fresh
+old_app
+global="$mac/Library/LaunchAgents/$label.plist"
+plutil -create xml1 "$global"
+plutil -insert Label -string "$label" "$global"
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "global plist rollback: exit $status, not 3: $out"
+[ -f "$global" ] || fail "global plist rollback: the global plist is gone"
+[ ! -e "$agent" ] || fail "global plist rollback: the new per-user plist was left"
+called "^launchctl bootstrap gui/4242 $global\$" || fail "global plist rollback: the old agent was not started from the global plist"
+
+# --- a plist path the owner made a FIFO or a link is never read or written as root's convenience: no hang, no copy.
+run_bounded() { # runs install.sh, ends it after 20 seconds
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 20; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"
+	status=$?
+}
+fresh
+old_app
+mkdir -p "$(dirname "$agent")"
+mkfifo "$agent"
+run_bounded "${install_args[@]}"
+[ "$status" = 3 ] || fail "FIFO at the plist path: exit $status, not 3 (hang?): $out"
+[ -p "$agent" ] || fail "FIFO at the plist path: the FIFO was replaced"
+fresh
+old_app
+mkdir -p "$(dirname "$agent")"
+echo secret >"$T/target"
+ln -s "$T/target" "$agent"
+run_bounded "${install_args[@]}"
+[ "$status" = 3 ] || fail "link at the plist path: exit $status, not 3: $out"
+[ -L "$agent" ] && [ "$(cat "$T/target")" = secret ] || fail "link at the plist path: the link was replaced or followed"
 
 # --- an old app that does not stay up after the rollback is reported as down.
 fresh

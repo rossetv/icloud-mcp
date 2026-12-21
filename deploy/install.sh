@@ -41,7 +41,8 @@ root can write; its one line is the keychain's password. The keychain name must 
 
 exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
 3 failed after the service was stopped, the old app is back and running;
-4 failed after the service was stopped and the old app could not be put back: the service is down
+4 failed after the service was stopped and the old app could not be put back: the service is down;
+5 the old app did not stop in time; it was started again and nothing changed (safe to retry later)
 EOF
 	exit 2
 }
@@ -58,7 +59,23 @@ wait_unloaded() {
 		launchctl print "gui/$uid/$label" >/dev/null 2>&1 || return 0
 		sleep 1
 	done
+	slow_stop=1
 	die "the old service did not stop within 30 seconds: run the install again"
+}
+
+# The owner's files are read and written as the owner, and only when they are plain files: a link
+# to /dev/zero or a FIFO there would fill the disk or hang the install while it holds the lock.
+# owner_read: the file's bytes, at most 1 MiB; fails on anything else.
+owner_read() { # path
+	# shellcheck disable=SC2016 # the inner shell expands its arguments
+	sudo -u "#$uid" /bin/sh -c '[ -f "$1" ] && [ ! -L "$1" ] && /usr/bin/head -c 1048577 "$1"' sh "$1"
+}
+# owner_write: the file's content comes on stdin; refuses a target that is not a plain file.
+owner_write() { # folder, path
+	# shellcheck disable=SC2016 # the inner shell expands its arguments
+	sudo -u "#$uid" /bin/sh -c 'umask 022 && /bin/mkdir -p "$1" &&
+		{ { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -f "$2" ] && [ ! -L "$2" ]; }; } &&
+		/bin/rm -f "$2" && /bin/cat >"$2"' sh "$1" "$2"
 }
 
 rotate_label="" rotate_plist=""
@@ -195,22 +212,30 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status=""
+stopped=0 final_status="" slow_stop=0
 rollback() {
 	local ok=1 agents_plist="$home/Library/LaunchAgents/$label.plist"
-	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
-	if [ -e "$aside/$app_name" ]; then
-		rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+	local global="$prefix/Library/LaunchAgents/$label.plist"
+	if [ "$slow_stop" = 1 ]; then
+		# Nothing was changed: the old app and its plist are as they were.
+		launchctl bootstrap "gui/$uid" "$agents_plist" 2>/dev/null || true
+	else
+		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+		if [ -e "$aside/$app_name" ]; then
+			rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+		fi
+		# The new install overwrote the user's agent plist: put the old one back, written as the user.
+		if [ "$ok" = 1 ] && [ -f "$aside/agent.plist" ]; then
+			owner_write "$home/Library/LaunchAgents" "$agents_plist" <"$aside/agent.plist" || ok=0
+		elif [ "$ok" = 1 ] && [ -f "$global" ] && [ ! -L "$global" ]; then
+			# The old agent was the global one, still in place: drop the new per-user plist.
+			sudo -u "#$uid" /bin/rm -f "$agents_plist" || ok=0
+		fi
+		[ -e "$agents_plist" ] || agents_plist="$global"
+		[ "$ok" = 1 ] && launchctl bootstrap "gui/$uid" "$agents_plist" || ok=0
 	fi
-	# The new install overwrote the user's agent plist: put the old one back, written as the user.
-	if [ "$ok" = 1 ] && [ -f "$aside/agent.plist" ]; then
-		# shellcheck disable=SC2016,SC2024 # the inner shell expands its arguments; root reads, the user writes
-		sudo -u "#$uid" /bin/sh -c 'umask 022 && /bin/rm -f "$1" && /bin/cat >"$1"' \
-			sh "$agents_plist" <"$aside/agent.plist" || ok=0
-	fi
-	[ -e "$agents_plist" ] || agents_plist="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$ok" = 1 ]; then
-		launchctl bootstrap "gui/$uid" "$agents_plist" && launchctl kickstart -k "gui/$uid/$label" || ok=0
+		launchctl kickstart -k "gui/$uid/$label" || ok=0
 	fi
 	if [ "$ok" = 1 ]; then
 		sleep 10
@@ -219,7 +244,10 @@ rollback() {
 		*) ok=0 ;;
 		esac
 	fi
-	if [ "$ok" = 1 ]; then
+	if [ "$ok" = 1 ] && [ "$slow_stop" = 1 ]; then
+		echo "install.sh: the old app did not stop in time; it was started again and nothing changed" >&2
+		final_status=5
+	elif [ "$ok" = 1 ]; then
 		rm -rf "$aside"
 		echo "install.sh: the install failed; the old app is back and running" >&2
 		final_status=3
@@ -434,8 +462,10 @@ install_release() {
 		mv "$work/agent.plist.old" "$aside/agent.plist"
 	else
 		# shellcheck disable=SC2024 # root writes the copy, the user reads the original
-		sudo -u "#$uid" /bin/cat "$home/Library/LaunchAgents/$label.plist" >"$aside/agent.plist" 2>/dev/null ||
-			rm -f "$aside/agent.plist"
+		owner_read "$home/Library/LaunchAgents/$label.plist" >"$aside/agent.plist" 2>/dev/null || : >"$aside/no-plist"
+		if [ -e "$aside/no-plist" ] || [ "$(wc -c <"$aside/agent.plist")" -gt 1048576 ]; then
+			rm -f "$aside/agent.plist" "$aside/no-plist"
+		fi
 	fi
 	if [ -e "$app" ]; then
 		mv -h "$app" "$aside/$app_name"
@@ -475,9 +505,8 @@ install_release() {
 	plutil -replace Label -string "$label" "$work/agent.plist"
 	plutil -lint -s "$work/agent.plist"
 	local agents="$home/Library/LaunchAgents"
-	# shellcheck disable=SC2016,SC2024 # the inner shell expands its arguments; root reads, the user writes
-	sudo -u "#$uid" /bin/sh -c 'umask 022 && /bin/mkdir -p "$1" && /bin/rm -f "$2" && /bin/cat >"$2"' \
-		sh "$agents" "$agents/$label.plist" <"$work/agent.plist"
+	owner_write "$agents" "$agents/$label.plist" <"$work/agent.plist" ||
+		die "$agents/$label.plist is not a plain file: remove it and run the install again"
 	launchctl bootstrap "gui/$uid" "$agents/$label.plist"
 	launchctl kickstart -k "gui/$uid/$label"
 

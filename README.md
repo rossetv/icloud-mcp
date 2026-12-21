@@ -94,6 +94,7 @@ it is rolled back too. Exit codes, for a caller that sends alerts:
 | 0 | Installed and running. |
 | 1 | Failed before the running app was touched. Nothing changed. |
 | 3 | Failed after the stop. The old app was restored and is running. |
+| 5 | The old app did not stop in time. It was started again and nothing changed: safe to retry later. |
 | 4 | Failed after the stop and the old app could not be restored. The service is down: alert at once. |
 
 ### Settings
