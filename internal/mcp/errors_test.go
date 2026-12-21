@@ -34,6 +34,7 @@ var sentinelWords = map[string]map[error]string{
 		mailapp.ErrNotDownloaded: "an attachment of that message is not downloaded, so nothing was saved or sent; open the message in Mail first",
 		mailapp.ErrNoTrash:       "this account has no Trash mailbox, so nothing was moved",
 		mailapp.ErrInTrash:       "already in Trash, so nothing was changed; it can be erased there, in the Mail app",
+		mailapp.ErrIsTrash:       "mail_move does not file into the Trash; to remove a message use mail_move_to_trash",
 		mailapp.ErrInMailbox:     "already in that mailbox, so nothing was changed",
 		mailapp.ErrNoMailbox:     "no such mailbox in this message's account; list the mailboxes first",
 		mailapp.ErrNoArchive:     "this account has no Archive mailbox",

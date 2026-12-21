@@ -106,6 +106,7 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 			set tgt to my findMailbox(acct, pTarget)
 			if tgt is missing value then error "mailbox not found" number 9002
 			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
+			my refuseTrash(m, my pathOf(tgt))
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -113,6 +114,17 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 		return d
 	end timeout
 end moveMessage
+
+-- Filing into the Trash is for deleteMessage, whatever language the account names it in.
+-- An account with no Trash has nothing to compare with.
+on refuseTrash(m, pTargetPath)
+	try
+		set p to my pathOf(my trashOf(m))
+	on error
+		return
+	end try
+	my refuseSame(pTargetPath, p, 9010)
+end refuseTrash
 
 on archiveMessage(pId, pAcct, pBox)
 	with timeout of 120 seconds

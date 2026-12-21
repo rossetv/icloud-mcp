@@ -927,12 +927,12 @@ func TestMailForwardAttachesTheFilesGiven(t *testing.T) {
 func TestMailMoveRefusesTrashByRoleButFilesIntoJunk(t *testing.T) {
 	r := newMailRig(t)
 	r.store.boxes = []mail.Mailbox{
-		{ID: 1, Name: "Papierkorb", Role: mail.RoleTrash},
+		{ID: 1, Name: "Papierkorb", Role: mail.RoleOther}, // the store knows only English trash names
 		{ID: 2, Name: "[Gmail]/Bin", Role: mail.RoleTrash},
 		{ID: 3, Name: "[Gmail]/Spam", Role: mail.RoleJunk},
 		{ID: 4, Name: "Receipts", Role: mail.RoleOther},
 	}
-	for _, name := range []string{"Trash", "deleted messages", "Deleted Items", "Bin", "[Gmail]/Bin", "Other/Bin", "Papierkorb", " trash "} {
+	for _, name := range []string{"Trash", "deleted messages", "Deleted Items", "Bin", "[Gmail]/Bin", "Other/Bin", " trash "} {
 		res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name})
 		if !res.IsError || !strings.Contains(res.text(), "mail_move_to_trash") {
 			t.Errorf("%s: %+v", name, res)
@@ -941,10 +941,20 @@ func TestMailMoveRefusesTrashByRoleButFilesIntoJunk(t *testing.T) {
 	if len(r.app.calls) != 0 {
 		t.Errorf("Mail was called: %v", r.app.calls)
 	}
-	for _, name := range []string{"Junk", "[Gmail]/Spam", "Receipts"} {
+	// A localised Trash gets through here and is refused by the Mail script.
+	for _, name := range []string{"Junk", "[Gmail]/Spam", "Receipts", "Papierkorb"} {
 		if res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name}); res.IsError {
 			t.Errorf("%s: %s", name, res.text())
 		}
+	}
+}
+
+func TestMailMoveToALocalisedTrashSaysToUseTheTrashTool(t *testing.T) {
+	r := newMailRig(t)
+	r.app.err = mailapp.ErrIsTrash
+	res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": "Papierkorb"})
+	if !res.IsError || !strings.Contains(res.text(), "mail_move_to_trash") {
+		t.Errorf("%+v", res)
 	}
 }
 

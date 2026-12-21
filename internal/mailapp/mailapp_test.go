@@ -239,6 +239,8 @@ func TestMessageAlreadyWhereItGoesIsLeftAlone(t *testing.T) {
 		}
 	}
 	inOrder(t, "toTrash", "my refuseSame(item 3 of d, p, 9006)", "move m to tgt")
+	inOrder(t, "moveMessage", "my refuseTrash(m, my pathOf(tgt))", "move m to tgt")
+	inOrder(t, "refuseTrash", "my pathOf(my trashOf(m))", "my refuseSame(pTargetPath, p, 9010)")
 	for _, h := range []string{"moveMessage", "archiveMessage"} {
 		inOrder(t, h, "my refuseSame(item 3 of d, my pathOf(tgt), 9007)", "move m to tgt")
 	}
@@ -274,7 +276,7 @@ func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
-	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox,
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox, errIsTrash: ErrIsTrash,
 		errNotDraft: ErrNotDraft, errNoContent: ErrNotDownloaded} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {

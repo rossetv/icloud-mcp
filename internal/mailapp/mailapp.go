@@ -96,6 +96,7 @@ const (
 	errInTarget  = 9007
 	errNotDraft  = 9008
 	errNoContent = 9009
+	errIsTrash   = 9010
 )
 
 var (
@@ -108,6 +109,7 @@ var (
 	ErrInTrash     = errors.New("already in Trash")
 	ErrInMailbox   = errors.New("already in that mailbox")
 	ErrNoTrash     = errors.New("this account has no trash mailbox")
+	ErrIsTrash     = errors.New("that mailbox is the Trash")
 	ErrNotDraft    = errors.New("that message is not a draft")
 	// ErrNotDownloaded means an attachment is not on this Mac, so nothing was made or sent.
 	ErrNotDownloaded = errors.New("an attachment is not downloaded")
@@ -143,6 +145,8 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrNotDraft
 		case errNoContent:
 			return nil, ErrNotDownloaded
+		case errIsTrash:
+			return nil, ErrIsTrash
 		}
 	}
 	return v, err
