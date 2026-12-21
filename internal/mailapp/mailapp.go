@@ -45,7 +45,7 @@ type Ref struct {
 }
 
 // Acted says what a changing call acted on. ID is 0 when the message's id is
-// not known: it was sent, erased or moved (Mail gives a moved message a new id),
+// not known: it was sent or moved (Mail gives a moved message a new id),
 // or a saved draft could not be told apart from others with its subject.
 type Acted struct {
 	ID      int64
@@ -89,7 +89,7 @@ const (
 	errNoArchive = 9003
 	errSendFail  = 9004
 	errNoTrash   = 9005
-	errNoMsgID   = 9006
+	errInTrash   = 9006
 )
 
 var (
@@ -99,9 +99,8 @@ var (
 	ErrNoMailbox   = errors.New("mailbox not found")
 	ErrNoArchive   = errors.New("this account has no archive mailbox")
 	ErrSendFailed  = errors.New("mail could not send it")
-	ErrNotErased   = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
+	ErrInTrash     = errors.New("already in Trash")
 	ErrNoTrash     = errors.New("this account has no trash mailbox")
-	ErrNoMsgID     = errors.New("this message has no Message-ID, so it cannot be erased safely")
 	// ErrNotSent means the send never began, so nothing was sent.
 	ErrNotSent = errors.New("not sent: Mail was busy; try again")
 	// ErrSendUnknown means the call ended before Mail answered, after the send may have begun.
@@ -109,10 +108,10 @@ var (
 )
 
 func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, error) {
+	v, err := m.run.Call(ctx, handler, args...)
 	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, osa.ErrNotStarted) {
 		return nil, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Mail"}, err)
 	}
-	v, err := m.run.Call(ctx, handler, args...)
 	var oe *osa.Error
 	if errors.As(err, &oe) && oe.Kind == osa.KindScript {
 		switch oe.Number {
@@ -126,8 +125,8 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrSendFailed
 		case errNoTrash:
 			return nil, ErrNoTrash
-		case errNoMsgID:
-			return nil, ErrNoMsgID
+		case errInTrash:
+			return nil, ErrInTrash
 		}
 	}
 	return v, err
@@ -235,7 +234,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 	return acted(v, err)
 }
 
-// SendDraft sends a draft as a new message, then erases the draft. The result's
+// SendDraft sends a draft as a new message, then moves the draft to Trash. The result's
 // Mailbox is empty. ErrDraftKept means it was sent, ErrSendUnknown that it may
 // have been; any other error means nothing was sent.
 func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {
@@ -249,14 +248,14 @@ func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {
 	if err != nil {
 		return a, err
 	}
-	if !erased(v) {
+	if !trashed(v) {
 		return a, ErrDraftKept
 	}
 	return a, nil
 }
 
-// ErrDraftKept means the message was sent but the draft could not be erased.
-var ErrDraftKept = errors.New("sent, but the draft is still in Trash or Drafts")
+// ErrDraftKept means the message was sent but the draft could not be moved to Trash.
+var ErrDraftKept = errors.New("sent, but the draft is still in Drafts")
 
 // SetRead marks a message read or unread.
 func (m *Mailer) SetRead(ctx context.Context, ref Ref, read bool) (Acted, error) {
@@ -285,23 +284,11 @@ func (m *Mailer) Archive(ctx context.Context, ref Ref) (Acted, error) {
 	return acted(v, err)
 }
 
-// Delete moves a message to its account's Trash.
+// Delete moves a message to its account's Trash. One already there is left
+// alone, with ErrInTrash.
 func (m *Mailer) Delete(ctx context.Context, ref Ref) (Acted, error) {
 	v, err := m.call(ctx, "deleteMessage", ref.ID, ref.Account, ref.Mailbox)
 	return acted(v, err)
-}
-
-// Erase removes a message permanently and checks that it is gone.
-func (m *Mailer) Erase(ctx context.Context, ref Ref) (Acted, error) {
-	v, err := m.call(ctx, "eraseMessage", ref.ID, ref.Account, ref.Mailbox)
-	a, err := acted(v, err)
-	if err != nil {
-		return a, err
-	}
-	if !erased(v) {
-		return a, ErrNotErased
-	}
-	return a, nil
 }
 
 func (d Draft) addresses() (from string, to, cc, bcc []string, err error) {
@@ -365,7 +352,7 @@ func stringList(v any) []string {
 	return out
 }
 
-func erased(v any) bool {
+func trashed(v any) bool {
 	l, _ := v.([]any)
 	if len(l) < 5 {
 		return false

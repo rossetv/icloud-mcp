@@ -78,7 +78,7 @@ func row(id int64) []any { return []any{id, "Subject", "Drafts", "Example"} }
 func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	// A handler missing from the script would only fail against a real Mail app.
 	for _, h := range []string{"listAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
-		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage", "eraseMessage"} {
+		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage"} {
 		if !strings.Contains(source, "on "+h+"(") {
 			t.Errorf("handler %s is not in the script", h)
 		}
@@ -186,21 +186,39 @@ func TestSendDraftReportsAKeptDraft(t *testing.T) {
 	}
 }
 
-func TestEraseNeverClaimsSuccessWhenMessageSurvives(t *testing.T) {
-	f := &fake{ret: []any{int64(5), "S", "Deleted Messages", "Example", false}}
-	if _, err := New(f).Erase(context.Background(), Ref{ID: 5}); !errors.Is(err, ErrNotErased) {
+func TestScriptNeverDeletesInPlace(t *testing.T) {
+	// Setting a message's deleted status makes Mail abort, and mail must never be erased; only moves will do.
+	code := regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(source, "")
+	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(code); m != "" {
+		t.Errorf("the script uses %q", m)
+	}
+}
+
+func TestMessageAlreadyInTrashIsLeftAlone(t *testing.T) {
+	_, body, _ := strings.Cut(source, "on toTrash(m)")
+	body, _, _ = strings.Cut(body, "end toTrash")
+	check, move := strings.Index(body, "if item 3 of d is p then error"), strings.Index(body, "move m to")
+	if check < 0 || move < check {
+		t.Error("toTrash moves a message without checking where it is")
+	}
+}
+
+func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
+	f := &fake{err: context.DeadlineExceeded}
+	_, err := New(f).SetRead(context.Background(), Ref{ID: 1}, true)
+	var oe *osa.Error
+	if !errors.As(err, &oe) || oe.Kind != osa.KindTimeout || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err=%v", err)
 	}
-	f.ret = []any{int64(5), "S", "Deleted Messages", "Example", true}
-	a, err := New(f).Erase(context.Background(), Ref{ID: 5})
-	if err != nil || a.Mailbox != "Deleted Messages" {
-		t.Errorf("%+v %v", a, err)
+	f.err = fmt.Errorf("%w: %w", osa.ErrNotStarted, context.DeadlineExceeded)
+	if _, err := New(f).SetRead(context.Background(), Ref{ID: 1}, true); errors.As(err, &oe) && oe.Kind == osa.KindTimeout && !errors.Is(err, osa.ErrNotStarted) {
+		t.Errorf("a call that never started is called a timeout: %v", err)
 	}
 }
 
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
-	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errNoMsgID: ErrNoMsgID} {
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
 			t.Errorf("%d: %v", num, err)

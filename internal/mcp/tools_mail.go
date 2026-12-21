@@ -49,7 +49,6 @@ type MailApp interface {
 	Move(ctx context.Context, ref mailapp.Ref, mailbox string) (mailapp.Acted, error)
 	Archive(ctx context.Context, ref mailapp.Ref) (mailapp.Acted, error)
 	Delete(ctx context.Context, ref mailapp.Ref) (mailapp.Acted, error)
-	Erase(ctx context.Context, ref mailapp.Ref) (mailapp.Acted, error)
 	AfterCall(ctx context.Context, cleanup func())
 }
 
@@ -78,14 +77,13 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 		Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. A sent message cannot be recalled. Confirm the message and recipients with the owner first."}, m.sendNew)
 		Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled. Confirm the text and recipients with the owner first."}, m.sendReply)
 		Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given. A sent message cannot be recalled. Confirm the recipients with the owner first."}, m.sendForward)
-		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then permanently remove the draft from Drafts. A sent message cannot be recalled. Confirm with the owner first."}, m.sendDraft)
+		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. A sent message cannot be recalled. Confirm with the owner first."}, m.sendDraft)
 
 		Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
 		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account. Mail gives it a new id, so search again to find it."}, m.move)
 		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox. Mail gives it a new id, so search again to find it."}, m.archive)
-		Destructive(ts, Tool{Name: "mail_delete", OpenWorld: true, Description: "Delete a message by moving it to the account's Trash. It stays there and can be moved back; it is not permanent."}, m.delete)
-		Destructive(ts, Tool{Name: "mail_erase", OpenWorld: true, Description: "PERMANENTLY erase a message: it is moved to Trash and then removed from it, and cannot be recovered. Confirm with the owner first."}, m.erase)
+		Destructive(ts, Tool{Name: "mail_delete", OpenWorld: true, Description: "Delete a message or a draft by moving it to its account's Trash. It stays there and can be moved back; it is not permanent. Nothing here erases mail permanently: that is done in the Mail app."}, m.delete)
 	}
 }
 
@@ -93,9 +91,8 @@ var mailErrors = []plainError{
 	{mailapp.ErrSendUnknown, "the send was cut short: it may have been sent; check Sent before trying again"},
 	{mailapp.ErrNotSent, "not sent: Mail was busy; try again"},
 	{mailapp.ErrSendFailed, "Mail could not send it; check Sent before trying again"},
-	{mailapp.ErrNoMsgID, "this message has no Message-ID, so it cannot be erased safely; delete it to Trash instead"},
 	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was deleted"},
-	{mailapp.ErrNotErased, "Mail did not erase it; it is still in Trash"},
+	{mailapp.ErrInTrash, "already in Trash, so nothing was changed; it can be erased there, in the Mail app"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
 	{mailapp.ErrNotFound, "message not found: it may have been moved or deleted; search again"},
@@ -554,7 +551,7 @@ type mailSentOut struct {
 func (o mailSentOut) Audit() audit.Entry {
 	e := audit.Entry{ItemIDs: mailIds(o.draftID), Recipients: o.Recipients}
 	if o.DraftRemoved != nil && *o.DraftRemoved {
-		e.Deleted, e.Permanent = true, true
+		e.Deleted = true
 	}
 	return e
 }
@@ -747,8 +744,9 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 	}
 	out := mailSent(a, n)
 	out.draftID, out.DraftRemoved = in.ID, &removed
+	out.Note = "the draft is in Trash"
 	if !removed {
-		out.Note = "sent, but the draft is still in Drafts or Trash; remove it yourself if it is not wanted"
+		out.Note = "sent, but the draft is still in Drafts; remove it yourself if it is not wanted"
 	}
 	return out, nil
 }
@@ -843,17 +841,4 @@ func (m *mailTools) delete(ctx context.Context, in mailTargetIn) (mailRemovedOut
 	}
 	return mailRemovedOut{Deleted: true, ID: in.ID, Subject: a.Subject,
 		Note: "moved to " + a.Mailbox + "; it can be moved back, and it has a new id there"}, nil
-}
-
-func (m *mailTools) erase(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
-	r, err := mailRef(in.ID)
-	if err != nil {
-		return mailRemovedOut{}, err
-	}
-	a, err := m.app.Erase(ctx, r)
-	if err != nil {
-		return mailRemovedOut{}, err
-	}
-	return mailRemovedOut{Deleted: true, Permanent: true, ID: in.ID, Subject: a.Subject,
-		Note: "erased permanently; it cannot be recovered"}, nil
 }

@@ -195,10 +195,6 @@ func (f *fakeMailApp) Delete(_ context.Context, r mailapp.Ref) (mailapp.Acted, e
 	return f.record("delete", r)
 }
 
-func (f *fakeMailApp) Erase(_ context.Context, r mailapp.Ref) (mailapp.Acted, error) {
-	return f.record("erase", r)
-}
-
 // AfterCall runs the cleanup at once, as the real one does when the call ended in time.
 func (f *fakeMailApp) AfterCall(_ context.Context, cleanup func()) {
 	f.cleanups++
@@ -276,7 +272,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false},
 		"mail_send_new": {false, true}, "mail_send_reply": {false, true}, "mail_send_forward": {false, true},
-		"mail_send_draft": {false, true}, "mail_delete": {false, true}, "mail_erase": {false, true},
+		"mail_send_draft": {false, true}, "mail_delete": {false, true},
 	}
 	got := map[string]hints{}
 	for _, tool := range listTools(t, r) {
@@ -285,7 +281,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		if strings.HasPrefix(tool.Name, "mail_send_") && !*a.OpenWorldHint {
 			t.Errorf("%s: sending is not marked open-world", tool.Name)
 		}
-		if tool.Name == "mail_delete" && !strings.Contains(tool.Description, "Trash") || tool.Name == "mail_erase" && !strings.Contains(tool.Description, "PERMANENTLY") {
+		if tool.Name == "mail_delete" && !strings.Contains(tool.Description, "Trash") {
 			t.Errorf("%s: description does not say what is removed: %q", tool.Name, tool.Description)
 		}
 	}
@@ -497,7 +493,7 @@ func TestMailSendErrorsAreSaidInPlainWords(t *testing.T) {
 	}
 }
 
-func TestMailDeleteMovesToTrashAndEraseIsPermanent(t *testing.T) {
+func TestMailDeleteMovesToTrash(t *testing.T) {
 	r := newMailRig(t)
 	r.app.acted = mailapp.Acted{Subject: "Old", Mailbox: "Deleted Messages"}
 	res := r.call(t, "mail_delete", map[string]any{"id": 42})
@@ -514,20 +510,12 @@ func TestMailDeleteMovesToTrashAndEraseIsPermanent(t *testing.T) {
 		t.Errorf("ref %+v", r.app.ref)
 	}
 
-	res = r.call(t, "mail_erase", map[string]any{"id": 42})
-	if e := r.lastAudit(t); !slices.Equal(e.ItemIDs, []string{"42"}) || !e.Deleted || !e.Permanent {
-		t.Errorf("erase audit %+v", e)
-	}
-	if s := string(res.StructuredContent); !strings.Contains(s, `"permanent":true`) {
-		t.Errorf("erase result %s", s)
-	}
 }
 
-func TestMailDeleteAndEraseErrorsAreSaidInPlainWords(t *testing.T) {
+func TestMailDeleteErrorsAreSaidInPlainWords(t *testing.T) {
 	cases := map[error]string{
-		mailapp.ErrNoMsgID:    "no Message-ID",
 		mailapp.ErrNoTrash:    "no Trash",
-		mailapp.ErrNotErased:  "still in Trash",
+		mailapp.ErrInTrash:    "already in Trash, so nothing was changed",
 		mailapp.ErrNotFound:   "not found",
 		mailapp.ErrNoMailbox:  "no such mailbox",
 		mailapp.ErrNoArchive:  "no Archive",
@@ -536,12 +524,12 @@ func TestMailDeleteAndEraseErrorsAreSaidInPlainWords(t *testing.T) {
 	for err, want := range cases {
 		r := newMailRig(t)
 		r.app.err = err
-		res := r.call(t, "mail_erase", map[string]any{"id": 1})
+		res := r.call(t, "mail_delete", map[string]any{"id": 1})
 		if !res.IsError || !strings.Contains(res.text(), want) {
 			t.Errorf("%v: got %q, want it to say %q", err, res.text(), want)
 		}
 		if e := r.lastAudit(t); e.Deleted || !slices.Equal(e.ItemIDs, []string{"1"}) || e.Outcome != audit.OutcomeRefused && e.Outcome != audit.OutcomeError {
-			t.Errorf("%v: failed erase audited as %+v", err, e)
+			t.Errorf("%v: failed delete audited as %+v", err, e)
 		}
 	}
 }
@@ -713,10 +701,10 @@ func TestMailSendDraftNamesTheDraftAndSaysWhenItIsKept(t *testing.T) {
 	if res.IsError {
 		t.Fatal(res.text())
 	}
-	if e := r.lastAudit(t); !slices.Equal(e.ItemIDs, []string{"11"}) || e.Recipients != 2 || !e.Deleted || !e.Permanent {
+	if e := r.lastAudit(t); !slices.Equal(e.ItemIDs, []string{"11"}) || e.Recipients != 2 || !e.Deleted || e.Permanent {
 		t.Errorf("audit %+v", e)
 	}
-	if !strings.Contains(string(res.StructuredContent), `"draft_removed":true`) {
+	if s := string(res.StructuredContent); !strings.Contains(s, `"draft_removed":true`) || !strings.Contains(s, "is in Trash") {
 		t.Errorf("result %s", res.StructuredContent)
 	}
 

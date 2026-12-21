@@ -13,7 +13,7 @@ whenever it is asked. Scheduling that is up to you, in Claude.
 
 | | Looks | Adds or changes | Sends, overwrites or deletes |
 |---|---|---|---|
-| Mail `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `delete` `erase` |
+| Mail `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `delete` |
 | Calendars `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `delete_event` |
 | Reminders `reminder_` | `list_lists` `find` | `create` `complete` | `update` `delete` |
 | Contacts `contact_` | `search` `read` | `create` | `update` `delete` |
@@ -22,8 +22,9 @@ whenever it is asked. Scheduling that is up to you, in Claude.
 | Messages `messages_` | `list_chats` `read` `search` `new` `read_attachment` | | `send_text` `send_file` |
 
 The right-hand column is marked destructive to Claude, so its connector settings can hold those tools back
-for your approval. `mail_erase` and the deletes in Calendars, Reminders and Contacts are permanent; Mail,
-Drive and Notes move what they delete to the Trash or Recently Deleted.
+for your approval. The deletes in Calendars, Reminders and Contacts are permanent; Mail, Drive and Notes
+move what they delete to the Trash or Recently Deleted. Nothing here erases mail for good; do that in the
+Mail app.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
 it may return only notes whose names match, marked partial.

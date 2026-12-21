@@ -69,11 +69,14 @@ on sendDraft(pId, pAcct, pBox, pDir)
 		set paths to my saveAttachments(dm, pDir)
 		set m to my buildMessage(theSender, toL, ccL, bccL, theSubject, theBody, paths)
 		set d to my finish(m, true)
-		set erased to false
+		set trashed to false
 		try
-			set erased to my eraseMsg(dm)
+			my toTrash(dm)
+			set trashed to true
+		on error number n
+			set trashed to (n is 9006)
 		end try
-		return {0, theSubject, "", "", erased}
+		return {0, theSubject, "", "", trashed}
 	end timeout
 end sendDraft
 
@@ -127,28 +130,9 @@ end archiveMessage
 
 on deleteMessage(pId, pAcct, pBox)
 	with timeout of 120 seconds
-		set m to my findMsg(pId, pAcct, pBox)
-		set d to my describe(m)
-		set tgt to my trashOf(m)
-		tell application "Mail"
-			move m to tgt
-			set item 3 of d to my pathOf(tgt)
-		end tell
-		set item 1 of d to 0
-		return d
+		return my toTrash(my findMsg(pId, pAcct, pBox))
 	end timeout
 end deleteMessage
-
-on eraseMessage(pId, pAcct, pBox)
-	with timeout of 180 seconds
-		set m to my findMsg(pId, pAcct, pBox)
-		set d to my describe(m)
-		set item 3 of d to my pathOf(my trashOf(m))
-		set erased to my eraseMsg(m)
-		set item 1 of d to 0
-		return d & {erased}
-	end timeout
-end eraseMessage
 
 -- Calls run one at a time, so this returns only once the call before it has ended.
 on settle()
@@ -268,51 +252,20 @@ on trashOf(m)
 	return b
 end trashOf
 
--- Mail gives a moved message a new id, so the copy in Trash is found as the one
--- new id with the same Message-ID; any other copy there is left alone.
-on eraseMsg(m)
-	tell application "Mail"
-		set mid to message id of m
-		if mid is missing value or mid is "" then error "no message id" number 9006
-		set tb to my trashOf(m)
-		set cur to mailbox of m
-		-- Mail object references can differ in form, so mailboxes are compared by name and account.
-		if (name of cur) is (name of tb) and (name of (account of cur)) is (name of (account of tb)) then
-			set target to id of m
-		else
-			set known to id of (messages of tb whose message id is mid)
-			move m to tb
-			set target to 0
-			repeat 20 times
-				delay 0.5
-				set fresh to {}
-				set inTrash to id of (messages of tb whose message id is mid)
-				repeat with x in inTrash
-					if known does not contain (contents of x) then set end of fresh to (contents of x)
-				end repeat
-				if (count of fresh) > 1 then return false
-				if (count of fresh) is 1 then
-					set target to item 1 of fresh
-					exit repeat
-				end if
-			end repeat
-			if target is 0 then return false
-		end if
-		repeat with attempt from 1 to 3
-			set ms to (messages of tb whose id is target)
-			if (count of ms) is 0 then return true
-			try
-				if attempt is 2 then
-					set deleted status of (item 1 of ms) to true
-				else
-					delete (item 1 of ms)
-				end if
-			end try
-			delay 1
-		end repeat
-		return ((count of (messages of tb whose id is target)) is 0)
-	end tell
-end eraseMsg
+-- Moving is the only safe way to remove mail: Mail aborts when a script sets a message's
+-- deleted status. What is already in Trash is left alone.
+on toTrash(m)
+	set d to my describe(m)
+	set tgt to my trashOf(m)
+	set p to my pathOf(tgt)
+	considering case
+		if item 3 of d is p then error "already in trash" number 9006
+	end considering
+	tell application "Mail" to move m to tgt
+	set item 1 of d to 0
+	set item 3 of d to p
+	return d
+end toTrash
 
 on buildMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts)
 	tell application "Mail"

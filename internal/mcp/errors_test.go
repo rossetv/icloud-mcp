@@ -30,9 +30,8 @@ var sentinelWords = map[string]map[error]string{
 		mailapp.ErrSendUnknown: "the send was cut short: it may have been sent; check Sent before trying again",
 		mailapp.ErrNotSent:     "not sent: Mail was busy; try again",
 		mailapp.ErrSendFailed:  "Mail could not send it; check Sent before trying again",
-		mailapp.ErrNoMsgID:     "this message has no Message-ID, so it cannot be erased safely; delete it to Trash instead",
 		mailapp.ErrNoTrash:     "this account has no Trash mailbox, so nothing was deleted",
-		mailapp.ErrNotErased:   "Mail did not erase it; it is still in Trash",
+		mailapp.ErrInTrash:     "already in Trash, so nothing was changed; it can be erased there, in the Mail app",
 		mailapp.ErrNoMailbox:   "no such mailbox in this message's account; list the mailboxes first",
 		mailapp.ErrNoArchive:   "this account has no Archive mailbox",
 		mailapp.ErrNotFound:    "message not found: it may have been moved or deleted; search again",
@@ -200,6 +199,7 @@ func TestAMissingScriptItemReachesClaudeAsNotFound(t *testing.T) {
 			t.Errorf("%d: got %q", num, got)
 		}
 	}
+}
 
 func TestATimedOutScriptCallMentionsThePermissionPrompt(t *testing.T) {
 	err := errors.Join(context.DeadlineExceeded, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Notes"}, context.DeadlineExceeded))
