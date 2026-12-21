@@ -547,6 +547,11 @@ func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 
 func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	inOrder(t, "sendDraft", "my findDraft(pId, pAcct, pBox)", "my requireOwnSender(theSender, pOwn)", "my saveAttachments(", "my buildMessage(")
+	inOrder(t, "sendDraft", "set ownSender to my requireOwnSender(theSender, pOwn)", "my buildMessage(ownSender,")
+	if strings.Contains(handlerOf(t, "sendDraft"), "my buildMessage(theSender") {
+		t.Error("sendDraft sends from the raw sender, not the address that was checked")
+	}
+	inOrder(t, "requireOwnSender", "is (contents of o) then return (contents of o)", "number 9012")
 	inOrder(t, "requireOwnSender", "extract address from pSender", "is (contents of o)", "number 9012")
 
 	f := &fake{ret: []any{int64(0), "S", "", "", true}}

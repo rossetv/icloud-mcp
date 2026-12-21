@@ -67,9 +67,9 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 				set end of bccL to address of r
 			end repeat
 		end tell
-		my requireOwnSender(theSender, pOwn)
+		set ownSender to my requireOwnSender(theSender, pOwn)
 		set paths to my saveAttachments(dm, pDir)
-		set m to my buildMessage(theSender, toL, ccL, bccL, theSubject, theBody, paths)
+		set m to my buildMessage(ownSender, toL, ccL, bccL, theSubject, theBody, paths)
 		set d to my finish(m, true)
 		set trashed to false
 		try
@@ -83,11 +83,12 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 end sendDraft
 
 -- A draft is sent with its own sender, so that sender must be one of Mail's addresses.
+-- Returns the matching address as Mail lists it, which is what the message is sent from.
 on requireOwnSender(pSender, pOwn)
 	tell application "Mail" to set a to extract address from pSender
 	ignoring case
 		repeat with o in pOwn
-			if a is not "" and a is (contents of o) then return
+			if a is not "" and a is (contents of o) then return (contents of o)
 		end repeat
 	end ignoring
 	error "sender is not one of Mail's addresses" number 9012
