@@ -239,7 +239,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 	if o.Send && len(to) == 0 {
 		return Acted{}, ErrNoRecipient
 	}
-	dir, err := os.MkdirTemp("", "mailapp")
+	dir, err := os.MkdirTemp("", tempPrefix)
 	if err != nil {
 		return Acted{}, err
 	}
@@ -253,7 +253,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 // Mailbox is empty. ErrDraftKept means it was sent, ErrSendUnknown that it may
 // have been; any other error means nothing was sent.
 func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {
-	dir, err := os.MkdirTemp("", "mailapp")
+	dir, err := os.MkdirTemp("", tempPrefix)
 	if err != nil {
 		return Acted{}, err
 	}

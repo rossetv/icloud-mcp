@@ -78,7 +78,7 @@ func main() {
 	osa.RunMain(func() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := serve(ctx, cmd.configPath, log); err != nil {
+		if err := serve(ctx, cmd.configPath, nativePermissions(), log); err != nil {
 			log.Error("icloud-mcp stopped", "err", err)
 			code = 1
 		}

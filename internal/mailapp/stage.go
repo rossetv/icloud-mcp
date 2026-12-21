@@ -1,16 +1,36 @@
 package mailapp
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// tempPrefix starts the name of every temporary folder made here, so that ClearStale knows them.
+const tempPrefix = "icloud-mcp-"
+
+// ClearStale removes the temporary folders under dir that an earlier run was ended before it could
+// remove. Call it before any other call here, and only while no other copy of the program runs.
+func ClearStale(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range ents {
+		if e.IsDir() && strings.HasPrefix(e.Name(), tempPrefix) {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Stage writes data as a file called name (cleaned) in a fresh 0700 folder
 // under base and returns its path and a cleanup that removes the folder. Hand
 // cleanup to Mailer.AfterCall so the file outlives the call that attaches it.
 func Stage(base, name string, data []byte) (path string, cleanup func(), err error) {
-	dir, err := os.MkdirTemp(base, "attach")
+	dir, err := os.MkdirTemp(base, tempPrefix)
 	if err != nil {
 		return "", nil, err
 	}

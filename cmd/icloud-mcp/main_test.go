@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,8 +15,18 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
+	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/server"
 )
+
+// serve compiles its scripts on the main thread.
+func TestMain(m *testing.M) {
+	code := 0
+	osa.RunMain(func() { code = m.Run() })
+	os.Exit(code)
+}
 
 func TestParseArgs(t *testing.T) {
 	t.Parallel()
@@ -87,7 +98,7 @@ func TestListenAddr(t *testing.T) {
 
 func TestServeRefusesToStartWithoutConfig(t *testing.T) {
 	t.Parallel()
-	err := serve(t.Context(), filepath.Join(t.TempDir(), "missing.json"), slog.New(slog.DiscardHandler))
+	err := serve(t.Context(), filepath.Join(t.TempDir(), "missing.json"), permissions{}, slog.New(slog.DiscardHandler))
 	if err == nil || !strings.Contains(err.Error(), "config file") {
 		t.Fatalf("serve with no config file = %v, want a config file error", err)
 	}
@@ -175,5 +186,72 @@ func TestTemporaryFilesGoToTheContainerUnderTheSandbox(t *testing.T) {
 	}
 	if got := os.TempDir(); got != "/var/folders/own" {
 		t.Errorf("not sandboxed: %q", got)
+	}
+}
+
+func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
+	container, dir := t.TempDir(), t.TempDir()
+	tmp := filepath.Join(container, "tmp")
+	t.Setenv("HOME", container) // as the App Sandbox does
+	t.Setenv("TMPDIR", filepath.Join(dir, "forbidden"))
+	stale, kept := filepath.Join(tmp, "icloud-mcp-1"), filepath.Join(tmp, "other")
+	for _, p := range []string{stale, kept} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := free.Addr().String()
+	_ = free.Close()
+	conf, token, auditLog := filepath.Join(dir, "config.json"), filepath.Join(dir, "token"), filepath.Join(dir, "audit.log")
+	for p, text := range map[string]string{
+		token:    strings.Repeat("example-", 5),
+		auditLog: "",
+		conf: fmt.Sprintf(`{"listen":%q,"public_host":"mcp.example.com","auth":{"mode":"token","token_file":%q},"audit_log":%q}`,
+			listen, token, auditLog),
+	} {
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var events bool
+	asked := make(chan struct{})
+	p := permissions{
+		eventStatus: func() (eventkit.AuthStatus, eventkit.AuthStatus) {
+			return eventkit.NotDetermined, eventkit.NotDetermined
+		},
+		requestEvents:   func(context.Context) error { events = true; return nil },
+		contactStatus:   func() contacts.AuthStatus { return contacts.NotDetermined },
+		requestContacts: func(context.Context) error { close(asked); return nil },
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, conf, p, slog.New(slog.DiscardHandler)) }()
+	select {
+	case <-asked:
+	case err := <-done:
+		t.Fatalf("serve ended before it asked for permissions: %v", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve never asked for permissions")
+	}
+	if !events {
+		t.Error("calendars and reminders were not asked for")
+	}
+	if got := os.TempDir(); got != tmp {
+		t.Errorf("temporary files go to %s", got)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("files of an earlier run are still there")
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Error("removed a folder that is not ours")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve after cancel = %v", err)
 	}
 }

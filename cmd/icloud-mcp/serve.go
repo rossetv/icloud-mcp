@@ -44,7 +44,7 @@ func useContainerTemp(realHome, dataHome string) error {
 	return os.Setenv("TMPDIR", filepath.Join(dataHome, "tmp"))
 }
 
-func serve(ctx context.Context, configPath string, log *slog.Logger) error {
+func serve(ctx context.Context, configPath string, p permissions, log *slog.Logger) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("config is not right:\n%w", err)
@@ -153,8 +153,12 @@ func serve(ctx context.Context, configPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Only now is it certain that no other copy of the program is using its files there.
+	if err := mailapp.ClearStale(stageDir); err != nil {
+		log.Warn("old temporary files could not be removed")
+	}
 	srv := httpServer(front, timeout, log)
-	go askUndecided(ctx, nativePermissions(), log)
+	go askUndecided(ctx, p, log)
 	log.Info("serving", "listen", ln.Addr().String(), "auth", cfg.Auth.Mode)
 	return run(ctx, srv, ln, log)
 }
