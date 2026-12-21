@@ -25,8 +25,8 @@ const (
 	gatewayHeader    = "X-Gateway-Secret"
 	accessHeader     = "Cf-Access-Jwt-Assertion"
 	minTokenBytes    = 32
-	maxFailures      = 10
-	failureWindow    = time.Minute
+	failSlots        = 4
+	failDelay        = time.Second
 	maxLoggedNameLen = 64
 )
 
@@ -49,7 +49,8 @@ type Options struct {
 
 	Logger *slog.Logger
 
-	now func() time.Time // tests only
+	now       func() time.Time // tests only
+	failDelay time.Duration    // tests only
 }
 
 type emailKey struct{}
@@ -66,11 +67,13 @@ type front struct {
 	log  *slog.Logger
 	host string
 
-	mu        sync.Mutex
-	tokens    float64
-	refilled  time.Time
-	failures  int
-	failStart time.Time
+	// Every failed sign-in holds a slot for the fail delay before it is answered,
+	// so guesses are bounded however many connections are open; a right one never waits.
+	fails chan struct{}
+
+	mu       sync.Mutex
+	tokens   float64
+	refilled time.Time
 }
 
 // New wraps the MCP handler with the request checks.
@@ -88,6 +91,9 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	if opts.now == nil {
 		opts.now = time.Now
 	}
+	if opts.failDelay == 0 {
+		opts.failDelay = failDelay
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -97,6 +103,7 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		host:     strings.ToLower(opts.PublicHost),
 		tokens:   float64(opts.RequestsPerMinute),
 		refilled: opts.now(),
+		fails:    make(chan struct{}, failSlots),
 	}, nil
 }
 
@@ -230,6 +237,7 @@ func (f *front) authenticate(rec *recorder, req *http.Request) bool {
 	if f.opts.Access != nil {
 		email, err := f.opts.Access.Check(req.Context(), req.Header.Get(accessHeader))
 		if err != nil || email == "" {
+			f.slow(req.Context())
 			rec.refuse(http.StatusForbidden, "access")
 			return false
 		}
@@ -240,12 +248,7 @@ func (f *front) authenticate(rec *recorder, req *http.Request) bool {
 	if ok && equal([]byte(got), f.opts.Token) {
 		return true
 	}
-	if wait, blocked := f.blocked(); blocked {
-		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		rec.refuse(http.StatusTooManyRequests, "auth_throttle")
-		return false
-	}
-	f.fail()
+	f.slow(req.Context())
 	rec.refuse(http.StatusUnauthorized, "auth")
 	return false
 }
@@ -265,28 +268,22 @@ func (f *front) take() (time.Duration, bool) {
 	return 0, true
 }
 
-// The failure throttle is global, not per client: the server has one allowed caller, and a client address behind a proxy cannot be trusted.
-func (f *front) blocked() (time.Duration, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.opts.now()
-	if now.Sub(f.failStart) >= failureWindow {
-		f.failures = 0
+// slow waits for a free fail slot and holds it for the fail delay. The pool is
+// global, not per client: there is one allowed caller, and a client address
+// behind a proxy cannot be trusted.
+func (f *front) slow(ctx context.Context) {
+	select {
+	case f.fails <- struct{}{}:
+	case <-ctx.Done():
+		return
 	}
-	if f.failures >= maxFailures {
-		return f.failStart.Add(failureWindow).Sub(now), true
+	defer func() { <-f.fails }()
+	t := time.NewTimer(f.opts.failDelay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
 	}
-	return 0, false
-}
-
-func (f *front) fail() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.opts.now()
-	if f.failures == 0 || now.Sub(f.failStart) >= failureWindow {
-		f.failures, f.failStart = 0, now
-	}
-	f.failures++
 }
 
 // equal compares in constant time, hashing first so the length does not leak.

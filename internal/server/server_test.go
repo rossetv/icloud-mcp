@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,7 +38,7 @@ func baseOpts(buf *bytes.Buffer, c *clock) Options {
 	return Options{
 		PublicHost: host, Token: []byte(goodToken),
 		MaxRequestBytes: 1024, MaxResponseBytes: 64, CallTimeout: time.Second, RequestsPerMinute: 60,
-		Logger: slog.New(slog.NewTextHandler(buf, nil)), now: c.now,
+		Logger: slog.New(slog.NewTextHandler(buf, nil)), now: c.now, failDelay: time.Millisecond,
 	}
 }
 
@@ -187,32 +189,99 @@ func TestBodyRestoredForMCP(t *testing.T) {
 	}
 }
 
-func TestFailureThrottle(t *testing.T) {
-	e := newEnv(t, func(o *Options) { o.RequestsPerMinute = 1000 })
-	bad := func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }
-	for i := 0; i < 10; i++ {
-		if w := e.do(req(bad)); w.Code != 401 {
-			t.Fatalf("attempt %d: %d", i, w.Code)
+func wrongToken(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }
+
+func TestWrongGuessesAreBoundedAcrossConnections(t *testing.T) {
+	const delay, n = 20 * time.Millisecond, 16
+	tests := []struct {
+		name string
+		mod  func(*Options)
+		code int
+	}{
+		{"token", nil, 401},
+		{"access", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, 403},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, func(o *Options) {
+				o.failDelay = delay
+				if tc.mod != nil {
+					tc.mod(o)
+				}
+			})
+			start := time.Now()
+			var wg sync.WaitGroup
+			for range n {
+				wg.Go(func() {
+					if w := e.do(req(wrongToken)); w.Code != tc.code {
+						t.Errorf("code %d", w.Code)
+					}
+				})
+			}
+			wg.Wait()
+			if got, floor := time.Since(start), delay*n/failSlots; got < floor {
+				t.Fatalf("%d wrong guesses answered in %v, want at least %v", n, got, floor)
+			}
+		})
+	}
+}
+
+func TestOwnerIsNotQueuedBehindWrongGuesses(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.failDelay = time.Hour })
+	ctx, cancel := context.WithCancel(context.Background())
+	var answered atomic.Int32
+	var wg sync.WaitGroup
+	for range 2 * failSlots {
+		wg.Go(func() {
+			e.do(req(wrongToken).WithContext(ctx))
+			answered.Add(1)
+		})
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(e.h.(*front).fails) < failSlots; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("wrong guesses did not hold the fail slots")
 		}
 	}
-	w := e.do(req(bad)) // a wrong token is slowed
-	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
-		t.Fatalf("throttle: %d", w.Code)
+	owner := make(chan int, 1)
+	go func() { owner <- e.do(req(nil)).Code }()
+	select {
+	case code := <-owner:
+		if code != 200 {
+			t.Fatalf("owner: %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("owner queued behind wrong guesses")
 	}
-	if w := e.do(req(nil)); w.Code != 200 { // the right token always passes
-		t.Fatalf("owner locked out: %d", w.Code)
+	if answered.Load() != 0 {
+		t.Fatal("a wrong guess was answered before its delay")
 	}
-	e.clk.t = e.clk.t.Add(61 * time.Second)
-	if w := e.do(req(bad)); w.Code != 401 {
-		t.Fatalf("after window: %d", w.Code)
+	cancel()
+	wg.Wait()
+}
+
+func TestFailureLooksTheSameWhenThrottled(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.failDelay = 5 * time.Millisecond })
+	first := e.do(req(wrongToken))
+	results := make([]*httptest.ResponseRecorder, 3*failSlots)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() { results[i] = e.do(req(wrongToken)) })
+	}
+	wg.Wait()
+	for _, w := range results {
+		if w.Code != first.Code || w.Body.String() != first.Body.String() || len(w.Header()) != len(first.Header()) ||
+			w.Header().Get("Retry-After") != "" {
+			t.Fatalf("throttled %d %q %v, unthrottled %d %q %v", w.Code, w.Body, w.Header(), first.Code, first.Body, first.Header())
+		}
 	}
 }
 
 func TestUnauthenticatedDoesNotSpendRateLimit(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.RequestsPerMinute = 3 })
-	bad := func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }
 	for i := 0; i < 5; i++ {
-		e.do(req(bad))
+		e.do(req(wrongToken))
 	}
 	for i := 0; i < 3; i++ {
 		if w := e.do(req(nil)); w.Code != 200 {
