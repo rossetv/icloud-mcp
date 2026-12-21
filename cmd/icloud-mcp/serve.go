@@ -27,9 +27,12 @@ import (
 )
 
 const (
-	// writeSlack covers the front's own wait past the call timeout, and writing the answer.
-	writeSlack   = 20 * time.Second
+	readTimeout  = 15 * time.Second
 	shutdownWait = 15 * time.Second
+	// writeSlack is added to the call timeout. The write deadline runs from the end
+	// of the headers, so it covers reading the body, the front's wait past the
+	// call timeout, and writing the answer.
+	writeSlack = readTimeout + server.CallMargin + 5*time.Second
 )
 
 func serve(ctx context.Context, configPath string, log *slog.Logger) error {
@@ -138,6 +141,7 @@ func serve(ctx context.Context, configPath string, log *slog.Logger) error {
 		return err
 	}
 	srv := httpServer(front, timeout, log)
+	go askUndecided(ctx, nativePermissions(), log)
 	log.Info("serving", "listen", ln.Addr().String(), "auth", cfg.Auth.Mode)
 	return run(ctx, srv, ln, log)
 }
@@ -167,7 +171,7 @@ func httpServer(h http.Handler, callTimeout time.Duration, log *slog.Logger) *ht
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
+		ReadTimeout:       readTimeout,
 		WriteTimeout:      callTimeout + writeSlack,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
+	"github.com/rossetv/icloud-mcp/internal/server"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -26,10 +27,9 @@ func TestParseArgs(t *testing.T) {
 		{args: []string{"-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
 		{args: []string{"serve", "-config", "/etc/x.json"}, name: "serve", path: "/etc/x.json"},
 		{args: []string{"version"}, name: "version", path: config.DefaultPath},
-		{args: []string{"request-access"}, name: "request-access", path: config.DefaultPath},
+		{args: []string{"request-access"}, wantErr: true},
 		{args: []string{"bogus"}, wantErr: true},
 		{args: []string{"version", "extra"}, wantErr: true},
-		{args: []string{"request-access", "-config", "/etc/x.json"}, wantErr: true},
 		{args: []string{"serve", "extra"}, wantErr: true},
 		{args: []string{"serve", "-config", ""}, wantErr: true},
 		{args: []string{"-token", "abc"}, wantErr: true},
@@ -92,12 +92,14 @@ func TestServeRefusesToStartWithoutConfig(t *testing.T) {
 	}
 }
 
-func TestWriteTimeoutOutlastsACall(t *testing.T) {
+func TestWriteTimeoutOutlastsASlowRequestAndACall(t *testing.T) {
 	t.Parallel()
 	call := 60 * time.Second
-	// The front waits 10 seconds past the call timeout to write its own answer.
-	if srv := httpServer(http.NotFoundHandler(), call, slog.New(slog.DiscardHandler)); srv.WriteTimeout <= call+10*time.Second {
-		t.Fatalf("WriteTimeout %v would cut the answer to a %v call", srv.WriteTimeout, call)
+	srv := httpServer(http.NotFoundHandler(), call, slog.New(slog.DiscardHandler))
+	// The write deadline starts at the end of the headers: a slow body, then the
+	// front's wait past the call timeout, must both fit before the answer is written.
+	if need := srv.ReadTimeout + call + server.CallMargin; srv.WriteTimeout <= need {
+		t.Fatalf("WriteTimeout %v would cut the answer to a %v call after a %v body read", srv.WriteTimeout, call, srv.ReadTimeout)
 	}
 }
 

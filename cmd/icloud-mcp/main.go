@@ -1,7 +1,6 @@
 // Command icloud-mcp is an MCP server that gives Claude access to iCloud data on a Mac.
 //
 //	icloud-mcp [serve] [-config path]   serves MCP; what the LaunchAgent runs
-//	icloud-mcp request-access           asks macOS for the permissions it needs, once
 //	icloud-mcp version                  prints the version
 package main
 
@@ -23,7 +22,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = "usage: icloud-mcp [serve [-config path] | request-access | version]"
+const usage = "usage: icloud-mcp [serve [-config path] | version]"
 
 // command is what the arguments ask for.
 type command struct {
@@ -51,7 +50,7 @@ func parseArgs(args []string) (command, error) {
 		if c.configPath == "" {
 			return command{}, errors.New("the config path is empty")
 		}
-	case "request-access", "version":
+	case "version":
 		if len(args) > 0 {
 			return command{}, fmt.Errorf("%s takes no arguments", name)
 		}
@@ -79,13 +78,7 @@ func main() {
 	osa.RunMain(func() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		var err error
-		if cmd.name == "request-access" {
-			err = requestAccess(ctx, os.Stdout)
-		} else {
-			err = serve(ctx, cmd.configPath, log)
-		}
-		if err != nil {
+		if err := serve(ctx, cmd.configPath, log); err != nil {
 			log.Error("icloud-mcp stopped", "err", err)
 			code = 1
 		}
