@@ -58,7 +58,7 @@ wait_unloaded() {
 		launchctl print "gui/$uid/$label" >/dev/null 2>&1 || return 0
 		sleep 1
 	done
-	die "the old service did not stop within 30 seconds; the installed app is unchanged, and the service is now stopped: run the install again"
+	die "the old service did not stop within 30 seconds: run the install again"
 }
 
 rotate_label="" rotate_plist=""
@@ -161,7 +161,8 @@ unlock_keychain() {
 	local pid watchdog status=0
 	printf 'unlock-keychain -p %s %s\n' "$pw" "$keychain" | security -i >/dev/null &
 	pid=$!
-	(/bin/sleep 10 && kill "$pid" 2>/dev/null) &
+	# Silenced: the orphaned sleep would keep a caller reading our output through a pipe waiting.
+	(/bin/sleep 10 && kill "$pid" 2>/dev/null) >/dev/null 2>&1 &
 	watchdog=$!
 	wait "$pid" || status=$?
 	kill "$watchdog" 2>/dev/null || true
@@ -194,16 +195,29 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 moved_aside=0 final_status=""
+stopped=0 final_status=""
 rollback() {
 	local ok=1 agents_plist="$home/Library/LaunchAgents/$label.plist"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
-	if [ "$moved_aside" = 1 ]; then
+	if [ -e "$aside/$app_name" ]; then
 		rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+	fi
+	# The new install overwrote the user's agent plist: put the old one back, written as the user.
+	if [ "$ok" = 1 ] && [ -f "$aside/agent.plist" ]; then
+		# shellcheck disable=SC2016,SC2024 # the inner shell expands its arguments; root reads, the user writes
+		sudo -u "#$uid" /bin/sh -c 'umask 022 && /bin/rm -f "$1" && /bin/cat >"$1"' \
+			sh "$agents_plist" <"$aside/agent.plist" || ok=0
 	fi
 	[ -e "$agents_plist" ] || agents_plist="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$ok" = 1 ]; then
 		launchctl bootstrap "gui/$uid" "$agents_plist" && launchctl kickstart -k "gui/$uid/$label" || ok=0
+	fi
+	if [ "$ok" = 1 ]; then
+		sleep 10
+		case "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)" in
+		*"pid = "*) ;;
+		*) ok=0 ;;
+		esac
 	fi
 	if [ "$ok" = 1 ]; then
 		rm -rf "$aside"
@@ -353,11 +367,11 @@ install_release() {
 	local cert_identity="https://github.com/$repo/.github/workflows/release.yml@refs/heads/main"
 
 	# 1. Download, then check the pinned digest and the signature before using a byte of it.
-	curl -fsSL --proto =https --retry 3 -o "$tarball" "$url"
-	curl -fsSL --proto =https --retry 3 -o "$tarball.sigstore.json" "$url.sigstore.json"
+	curl -fsSL --proto =https --retry 3 --max-time 300 --connect-timeout 20 -o "$tarball" "$url"
+	curl -fsSL --proto =https --retry 3 --max-time 300 --connect-timeout 20 -o "$tarball.sigstore.json" "$url.sigstore.json"
 	[ "$(shasum -a 256 "$tarball" | awk '{print $1}')" = "$sha256" ] ||
 		die "sha256 of the release does not match the pinned value"
-	cosign verify-blob --bundle "$tarball.sigstore.json" \
+	cosign verify-blob --timeout 120s --bundle "$tarball.sigstore.json" \
 		--certificate-identity "$cert_identity" \
 		--certificate-oidc-issuer "$issuer" "$tarball" ||
 		die "the release signature does not check"
@@ -392,13 +406,22 @@ install_release() {
 	ditto "$src/$app_name" "$new_app"
 	chown -R root:wheel "$new_app"
 	chmod -R go-w "$new_app"
-	# An earlier failed install that could not restore the app leaves it in $aside: keep it.
-	[ ! -e "$aside" ] || [ -e "$app" ] ||
-		die "$aside holds the old app from a failed install: put it back at $app, or remove it"
+	# An earlier install that died with the app set aside leaves it in $aside and no app: put it
+	# back first. If that fails the service is down, and the copy stays.
+	if [ -e "$aside/$app_name" ] && [ ! -e "$app" ]; then
+		if mv -h "$aside/$app_name" "$app"; then
+			[ ! -f "$aside/agent.plist" ] || mv "$aside/agent.plist" "$work/agent.plist.old"
+		else
+			echo "install.sh: the old app from an earlier failed install could not be put back: the service is DOWN" >&2
+			echo "install.sh: the old app is in $aside" >&2
+			final_status=4
+			exit 4
+		fi
+	fi
+	# A first install has no old app to put back; from here a failure with one rolls back.
+	[ ! -e "$app" ] || stopped=1
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
-	# A first install has no old app to put back.
-	[ ! -e "$app" ] || stopped=1
 	no_link "$app"
 	# The old app waits in a root-only folder until the new one runs; a failure puts it back.
 	mkdir -p "$config_dir"
@@ -406,9 +429,16 @@ install_release() {
 	chmod 0755 "$config_dir"
 	rm -rf "$aside"
 	mkdir -m 0700 "$aside"
+	# The user's agent plist goes with it, read as the user so a link there is not followed as root.
+	if [ -f "$work/agent.plist.old" ]; then
+		mv "$work/agent.plist.old" "$aside/agent.plist"
+	else
+		# shellcheck disable=SC2024 # root writes the copy, the user reads the original
+		sudo -u "#$uid" /bin/cat "$home/Library/LaunchAgents/$label.plist" >"$aside/agent.plist" 2>/dev/null ||
+			rm -f "$aside/agent.plist"
+	fi
 	if [ -e "$app" ]; then
 		mv -h "$app" "$aside/$app_name"
-		moved_aside=1
 	fi
 	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
 	mv -h "$new_app" "$app"

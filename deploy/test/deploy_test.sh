@@ -146,14 +146,16 @@ exec /bin/chmod "$@"
 EOF2
 # Before it is bootstrapped into the user's session, print finds the service for as many polls as
 # $T/ctl/lingers holds; "forever" never lets go. Once bootstrapped it shows a pid, unless
-# $T/ctl/agent-down says the agent dies at once.
+# $T/ctl/agent-down says the new agent dies at once, and $T/ctl/old-down that the old one does
+# too once the rollback starts it (the second bootstrap).
 stub launchctl <<'EOF'
 case "$*" in
 "bootstrap gui/"*) : >"$T/booted" ;;
 "bootout gui/"*) rm -f "$T/booted" ;;
 esac
 if [ "$1" = print ] && [ -e "$T/booted" ]; then
-	if [ -e "$T/ctl/agent-down" ]; then echo "state = waiting"; else echo "pid = 99"; fi
+	rolled="$(grep -c '^launchctl bootstrap gui/' "$T/calls")"
+	if [ -e "$T/ctl/agent-down" ] && { [ "$rolled" -lt 2 ] || [ -e "$T/ctl/old-down" ]; }; then echo "state = waiting"; else echo "pid = 99"; fi
 	exit 0
 fi
 if [ "$1" = print ]; then
@@ -297,11 +299,11 @@ mkdir -p "$app/Contents"
 echo old >"$app/Contents/marker"
 echo forever >"$T/ctl/lingers"
 run install.sh "${install_args[@]}"
-expect_refused "service that never ends"
+[ "$status" = 3 ] || fail "service that never ends: exit $status, not 3: $out"
 [ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "service that never ends: the old app was replaced"
-called '^launchctl bootstrap ' && fail "service that never ends: bootstrapped anyway"
+called '^launchctl bootstrap gui/' || fail "service that never ends: the old agent was not started again"
 case "$out" in *"did not stop"*) ;; *) fail "service that never ends: no plain message: $out" ;; esac
-case "$out" in *"now stopped"*"install again"*) ;; *) fail "service that never ends: not said it is stopped: $out" ;; esac
+case "$out" in *"is back and running"*) ;; *) fail "service that never ends: not said the old app is back: $out" ;; esac
 
 # --- a wrong digest stops before anything changes.
 fresh
@@ -441,6 +443,62 @@ run install.sh "${install_args[@]}"
 [ ! -e "$config_dir/previous" ] || fail "agent down: aside copy left behind"
 [ "$(grep -c '^launchctl bootstrap gui/' "$T/calls")" = 2 ] || fail "agent down: the old agent was not started again"
 called '^launchctl kickstart -k gui/4242/' || fail "agent down: no restart"
+
+# --- the old agent plist comes back with the old app.
+fresh
+old_app
+mkdir -p "$(dirname "$agent")"
+plutil -create xml1 "$T/old.plist"
+plutil -insert Label -string "$label" "$T/old.plist"
+plutil -insert Marker -string old-agent "$T/old.plist"
+cp "$T/old.plist" "$agent"
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "plist rollback: exit $status, not 3: $out"
+[ "$(plutil -extract Marker raw -o - "$agent" 2>/dev/null)" = old-agent ] || fail "plist rollback: the old agent plist was not restored"
+
+# --- an old app that does not stay up after the rollback is reported as down.
+fresh
+old_app
+touch "$T/ctl/agent-down" "$T/ctl/old-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "old app down after rollback: exit $status, not 4: $out"
+case "$out" in *DOWN*) ;; *) fail "old app down after rollback: not said the service is down: $out" ;; esac
+
+# --- an earlier install that died with the app set aside: the app is put back, then the install goes on.
+fresh
+mkdir -p "$config_dir/previous/iCloud MCP.app/Contents"
+echo old >"$config_dir/previous/iCloud MCP.app/Contents/marker"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "leftover aside: exit $status: $out"
+[ ! -e "$config_dir/previous" ] || fail "leftover aside: copy left behind"
+fresh
+mkdir -p "$config_dir/previous/iCloud MCP.app/Contents"
+echo old >"$config_dir/previous/iCloud MCP.app/Contents/marker"
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "leftover aside, new agent down: exit $status, not 3: $out"
+[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "leftover aside, new agent down: the old app is not back"
+fresh
+mkdir -p "$config_dir/previous/iCloud MCP.app/Contents"
+echo old >"$config_dir/previous/iCloud MCP.app/Contents/marker"
+touch "$T/ctl/restore-fails"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "leftover aside, cannot restore: exit $status, not 4: $out"
+[ -e "$config_dir/previous/iCloud MCP.app/Contents/marker" ] || fail "leftover aside, cannot restore: the copy was not kept"
+
+# --- the release downloads and the signature check carry time limits.
+fresh
+run install.sh "${install_args[@]}"
+[ "$(grep -cE '^curl .*--max-time 300 .*--connect-timeout 20 ' "$T/calls")" = 2 ] || fail "install: a download has no time limit"
+called '^cosign verify-blob --timeout 120s ' || fail "install: the signature check has no time limit"
+
+# --- a caller reading the output through a pipe is not held up by the unlock's watchdog.
+fresh
+pw_file
+SECONDS=0
+run install.sh "${install_args[@]}"
+[ "$SECONDS" -lt 6 ] || fail "password file: the caller waited ${SECONDS}s for the unlock watchdog"
 
 # --- when the old app cannot be put back either, the exit says the service is down and keeps the copy.
 fresh
