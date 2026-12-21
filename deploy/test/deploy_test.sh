@@ -101,9 +101,25 @@ stub sudo <<'EOF'
 [ "$1" = -u ] && shift 2
 exec "$@"
 EOF
-for tool in chown chflags sleep; do
-	stub "$tool" </dev/null
-done
+stub sleep </dev/null
+# macOS refuses to change the owner or mode of an append-only file, root too: chflags keeps the
+# flag per path in $T/flags, and chown and chmod fail on a path that holds it.
+stub chflags <<'EOF2'
+last="${*: -1}"
+case "$*" in
+*nosappnd*) rm -f "$T/flags/${last//\//_}" ;;
+*sappnd*) : >"$T/flags/${last//\//_}" ;;
+esac
+EOF2
+stub chown <<'EOF2'
+last="${*: -1}"
+[ ! -e "$T/flags/${last//\//_}" ] || { echo "chown: Operation not permitted" >&2; exit 1; }
+EOF2
+stub chmod <<'EOF2'
+last="${*: -1}"
+[ ! -e "$T/flags/${last//\//_}" ] || { echo "chmod: Operation not permitted" >&2; exit 1; }
+exec /bin/chmod "$@"
+EOF2
 # print finds the service for as many polls as $T/ctl/lingers holds; "forever" never lets go.
 stub launchctl <<'EOF'
 if [ "$1" = print ]; then
@@ -144,7 +160,7 @@ fresh() {
 	agent="$T/home/Library/LaunchAgents/$label.plist"
 	daemon="$mac/Library/LaunchDaemons/$label.rotate.plist"
 	keychain="$mac/Library/Keychains/signing.keychain-db"
-	mkdir -p "$T/ctl" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/LaunchDaemons" "$mac/Library/Keychains" "$mac/Library/Logs"
+	mkdir -p "$T/ctl" "$T/flags" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/LaunchDaemons" "$mac/Library/Keychains" "$mac/Library/Logs"
 	: >"$T/calls"
 	echo 0 >"$T/ctl/uid"
 	echo "$tmp/fx/good.tar.gz" >"$T/ctl/release"
@@ -362,6 +378,7 @@ called '^security (create|unlock)-keychain .*-p' && fail "make-identity: a keych
 fresh
 mkdir -p "$log_dir"
 echo entry >"$log_dir/audit.log"
+: >"$T/flags/${log_dir//\//_}_audit.log"
 run install.sh --rotate-audit --user testowner
 [ "$status" = 0 ] || fail "rotate-audit: exit $status: $out"
 old="$(ls "$log_dir"/audit-*.log 2>/dev/null)"
@@ -376,7 +393,7 @@ kick_at="$(grep -nE '^launchctl kickstart' "$T/calls" | tail -1 | cut -d: -f1)"
 [ -n "$new_flag" ] && [ "$new_flag" -lt "$kick_at" ] || fail "rotate-audit: service restarted before the new log was append-only"
 chown_at="$(grep -nE "^chown root:wheel $log_dir/audit\\.log\$" "$T/calls" | head -1 | cut -d: -f1)"
 clear_at="$(grep -nE "^chflags -h nosappnd $log_dir/audit\\.log\$" "$T/calls" | head -1 | cut -d: -f1)"
-[ -n "$chown_at" ] && [ -n "$clear_at" ] && [ "$chown_at" -lt "$clear_at" ] || fail "rotate-audit: log not root's before its append-only flag is cleared"
+[ -n "$chown_at" ] && [ -n "$clear_at" ] && [ "$clear_at" -lt "$chown_at" ] || fail "rotate-audit: append-only flag not cleared before the log is chowned"
 fresh
 mkdir -p "$log_dir" "$T/target"
 echo keep >"$T/target/file"
@@ -412,10 +429,10 @@ run install.sh --rotate-audit --user testowner
 # --- uninstall removes the app and the user's agent, and keeps configuration and logs.
 fresh
 mkdir -p "$app" "$config_dir" "$log_dir" "$(dirname "$agent")"
-touch "$agent" "$mac/Library/LaunchAgents/$label.plist" "$daemon" "$config_dir/install.sh"
+touch "$agent" "$mac/Library/LaunchAgents/$label.plist" "$daemon" "$config_dir/install.sh" "$log_dir/rotate.log"
 run uninstall.sh --user testowner
 [ "$status" = 0 ] || fail "uninstall: exit $status: $out"
-[ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] || fail "uninstall: rotation job or its script left"
+[ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] && [ ! -e "$log_dir/rotate.log" ] || fail "uninstall: rotation job, its script or its error log left"
 called "^launchctl bootout system/$label\\.rotate\$" || fail "uninstall: rotation job not stopped"
 [ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$mac/Library/LaunchAgents/$label.plist" ] || fail "uninstall: app or agent left"
 [ -d "$config_dir" ] && [ -d "$log_dir" ] || fail "uninstall: removed configuration or logs without --purge"
@@ -437,6 +454,7 @@ expect_refused "uninstall without root"
 [ -d "$app" ] || fail "uninstall without root: removed the app"
 
 # --- the shipped examples parse.
+[ "$(plutil -extract StandardErrorPath raw -o - "$deploy/rotate.plist.example")" = "/Library/Logs/icloud-mcp/rotate.log" ] || fail "rotation job example has no root-owned error log"
 plutil -lint -s "$deploy/rotate.plist.example" || fail "rotation job example does not parse"
 plutil -lint -s "$deploy/launchagent.plist.example" || fail "launch agent example does not parse"
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$deploy/config.example.json" || fail "config example does not parse"

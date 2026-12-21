@@ -14,6 +14,8 @@
 		<string>--label</string>
 		<string>io.github.rossetv.icloud-mcp</string>
 	</array>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/icloud-mcp/rotate.log</string>
 	<key>StartCalendarInterval</key>
 	<dict>
 		<key>Weekday</key>

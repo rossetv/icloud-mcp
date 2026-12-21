@@ -212,9 +212,10 @@ rotate_audit() {
 	old="$log_dir/audit-$(date -u +%Y%m%dT%H%M%SZ).log"
 	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
 	# The service user owns the live log, so it must not own the file once the flag is off.
+	# macOS refuses chown and chmod on an append-only file, so the flag comes off first.
+	chflags -h nosappnd "$audit"
 	chown root:wheel "$audit"
 	chmod 0600 "$audit"
-	chflags -h nosappnd "$audit"
 	mv "$audit" "$old"
 	chflags -h sappnd "$old"
 	install -m 0600 -o "$uid" -g wheel /dev/null "$audit"
