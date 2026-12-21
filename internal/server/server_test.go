@@ -113,6 +113,10 @@ func TestRefusals(t *testing.T) {
 		{"wrong content type", nil, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
 		{"no token", nil, func(r *http.Request) { r.Header.Del("Authorization") }, 401},
 		{"wrong token", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+goodToken[:31]+"x") }, 401},
+		{"scheme in lower case", nil, func(r *http.Request) { r.Header.Set("Authorization", "bearer "+goodToken) }, 200},
+		{"scheme in upper case", nil, func(r *http.Request) { r.Header.Set("Authorization", "BEARER "+goodToken) }, 200},
+		{"scheme with no token", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer") }, 401},
+		{"other scheme", nil, func(r *http.Request) { r.Header.Set("Authorization", "Basic "+goodToken) }, 401},
 		{"short token", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }, 401},
 		{"access good", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, func(r *http.Request) { r.Header.Set(accessHeader, "good") }, 200},
 		{"access bad", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, func(r *http.Request) { r.Header.Set(accessHeader, "bad") }, 403},
@@ -355,15 +359,97 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
-func TestResponseCap(t *testing.T) {
+func TestAnAnswerOverTheCapIsAnErrorAndNeverCutShort(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reply = func(w http.ResponseWriter) { _, _ = w.Write(bytes.Repeat([]byte("a"), 200)) }
 	w := e.do(req(nil))
-	if w.Body.Len() != 64 {
-		t.Fatalf("body %d bytes", w.Body.Len())
+	var resp struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
 	}
-	if !strings.Contains(e.logs.String(), "response cut") {
-		t.Error("no cut event")
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("body %q is not JSON: %v", w.Body, err)
+	}
+	if !resp.Result.IsError || len(resp.Result.Content) != 1 ||
+		!strings.Contains(resp.Result.Content[0].Text, "nothing was cut off") || strings.Contains(w.Body.String(), "aaaa") {
+		t.Fatalf("body %q", w.Body)
+	}
+	if !strings.Contains(e.logs.String(), "response too large") {
+		t.Error("no event for it")
+	}
+}
+
+func TestAnAnswerAtTheCapIsDeliveredWhole(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reply = func(w http.ResponseWriter) { _, _ = w.Write(bytes.Repeat([]byte("a"), 64)) }
+	if w := e.do(req(nil)); w.Body.Len() != 64 || w.Code != 200 {
+		t.Fatalf("%d, %d bytes", w.Code, w.Body.Len())
+	}
+}
+
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+func TestABodyThatCannotBeReadIsNotTooLarge(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		code int
+	}{
+		"read timeout":  {timeoutErr{}, 408},
+		"broken stream": {errors.New("unexpected EOF"), 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			w := e.do(req(func(r *http.Request) { r.Body = io.NopCloser(failingBody{tc.err}) }))
+			if w.Code != tc.code || e.calls != 0 {
+				t.Fatalf("code %d, calls %d, want %d", w.Code, e.calls, tc.code)
+			}
+		})
+	}
+}
+
+func TestWrongGatewayGuessesAreThrottledLikeWrongSignIns(t *testing.T) {
+	const delay, n = 20 * time.Millisecond, 16
+	e := newEnv(t, func(o *Options) { o.GatewaySecret = []byte(secret); o.failDelay = delay })
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			if w := e.do(req(func(r *http.Request) { r.Header.Set(gatewayHeader, "nope") })); w.Code != 403 {
+				t.Errorf("code %d", w.Code)
+			}
+		})
+	}
+	wg.Wait()
+	if got, floor := time.Since(start), delay*n/failSlots; got < floor {
+		t.Fatalf("%d wrong guesses answered in %v, want at least %v", n, got, floor)
+	}
+}
+
+func TestRefusedRequestsLogAFewLinesASecondAndThenASummary(t *testing.T) {
+	e := newEnv(t, nil)
+	notFound := func(r *http.Request) { r.URL.Path = "/other" }
+	for range 50 {
+		e.do(req(notFound))
+	}
+	if got := strings.Count(e.logs.String(), "outcome=path"); got > 5 || got == 0 {
+		t.Fatalf("%d lines in one second", got)
+	}
+	e.clk.t = e.clk.t.Add(2 * time.Second)
+	e.do(req(notFound))
+	if !strings.Contains(e.logs.String(), "suppressed=") {
+		t.Fatalf("no summary:\n%s", e.logs)
 	}
 }
 

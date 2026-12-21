@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -79,6 +81,10 @@ type front struct {
 	fails   chan struct{}
 	failing atomic.Int32
 
+	refMu                 sync.Mutex
+	refWindow             time.Time
+	refLogged, refSkipped int
+
 	mu       sync.Mutex
 	tokens   float64
 	refilled time.Time
@@ -115,14 +121,11 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	}, nil
 }
 
-// recorder tracks what was sent, and cuts the response at the byte cap.
+// recorder tracks what was sent.
 type recorder struct {
 	http.ResponseWriter
-	status  int
-	written int64
-	limit   int64
-	cut     bool
-	kind    string
+	status int
+	kind   string
 }
 
 func (r *recorder) WriteHeader(code int) {
@@ -136,16 +139,7 @@ func (r *recorder) Write(p []byte) (int, error) {
 	if r.status == 0 {
 		r.WriteHeader(http.StatusOK)
 	}
-	if room := r.limit - r.written; int64(len(p)) > room {
-		r.cut = true
-		n, _ := r.ResponseWriter.Write(p[:max(room, 0)])
-		r.written += int64(n)
-		// Report the whole write as taken so the handler does not fail midway.
-		return len(p), nil
-	}
-	n, err := r.ResponseWriter.Write(p)
-	r.written += int64(n)
-	return n, err
+	return r.ResponseWriter.Write(p)
 }
 
 func (r *recorder) Flush() {
@@ -156,6 +150,60 @@ func (r *recorder) Flush() {
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// held keeps what the MCP handler answers, up to limit bytes, so an answer over
+// the limit can be replaced whole instead of being cut off.
+type held struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	limit  int64
+	over   bool
+}
+
+func (h *held) Header() http.Header { return h.header }
+
+func (h *held) WriteHeader(code int) {
+	if h.status == 0 {
+		h.status = code
+	}
+}
+
+func (h *held) Write(p []byte) (int, error) {
+	if h.status == 0 {
+		h.status = http.StatusOK
+	}
+	if h.over || int64(h.body.Len()+len(p)) > h.limit {
+		h.over = true
+		return len(p), nil
+	}
+	return h.body.Write(p)
+}
+
+// tooLarge answers a call whose result did not fit, in the shape of the request:
+// a tool result Claude can read, or a JSON-RPC error for any other method.
+func (r *recorder) tooLarge(body []byte) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	_ = json.Unmarshal(body, &m)
+	if len(m.ID) == 0 {
+		m.ID = json.RawMessage("null")
+	}
+	const text = "result too large; nothing was cut off and delivered"
+	out := map[string]any{"jsonrpc": "2.0", "id": m.ID}
+	if m.Method == "tools/call" {
+		out["result"] = map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": text}}}
+	} else {
+		out["error"] = map[string]any{"code": -32000, "message": text}
+	}
+	b, _ := json.Marshal(out)
+	r.kind = "response_too_large"
+	r.Header().Set("Content-Type", "application/json")
+	r.WriteHeader(http.StatusOK)
+	_, _ = r.Write(b)
+}
+
 func (r *recorder) refuse(code int, kind string) {
 	r.kind = kind
 	r.Header().Set("Content-Type", "application/json")
@@ -165,7 +213,7 @@ func (r *recorder) refuse(code int, kind string) {
 
 func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	start := f.opts.now()
-	rec := &recorder{ResponseWriter: w, limit: f.opts.MaxResponseBytes, kind: "ok"}
+	rec := &recorder{ResponseWriter: w, kind: "ok"}
 	rec.Header().Set("Cache-Control", "no-store")
 	var rpc string
 	defer func() {
@@ -181,8 +229,11 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				rec.refuse(http.StatusInternalServerError, "panic")
 			}
 		}
-		if rec.cut {
-			f.log.Warn("response cut", "limit", rec.limit)
+		if rec.kind == "response_too_large" {
+			f.log.Warn("response too large", "limit", f.opts.MaxResponseBytes)
+		}
+		if quietKinds[rec.kind] && !f.mayLogRefused() {
+			return
 		}
 		f.log.Info("request", "method", req.Method, "status", rec.status, "duration", f.opts.now().Sub(start),
 			"outcome", rec.kind, "rpc", rpc)
@@ -195,7 +246,16 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	req.Body = http.MaxBytesReader(rec, req.Body, f.opts.MaxRequestBytes)
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
-		rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
+		var tooBig *http.MaxBytesError
+		var ne net.Error
+		switch {
+		case errors.As(err, &tooBig):
+			rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
+		case errors.As(err, &ne) && ne.Timeout():
+			rec.refuse(http.StatusRequestTimeout, "read_timeout")
+		default:
+			rec.refuse(http.StatusBadRequest, "bad_body")
+		}
 		return
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
@@ -203,7 +263,42 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout+CallMargin)
 	defer cancel()
-	f.mcp.ServeHTTP(rec, req.WithContext(ctx))
+	h := &held{header: http.Header{}, limit: f.opts.MaxResponseBytes}
+	f.mcp.ServeHTTP(h, req.WithContext(ctx))
+	if h.over {
+		rec.tooLarge(body)
+		return
+	}
+	maps.Copy(rec.Header(), h.header)
+	rec.WriteHeader(max(h.status, http.StatusOK))
+	_, _ = rec.Write(h.body.Bytes())
+}
+
+// quietKinds are refusals any local process can cause before it signs in; only a
+// few of them a second are logged, so they cannot fill the log.
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "method": true, "content_type": true}
+
+const refusedLogsPerSecond = 5
+
+// mayLogRefused counts a refused request and says whether its line may be
+// written. When a new second starts, the ones held back in the last are
+// reported in one line.
+func (f *front) mayLogRefused() bool {
+	f.refMu.Lock()
+	defer f.refMu.Unlock()
+	now := f.opts.now()
+	if now.Sub(f.refWindow) >= time.Second {
+		if f.refSkipped > 0 {
+			f.log.Warn("refused requests not logged", "suppressed", f.refSkipped)
+		}
+		f.refWindow, f.refLogged, f.refSkipped = now, 0, 0
+	}
+	if f.refLogged < refusedLogsPerSecond {
+		f.refLogged++
+		return true
+	}
+	f.refSkipped++
+	return false
 }
 
 // check runs every refusal in order and reports whether the request may proceed.
@@ -221,6 +316,7 @@ func (f *front) check(rec *recorder, req *http.Request) bool {
 	}
 	if f.opts.GatewaySecret != nil {
 		if !equal([]byte(req.Header.Get(gatewayHeader)), f.opts.GatewaySecret) {
+			f.slow(req.Context())
 			rec.refuse(http.StatusForbidden, "gateway")
 			return false
 		}
@@ -257,13 +353,22 @@ func (f *front) authenticate(rec *recorder, req *http.Request) bool {
 		*req = *req.WithContext(context.WithValue(req.Context(), emailKey{}, email))
 		return true
 	}
-	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	got, ok := bearer(req.Header.Get("Authorization"))
 	if ok && equal([]byte(got), f.opts.Token) {
 		return true
 	}
 	f.slow(req.Context())
 	rec.refuse(http.StatusUnauthorized, "auth")
 	return false
+}
+
+// bearer returns the token of an Authorization header; the scheme's case does not matter.
+func bearer(h string) (string, bool) {
+	const scheme = "Bearer "
+	if len(h) < len(scheme) || !strings.EqualFold(h[:len(scheme)], scheme) {
+		return "", false
+	}
+	return h[len(scheme):], true
 }
 
 // take spends one token of the bucket, or says how long until one is free.
