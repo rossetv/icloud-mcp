@@ -12,8 +12,10 @@ import (
 )
 
 var (
-	hiddenStyle = regexp.MustCompile(`(?:^|;)(?:display:none|visibility:(?:hidden|collapse)|font-size:0(?:px|pt|em|rem|%)?|opacity:0(?:\.0+)?)(?:!important)?(?:;|$)`)
+	hiddenStyle = regexp.MustCompile(`(?:^|;)(?:display:none|visibility:(?:hidden|collapse)|opacity:0(?:\.0+)?)(?:!important)?(?:;|$)`)
 	zeroSize    = regexp.MustCompile(`(?:^|;)(?:width|height|max-width|max-height):0(?:px|pt|em|rem|%)?(?:!important)?(?:;|$)`)
+	fontSize    = regexp.MustCompile(`(?:^|;)font-size:([^;]*)`)
+	zeroLength  = regexp.MustCompile(`^(?:0+(?:\.0*)?|\.0+)(?:px|pt|em|rem|%)?(?:!important)?$`)
 )
 
 var alwaysDropped = map[string]bool{
@@ -38,6 +40,7 @@ var voidTags = map[string]bool{
 const (
 	maxOpenLinks    = 32
 	maxLinkCheckLen = 4 << 10
+	maxOpenSizes    = 256
 )
 
 // HTMLToText returns the visible text of an HTML document, at most max
@@ -46,6 +49,24 @@ const (
 func HTMLToText(r io.Reader, max int) string {
 	s, _ := htmlToText(r, max)
 	return s
+}
+
+func compactStyle(attrs []html.Attribute) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, attr(attrs, "style"))
+}
+
+// zeroFont reports whether the element sets its font size, and whether it sets it to zero.
+func zeroFont(attrs []html.Attribute) (set, zero bool) {
+	m := fontSize.FindAllStringSubmatch(compactStyle(attrs), -1)
+	if len(m) == 0 {
+		return false, false
+	}
+	return true, zeroLength.MatchString(m[len(m)-1][1])
 }
 
 func isHidden(attrs []html.Attribute) bool {
@@ -58,12 +79,7 @@ func isHidden(attrs []html.Attribute) bool {
 				return true
 			}
 		case "style":
-			st := strings.Map(func(r rune) rune {
-				if unicode.IsSpace(r) {
-					return -1
-				}
-				return unicode.ToLower(r)
-			}, a.Val)
+			st := compactStyle([]html.Attribute{a})
 			if hiddenStyle.MatchString(st) {
 				return true
 			}
@@ -124,6 +140,14 @@ func (t *textWriter) text(s string) {
 	}
 }
 
+type openSize struct {
+	name string
+	zero bool
+}
+
+// closesSibling holds the elements a start tag of the same name closes when left open.
+var closesSibling = map[string]bool{"p": true, "li": true, "td": true, "th": true, "tr": true, "dt": true, "dd": true, "option": true}
+
 func htmlToText(r io.Reader, max int) (string, bool) {
 	tz := html.NewTokenizer(r)
 	t := &textWriter{max: max}
@@ -133,14 +157,18 @@ func htmlToText(r io.Reader, max int) (string, bool) {
 		links     []string // href of each open <a>, "" when none worth showing
 		linkStart []int
 		overflow  int // open <a> beyond maxOpenLinks, not tracked
+		// Font size inherits, and layouts zero it on a container whose children set their own,
+		// so it hides text only where no closer element sets a size.
+		sizes []openSize
 	)
+	zeroed := func() bool { return len(sizes) > 0 && sizes[len(sizes)-1].zero }
 loop:
 	for !t.full() {
 		switch tz.Next() {
 		case html.ErrorToken:
 			break loop
 		case html.TextToken:
-			if skipDepth == 0 {
+			if skipDepth == 0 && !zeroed() {
 				t.text(string(tz.Text()))
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
@@ -162,6 +190,18 @@ loop:
 			if n := blockTags[name]; n > 0 {
 				t.newlines(n)
 			}
+			if !selfClosing {
+				if len(sizes) > 0 && sizes[len(sizes)-1].name == name && closesSibling[name] {
+					sizes = sizes[:len(sizes)-1]
+				}
+				if len(sizes) < maxOpenSizes {
+					set, zero := zeroFont(tok.Attr)
+					if !set {
+						zero = zeroed()
+					}
+					sizes = append(sizes, openSize{name, zero})
+				}
+			}
 			if name == "a" && !selfClosing {
 				if len(links) >= maxOpenLinks {
 					overflow++
@@ -177,6 +217,12 @@ loop:
 					skipDepth--
 				}
 				continue
+			}
+			for i := len(sizes) - 1; i >= 0; i-- {
+				if sizes[i].name == name {
+					sizes = sizes[:i]
+					break
+				}
 			}
 			if n := blockTags[name]; n > 0 {
 				t.newlines(n)

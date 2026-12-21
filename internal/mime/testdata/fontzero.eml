@@ -1,0 +1,14 @@
+From: news@example.com
+Subject: layout
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html><html><head><style>td{padding:0}</style></head><body>
+<div style=3D"display:none">Preview text</div>
+<table><tr><td align=3D"center" style=3D"font-size:0px; line-height:0p=
+x">ZERO-GAP<div style=3D"display:inline-block"><table><tr><td style=3D"fon=
+t-size:16px">Order shipped</td></tr></table></div><div style=3D"display:in=
+line-block"><p style=3D"FONT-SIZE: 14PX !important">Track it <span style=3D"font-size:0">SPAN-ZERO</span>today</p></div></td></tr>
+<tr><td style=3D"font-size:0">ROW-ZERO</td></tr></table>
+<p>Thanks</p></body></html>

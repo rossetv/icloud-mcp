@@ -130,6 +130,20 @@ func TestHTMLOnlyMessageHidesInvisibleText(t *testing.T) {
 	}
 }
 
+func TestZeroFontContainerShowsChildrenThatSetTheirOwnSize(t *testing.T) {
+	m := parseFixture(t, "fontzero.eml")
+	for _, want := range []string{"Order shipped", "Track it today", "Thanks"} {
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("text lacks %q: %q", want, m.Text)
+		}
+	}
+	for _, bad := range []string{"ZERO", "Preview"} {
+		if strings.Contains(m.Text, bad) {
+			t.Errorf("text leaks %q: %q", bad, m.Text)
+		}
+	}
+}
+
 func TestHTMLToTextStructure(t *testing.T) {
 	got := HTMLToText(strings.NewReader("<p>One</p><p>Two<br>three</p>  <ul><li>a</li><li>b</li></ul><div hidden><b>x</b></div>after"), 1000)
 	if got != "One\n\nTwo\nthree\n\na\nb\n\nafter" {
