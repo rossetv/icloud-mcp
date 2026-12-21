@@ -1,0 +1,386 @@
+#!/bin/bash
+# Installs a pinned, verified release of iCloud MCP, re-signed with a local code-signing identity.
+# Run it from a checkout of this repository: the release must carry the entitlements in
+# packaging/icloud-mcp.entitlements, no more.
+#
+#   sudo deploy/install.sh --version 1.2.3 --sha256 <tarball sha256> --identity "iCloud MCP Local" \
+#     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db --user someone
+#   sudo deploy/install.sh --make-identity --identity "iCloud MCP Local" \
+#     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db
+#   sudo deploy/install.sh --rotate-audit --user someone
+set -euo pipefail
+
+# Every system path starts with this; empty except under deploy/test.
+prefix="${ICLOUD_MCP_TEST_PREFIX:-}"
+
+app_name="iCloud MCP.app"
+exe_name="icloud-mcp"
+app="$prefix/Applications/$app_name"
+new_app="$app.new"
+# Fixed: the app's sandbox entitlements name these two folders.
+config_dir="$prefix/Library/Application Support/icloud-mcp"
+log_dir="$prefix/Library/Logs/icloud-mcp"
+config="$config_dir/config.json"
+secret="$config_dir/gateway-secret"
+audit="$log_dir/audit.log"
+stderr_log="$log_dir/stderr.log"
+issuer="https://token.actions.githubusercontent.com"
+here="$(cd "$(dirname "$0")" && pwd)"
+entitlements="$(dirname "$here")/packaging/icloud-mcp.entitlements"
+
+usage() {
+	cat >&2 <<'EOF'
+usage: install.sh --version X.Y.Z --sha256 HEX --identity NAME --keychain PATH --user USER
+                  [--label LABEL] [--repo OWNER/REPO]
+       install.sh --make-identity --identity NAME --keychain PATH
+       install.sh --rotate-audit --user USER [--label LABEL]
+EOF
+	exit 2
+}
+
+die() {
+	echo "install.sh: $*" >&2
+	exit 1
+}
+
+# bootout can return while the old service is still ending; replacing the app or bootstrapping
+# before it is gone fails.
+wait_unloaded() {
+	for _ in $(seq 1 30); do
+		launchctl print "gui/$uid/$label" >/dev/null 2>&1 || return 0
+		sleep 1
+	done
+	die "the old service did not stop within 30 seconds; the installed app is unchanged, and the service is now stopped: run the install again"
+}
+
+rotate_label="" rotate_plist=""
+mode=install_release version="" sha256="" identity="" keychain="" user=""
+label="io.github.rossetv.icloud-mcp"
+repo="rossetv/icloud-mcp"
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--version | --sha256 | --identity | --keychain | --user | --label | --repo)
+		[ $# -ge 2 ] || usage
+		case "$1" in
+		--version) version="$2" ;;
+		--sha256) sha256="$2" ;;
+		--identity) identity="$2" ;;
+		--keychain) keychain="$2" ;;
+		--user) user="$2" ;;
+		--label) label="$2" ;;
+		--repo) repo="$2" ;;
+		esac
+		shift 2
+		;;
+	--make-identity | --rotate-audit)
+		[ "$mode" = install_release ] || usage
+		if [ "$1" = --make-identity ]; then mode=make_identity; else mode=rotate_audit; fi
+		shift
+		;;
+	*) usage ;;
+	esac
+done
+
+check_identity_args() {
+	local identity_re='^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+	[[ "$identity" =~ $identity_re ]] ||
+		die "--identity: letters, digits, spaces, dots, dashes and underscores only"
+	case "$keychain" in
+	/*.keychain-db) ;;
+	*) die "--keychain: must be an absolute path ending in .keychain-db" ;;
+	esac
+}
+
+check_label() {
+	[[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "--label: letters, digits, dots and dashes only"
+}
+
+# Sets uid and home for --user, a real account other than root.
+resolve_user() {
+	[[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die "--user: a user name"
+	uid="$(id -u "$user" 2>/dev/null)" || die "--user: no such user"
+	[[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" != 0 ] || die "--user: the user the service runs as, not root"
+	home="$(dscl -plist . -read "/Users/$user" NFSHomeDirectory 2>/dev/null |
+		plutil -extract dsAttrTypeStandard:NFSHomeDirectory.0 raw -o - -)" || die "--user: no home folder"
+	[[ "$home" = /* ]] && [ -d "$home" ] || die "--user: no home folder"
+}
+
+no_link() {
+	local p
+	for p; do
+		[ ! -L "$p" ] || die "$p is a symbolic link"
+	done
+}
+
+root_only_dir() {
+	[ -d "$1" ] && [ ! -L "$1" ] || die "$1 is not a folder"
+	local owner perm
+	read -r owner perm < <(stat -f '%u %Lp' "$1")
+	[ "$owner" = 0 ] && [ $((8#$perm & 8#022)) = 0 ] || die "$1 must be root's, writable by root alone"
+}
+
+check_keychain() {
+	[ -f "$keychain" ] && [ ! -L "$keychain" ] || die "--keychain: no such file"
+	[ "$(stat -f '%u %Lp' "$keychain")" = "0 600" ] || die "--keychain: must be root's, mode 0600"
+	root_only_dir "$(dirname "$keychain")"
+}
+
+# The release workflow signs with cosign 3, whose bundle format older versions cannot read.
+check_cosign() {
+	local v
+	v="$(cosign version 2>&1 | awk '$1 == "GitVersion:" {print $2}')"
+	[[ "$v" =~ ^v?([0-9]+)\. ]] && [ "${BASH_REMATCH[1]}" -ge 3 ] ||
+		die "cosign ${v:-of unknown version} cannot read the release's signature: install cosign 3 or later"
+}
+
+need_root() {
+	[ "$(id -u)" = 0 ] || die "run with sudo"
+	local tool
+	for tool in "$@"; do
+		command -v "$tool" >/dev/null || die "$tool not found in PATH"
+	done
+	work="$(mktemp -d -t icloud-mcp-install)"
+}
+
+same_plist() {
+	plutil -convert xml1 -o "$work/a.xml" "$1" &&
+		plutil -convert xml1 -o "$work/b.xml" "$2" &&
+		cmp -s "$work/a.xml" "$work/b.xml"
+}
+
+work="" keychain_unlocked=0 new_keychain=0 trusted=0
+cleanup() {
+	local status=$?
+	if [ "$keychain_unlocked" = 1 ]; then
+		security lock-keychain "$keychain" || true
+	fi
+	# A half-made identity is removed, so --make-identity can run again.
+	if [ "$status" != 0 ] && [ "$trusted" = 1 ]; then
+		security remove-trusted-cert -d "$work/cert.pem" || true
+	fi
+	if [ "$status" != 0 ] && [ "$new_keychain" = 1 ]; then
+		security delete-keychain "$keychain" 2>/dev/null || rm -f "$keychain"
+	fi
+	if [ -n "$work" ]; then
+		rm -rf "$work"
+	fi
+}
+trap cleanup EXIT
+
+make_identity() {
+	check_identity_args
+	[ -z "$version$sha256$user" ] || usage
+	need_root openssl security
+	[ ! -e "$keychain" ] && [ ! -L "$keychain" ] || die "--keychain: $keychain already exists"
+	root_only_dir "$(dirname "$keychain")"
+	# A ten-year self-signed certificate: the same identity re-signs every update, so macOS
+	# keeps the app's privacy permissions.
+	openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=$identity" \
+		-addext "basicConstraints=critical,CA:false" \
+		-addext "keyUsage=critical,digitalSignature" \
+		-addext "extendedKeyUsage=critical,codeSigning" \
+		-keyout "$work/key.pem" -out "$work/cert.pem"
+	new_keychain=1
+	# No -p: security asks for the new keychain's password on the terminal.
+	security create-keychain "$keychain"
+	keychain_unlocked=1
+	chmod 0600 "$keychain"
+	security set-keychain-settings -l -u -t 300 "$keychain"
+	security import "$work/key.pem" -k "$keychain" -t priv -x -T /usr/bin/codesign
+	security import "$work/cert.pem" -k "$keychain" -t cert
+	# Lets codesign use the key without a dialog; asks for the keychain password.
+	security set-key-partition-list -S apple-tool:,apple: -s -t private "$keychain"
+	# The admin trust domain, since codesign runs as root during the install.
+	trusted=1
+	security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$work/cert.pem"
+	security find-identity -v -p codesigning "$keychain"
+	security lock-keychain "$keychain"
+	keychain_unlocked=0 new_keychain=0 trusted=0
+}
+
+reflag() {
+	local f
+	for f in "$@"; do
+		[ ! -e "$f" ] || chflags -h sappnd "$f" || true
+	done
+}
+
+# The program never rotates its audit log: the append-only flag forbids it. This moves the log
+# aside, still append-only, and starts a new one.
+rotate_audit() {
+	[ -z "$version$sha256$identity$keychain" ] || usage
+	check_label
+	resolve_user
+	need_root chown chflags launchctl
+	root_only_dir "$log_dir"
+	[ -f "$audit" ] && [ ! -L "$audit" ] || die "$audit is not a file"
+	local old
+	old="$log_dir/audit-$(date -u +%Y%m%dT%H%M%SZ).log"
+	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
+	# The service user owns the live log, so it must not own the file once the flag is off.
+	# macOS refuses chown and chmod on an append-only file, so the flag comes off first.
+	# A failure from here on puts the flag back on whichever file is left.
+	set -E
+	trap 'reflag "$audit" "$old"' ERR
+	chflags -h nosappnd "$audit"
+	chown root:wheel "$audit"
+	chmod 0600 "$audit"
+	mv "$audit" "$old"
+	chflags -h sappnd "$old"
+	install -m 0600 -o "$uid" -g wheel /dev/null "$audit"
+	chflags -h sappnd "$audit"
+	trap - ERR
+	set +E
+	# The program holds the old file open until it restarts.
+	launchctl kickstart -k "gui/$uid/$label" 2>/dev/null ||
+		echo "the service is not running; it writes to the new log when it starts"
+	echo "moved the audit log to $old"
+	trim_stderr
+}
+
+# launchd keeps stderr.log open for appending, so a renamed file would go on growing: past this
+# size it is emptied in place instead, and the service goes on writing at the start.
+stderr_max=$((10 * 1024 * 1024))
+trim_stderr() {
+	[ -e "$stderr_log" ] || [ -L "$stderr_log" ] || return 0
+	[ -f "$stderr_log" ] && [ ! -L "$stderr_log" ] || die "$stderr_log is not a file"
+	if [ "$(stat -f %z "$stderr_log")" -gt "$stderr_max" ]; then
+		: >"$stderr_log"
+		echo "emptied $stderr_log"
+	fi
+}
+
+install_release() {
+	check_identity_args
+	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version: must be X.Y.Z"
+	[[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || die "--sha256: must be 64 lower-case hex digits"
+	check_label
+	rotate_label="$label.rotate"
+	rotate_plist="$prefix/Library/LaunchDaemons/$rotate_label.plist"
+	[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo: must be OWNER/REPO"
+	resolve_user
+	[ -f "$entitlements" ] || die "$entitlements not found: run from a checkout of the repository"
+	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo
+	check_keychain
+	check_cosign
+	no_link "$app" "$new_app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
+		"$config_dir/install.sh" "$rotate_plist"
+
+	local arch=amd64
+	if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+		arch=arm64
+	fi
+	local base="icloud-mcp-$version-darwin-$arch"
+	local tarball="$work/$base.tar.gz"
+	local url="https://github.com/$repo/releases/download/v$version/$base.tar.gz"
+	# The release workflow runs only by hand from main (never on a tag), so this one exact
+	# identity proves the release was built by this repository's CI from main.
+	local cert_identity="https://github.com/$repo/.github/workflows/release.yml@refs/heads/main"
+
+	# 1. Download, then check the pinned digest and the signature before using a byte of it.
+	curl -fsSL --proto =https --retry 3 -o "$tarball" "$url"
+	curl -fsSL --proto =https --retry 3 -o "$tarball.sigstore.json" "$url.sigstore.json"
+	[ "$(shasum -a 256 "$tarball" | awk '{print $1}')" = "$sha256" ] ||
+		die "sha256 of the release does not match the pinned value"
+	cosign verify-blob --bundle "$tarball.sigstore.json" \
+		--certificate-identity "$cert_identity" \
+		--certificate-oidc-issuer "$issuer" "$tarball" ||
+		die "the release signature does not check"
+
+	# 2. Unpack in the root-only work folder and check the bundle is what the release says.
+	local src="$work/x/$base"
+	mkdir "$work/x"
+	tar -xzf "$tarball" -C "$work/x"
+	[ -d "$src/$app_name" ] && [ -f "$src/entitlements.plist" ] && [ -f "$src/Info.plist" ] ||
+		die "the release is missing the app, its entitlements or its Info.plist"
+	cmp -s "$src/Info.plist" "$src/$app_name/Contents/Info.plist" || die "the shipped Info.plist differs from the app's"
+	[ "$(plutil -extract CFBundleExecutable raw -o - "$src/Info.plist")" = "$exe_name" ] ||
+		die "the app's executable is not $exe_name"
+	same_plist "$src/entitlements.plist" "$entitlements" ||
+		die "the release asks for other entitlements than $entitlements"
+
+	# 3. Re-sign with this checkout's entitlements; the keychain is unlocked only for this step.
+	security unlock-keychain "$keychain"
+	keychain_unlocked=1
+	codesign --force --options runtime --timestamp=none \
+		--entitlements "$entitlements" -s "$identity" --keychain "$keychain" "$src/$app_name"
+	security lock-keychain "$keychain"
+	keychain_unlocked=0
+	codesign --verify --strict "$src/$app_name"
+	codesign -d --entitlements - --xml "$src/$app_name" >"$work/signed.plist" 2>/dev/null
+	same_plist "$work/signed.plist" "$entitlements" ||
+		die "the signed entitlements differ from $entitlements"
+
+	# 4. Stage the new app beside the old one, so a failure leaves the old one in place. Root-owned
+	# so the user's own processes cannot change it.
+	no_link "$app" "$new_app"
+	rm -rf "$new_app"
+	ditto "$src/$app_name" "$new_app"
+	chown -R root:wheel "$new_app"
+	chmod -R go-w "$new_app"
+	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+	wait_unloaded
+	# Earlier versions installed the agent here, for every user who logs in.
+	rm -f "$prefix/Library/LaunchAgents/$label.plist"
+	no_link "$app"
+	rm -rf "$app"
+	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
+	mv -h "$new_app" "$app"
+	[ ! -L "$app" ] && [ "$(stat -f %u "$app")" = 0 ] || die "$app was changed during the install"
+
+	# 5. Configuration: a root-owned folder; files are created only when absent, never overwritten.
+	mkdir -p "$config_dir"
+	chown root:wheel "$config_dir"
+	chmod 0755 "$config_dir"
+	if [ ! -e "$config" ]; then
+		install -m 0644 -o root -g wheel "$here/config.example.json" "$config"
+	fi
+	if [ ! -e "$secret" ]; then
+		# Readable by the service user alone; openssl writes into the file made with that mode.
+		install -m 0600 -o "$uid" -g wheel /dev/null "$secret"
+		openssl rand -out "$secret" -hex 32
+	fi
+
+	# 6. Logs: the folder is root's, the files the user's. The audit log is append-only, so it can
+	# be added to and never rewritten, truncated or removed. launchd sends the program's error
+	# output to the other; the program writes only kinds of events there, never content.
+	mkdir -p "$log_dir"
+	chown root:wheel "$log_dir"
+	chmod 0755 "$log_dir"
+	if [ ! -e "$audit" ]; then
+		install -m 0600 -o "$uid" -g wheel /dev/null "$audit"
+	fi
+	chflags -h sappnd "$audit"
+	if [ ! -e "$stderr_log" ]; then
+		install -m 0600 -o "$uid" -g wheel /dev/null "$stderr_log"
+	fi
+
+	# 7. LaunchAgent: the user's own, in their LaunchAgents folder, so it loads for them alone.
+	# Written as the user, so root never follows a link placed there. Limited to the Aqua
+	# session so it runs in the user's login session, where the privacy permissions apply.
+	cp "$here/launchagent.plist.example" "$work/agent.plist"
+	plutil -replace Label -string "$label" "$work/agent.plist"
+	plutil -lint -s "$work/agent.plist"
+	local agents="$home/Library/LaunchAgents"
+	# shellcheck disable=SC2016,SC2024 # the inner shell expands its arguments; root reads, the user writes
+	sudo -u "#$uid" /bin/sh -c 'umask 022 && /bin/mkdir -p "$1" && /bin/rm -f "$2" && /bin/cat >"$2"' \
+		sh "$agents" "$agents/$label.plist" <"$work/agent.plist"
+	launchctl bootstrap "gui/$uid" "$agents/$label.plist"
+	launchctl kickstart -k "gui/$uid/$label"
+
+	# 8. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
+	# this script in the root-owned configuration folder, so nothing a user can write is run as root.
+	install -m 0755 -o root -g wheel "$here/install.sh" "$config_dir/install.sh"
+	cp "$here/rotate.plist.example" "$work/rotate.plist"
+	plutil -replace Label -string "$rotate_label" "$work/rotate.plist"
+	plutil -replace ProgramArguments.4 -string "$user" "$work/rotate.plist"
+	plutil -replace ProgramArguments.6 -string "$label" "$work/rotate.plist"
+	plutil -lint -s "$work/rotate.plist"
+	launchctl bootout "system/$rotate_label" 2>/dev/null || true
+	install -m 0644 -o root -g wheel "$work/rotate.plist" "$rotate_plist"
+	launchctl bootstrap system "$rotate_plist"
+	echo "installed $app_name $version for $user"
+}
+
+"$mode"

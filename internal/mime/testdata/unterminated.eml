@@ -1,0 +1,8 @@
+From: x@example.com
+Subject: unterminated
+Content-Type: multipart/mixed; boundary="b"
+
+--b
+Content-Type: text/plain
+
+no closing boundary

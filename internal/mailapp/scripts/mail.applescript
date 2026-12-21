@@ -1,0 +1,434 @@
+on listAccounts()
+	with timeout of 30 seconds
+		tell application "Mail"
+			set out to {}
+			repeat with a in accounts
+				set end of out to {name of a, email addresses of a, id of a}
+			end repeat
+			return out
+		end tell
+	end timeout
+end listAccounts
+
+on composeMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts, pSend)
+	with timeout of 120 seconds
+		set m to my buildMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts)
+		return my finish(m, pSend)
+	end timeout
+end composeMessage
+
+on replyTo(pId, pAcct, pBox, pAll, pBody, pFrom, pAtts, pSend)
+	with timeout of 120 seconds
+		set orig to my findMsg(pId, pAcct, pBox)
+		tell application "Mail"
+			set r to reply orig opening window false reply to all pAll
+			set content of r to pBody
+			if pFrom is not "" then set sender of r to pFrom
+		end tell
+		my attachFiles(r, pAtts)
+		return my finish(r, pSend)
+	end timeout
+end replyTo
+
+on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, pAtts)
+	with timeout of 300 seconds
+		set orig to my findMsg(pId, pAcct, pBox)
+		set paths to {}
+		if pWithAtts then set paths to my saveAttachments(orig, pDir)
+		set paths to paths & pAtts
+		tell application "Mail"
+			set r to forward orig opening window false
+			set content of r to pBody
+			if pFrom is not "" then set sender of r to pFrom
+		end tell
+		my addRecipients(r, pTo, {}, {})
+		my attachFiles(r, paths)
+		return my finish(r, pSend)
+	end timeout
+end forwardMessage
+
+on sendDraft(pId, pAcct, pBox, pDir)
+	with timeout of 300 seconds
+		set dm to my findDraft(pId, pAcct, pBox)
+		tell application "Mail"
+			set theSubject to subject of dm
+			set theBody to (content of dm) as text
+			set theSender to sender of dm
+			set toL to {}
+			repeat with r in to recipients of dm
+				set end of toL to address of r
+			end repeat
+			set ccL to {}
+			repeat with r in cc recipients of dm
+				set end of ccL to address of r
+			end repeat
+			set bccL to {}
+			repeat with r in bcc recipients of dm
+				set end of bccL to address of r
+			end repeat
+		end tell
+		set paths to my saveAttachments(dm, pDir)
+		set m to my buildMessage(theSender, toL, ccL, bccL, theSubject, theBody, paths)
+		set d to my finish(m, true)
+		set trashed to false
+		try
+			my toTrash(dm)
+			set trashed to true
+		on error number n
+			set trashed to (n is 9006)
+		end try
+		return {0, theSubject, "", "", trashed}
+	end timeout
+end sendDraft
+
+on setRead(pId, pAcct, pBox, pValue)
+	with timeout of 60 seconds
+		set m to my findMsg(pId, pAcct, pBox)
+		tell application "Mail" to set read status of m to pValue
+		return my describe(m)
+	end timeout
+end setRead
+
+on setFlagged(pId, pAcct, pBox, pValue)
+	with timeout of 60 seconds
+		set m to my findMsg(pId, pAcct, pBox)
+		tell application "Mail" to set flagged status of m to pValue
+		return my describe(m)
+	end timeout
+end setFlagged
+
+on moveMessage(pId, pAcct, pBox, pTarget)
+	with timeout of 120 seconds
+		set m to my findMsg(pId, pAcct, pBox)
+		set d to my describe(m)
+		tell application "Mail"
+			set acct to account of (mailbox of m)
+			set tgt to my findMailbox(acct, pTarget)
+			if tgt is missing value then error "mailbox not found" number 9002
+			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
+			my refuseTrash(m, my pathOf(tgt))
+			move m to tgt
+			set item 3 of d to my pathOf(tgt)
+		end tell
+		set item 1 of d to 0
+		return d
+	end timeout
+end moveMessage
+
+-- Filing into the Trash is for deleteMessage, whatever language the account names it in.
+-- Only an account with no Trash (9005) has nothing to compare with; any other failure stops the move.
+on refuseTrash(m, pTargetPath)
+	try
+		set p to my pathOf(my trashOf(m))
+	on error number n
+		if n is not 9005 then error number n
+		return
+	end try
+	my refuseSame(pTargetPath, p, 9010)
+end refuseTrash
+
+on archiveMessage(pId, pAcct, pBox)
+	with timeout of 120 seconds
+		set m to my findMsg(pId, pAcct, pBox)
+		set d to my describe(m)
+		tell application "Mail"
+			set acct to account of (mailbox of m)
+			-- Only Mail's own name for it: a search by name could find a folder of the user's inside another.
+			set tgt to my namedMailbox(acct, {"Archive"})
+			if tgt is missing value then error "no archive mailbox" number 9003
+			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
+			move m to tgt
+			set item 3 of d to my pathOf(tgt)
+		end tell
+		set item 1 of d to 0
+		return d
+	end timeout
+end archiveMessage
+
+-- A message already in its target is left alone.
+on refuseSame(pPath, pTargetPath, pNumber)
+	considering case
+		if pPath is pTargetPath then error "already in the mailbox" number pNumber
+	end considering
+end refuseSame
+
+on deleteMessage(pId, pAcct, pBox)
+	with timeout of 120 seconds
+		return my toTrash(my findMsg(pId, pAcct, pBox))
+	end timeout
+end deleteMessage
+
+-- Calls run one at a time, so this returns only once the call before it has ended.
+on settle()
+	return 0
+end settle
+
+-- helpers
+
+on findMsg(pId, pAcct, pBox)
+	tell application "Mail"
+		try
+			set ms to (messages of mailbox pBox of account pAcct whose id is pId)
+			if (count of ms) > 0 then return item 1 of ms
+		end try
+		repeat with a in accounts
+			repeat with b in mailboxes of a
+				try
+					set ms to (messages of b whose id is pId)
+					if (count of ms) > 0 then return item 1 of ms
+				end try
+			end repeat
+		end repeat
+	end tell
+	error "message not found" number 9001
+end findMsg
+
+-- Mail's drafts mailbox holds every account's drafts, wherever the account keeps them.
+on findDraft(pId, pAcct, pBox)
+	tell application "Mail"
+		set ms to (messages of drafts mailbox whose id is pId)
+		if (count of ms) > 0 then return item 1 of ms
+	end tell
+	my findMsg(pId, pAcct, pBox)
+	error "not a draft" number 9008
+end findDraft
+
+on describe(m)
+	tell application "Mail"
+		set b to mailbox of m
+		return {id of m, subject of m, my pathOf(b), name of account of b}
+	end tell
+end describe
+
+-- A mailbox's path as the mail store names it, e.g. "[Gmail]/Spam".
+on pathOf(b)
+	tell application "Mail"
+		set p to name of b
+		try
+			set c to container of b
+			repeat while class of c is container
+				set p to (name of c) & "/" & p
+				set c to container of c
+			end repeat
+		end try
+	end tell
+	return p
+end pathOf
+
+-- Mail finds a path ("[Gmail]/Spam") and its own names for an account's special
+-- mailboxes ("Junk" is Gmail's "[Gmail]/Spam"), in exact case only; failing that,
+-- the one mailbox whose name or path matches in any case.
+on findMailbox(acct, pName)
+	set b to my namedMailbox(acct, {my specialName(pName), pName})
+	if b is not missing value then return b
+	tell application "Mail"
+		set boxes to mailboxes of acct
+		set names to name of mailboxes of acct
+	end tell
+	set paths to names
+	if pName contains "/" then
+		set paths to {}
+		repeat with x in boxes
+			set end of paths to my pathOf(contents of x)
+		end repeat
+	end if
+	set i to my pickMailbox(pName, names, paths)
+	if i is 0 then return missing value
+	return item i of boxes
+end findMailbox
+
+-- Mail's own name for a special mailbox, in the case Mail needs.
+on specialName(pName)
+	repeat with n in {"INBOX", "Drafts", "Sent", "Junk", "Trash", "Archive"}
+		if pName is (contents of n) then return contents of n
+	end repeat
+	return pName
+end specialName
+
+-- The index of the one mailbox whose name or path is pName, in any case; 0 for none or several.
+on pickMailbox(pName, names, paths)
+	set found to 0
+	repeat with i from 1 to count of names
+		if (item i of names) is pName or (item i of paths) is pName then
+			if found is not 0 then return 0
+			set found to i
+		end if
+	end repeat
+	return found
+end pickMailbox
+
+on namedMailbox(acct, names)
+	tell application "Mail"
+		repeat with n in names
+			try
+				set b to mailbox (contents of n) of acct
+				set dummy to name of b
+				return b
+			end try
+		end repeat
+	end tell
+	return missing value
+end namedMailbox
+
+-- The application's trash mailbox spans every account, so only the account's own will do.
+-- Its mailboxes are each account's trash, wherever the account keeps it (Gmail's is "[Gmail]/Bin").
+on trashOf(m)
+	tell application "Mail"
+		set acct to account of (mailbox of m)
+		set acctId to id of acct
+		set boxes to mailboxes of trash mailbox
+	end tell
+	set owners to {}
+	repeat with b in boxes
+		set end of owners to my accountIdOf(contents of b)
+	end repeat
+	set i to my pickOwned(acctId, owners)
+	if i is not 0 then return item i of boxes
+	set b to my namedMailbox(acct, {"Deleted Messages", "Trash", "Bin"})
+	if b is missing value then error "no trash mailbox" number 9005
+	return b
+end trashOf
+
+-- The id of a mailbox's account; empty for a local mailbox, which has none.
+on accountIdOf(b)
+	tell application "Mail"
+		try
+			set a to account of b
+			return id of a
+		end try
+	end tell
+	return ""
+end accountIdOf
+
+-- The index of the first mailbox owned by the account, matched by id since two accounts may share a name; 0 for none.
+on pickOwned(pAcctId, owners)
+	if pAcctId is "" then return 0
+	repeat with i from 1 to count of owners
+		if (item i of owners) is pAcctId then return i
+	end repeat
+	return 0
+end pickOwned
+
+-- Moving is the only safe way to remove mail: Mail crashes when a script marks a message
+-- as deleted. What is already in Trash is left alone.
+on toTrash(m)
+	set d to my describe(m)
+	set tgt to my trashOf(m)
+	set p to my pathOf(tgt)
+	my refuseSame(item 3 of d, p, 9006)
+	tell application "Mail" to move m to tgt
+	set item 1 of d to 0
+	set item 3 of d to p
+	return d
+end toTrash
+
+on buildMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts)
+	tell application "Mail"
+		set m to make new outgoing message with properties {subject:pSubject, content:pBody, visible:false}
+		if pFrom is not "" then set sender of m to pFrom
+	end tell
+	my addRecipients(m, pTo, pCc, pBcc)
+	my attachFiles(m, pAtts)
+	return m
+end buildMessage
+
+on addRecipients(m, pTo, pCc, pBcc)
+	tell application "Mail"
+		tell m
+			repeat with a in pTo
+				make new to recipient at end of to recipients with properties {address:(contents of a)}
+			end repeat
+			repeat with a in pCc
+				make new cc recipient at end of cc recipients with properties {address:(contents of a)}
+			end repeat
+			repeat with a in pBcc
+				make new bcc recipient at end of bcc recipients with properties {address:(contents of a)}
+			end repeat
+		end tell
+	end tell
+end addRecipients
+
+on attachFiles(m, pPaths)
+	tell application "Mail"
+		repeat with p in pPaths
+			tell content of m to make new attachment with properties {file name:(POSIX file (contents of p))} at after the last paragraph
+		end repeat
+	end tell
+end attachFiles
+
+on finish(m, pSend)
+	tell application "Mail"
+		set subj to subject of m
+		if pSend then
+			if not (send m) then error "send failed" number 9004
+			return {0, subj, "", ""}
+		end if
+		set known to id of (messages of drafts mailbox whose subject is subj)
+		save m
+	end tell
+	return my savedDraft(subj, known)
+end finish
+
+-- The saved draft is the one new id with its subject; with none or several, its id is unknown.
+on savedDraft(pSubject, pKnown)
+	repeat 20 times
+		delay 0.5
+		set fresh to {}
+		tell application "Mail"
+			repeat with x in (messages of drafts mailbox whose subject is pSubject)
+				if pKnown does not contain (id of x) then set end of fresh to (contents of x)
+			end repeat
+		end tell
+		if (count of fresh) is 1 then return my describe(item 1 of fresh)
+		if (count of fresh) > 1 then exit repeat
+	end repeat
+	return {0, pSubject, "", ""}
+end savedDraft
+
+-- Every attachment goes along or none does: one that is not downloaded stops the call before anything is made.
+on saveAttachments(m, pDir)
+	set out to {}
+	set used to {}
+	tell application "Mail"
+		set i to 0
+		repeat with a in mail attachments of m
+			if not (downloaded of a) then error "attachment not downloaded" number 9009
+			set i to i + 1
+			set n to my safeName(name of a)
+			set n to my freeName(n, used, i)
+			set end of used to n
+			set p to pDir & "/" & n
+			save a in (POSIX file p)
+			set end of out to p
+		end repeat
+	end tell
+	return out
+end saveAttachments
+
+-- A name no earlier file has; the comparison ignores case, as the disk does, and a renamed file is checked again.
+on freeName(n, used, i)
+	set base to n
+	set k to i
+	repeat while used contains n
+		set n to (k as text) & "-" & base
+		set k to k + 1
+	end repeat
+	return n
+end freeName
+
+on safeName(n)
+	set n to my replaceText(my replaceText(n, "/", "_"), ":", "_")
+	if n is "" then return "attachment"
+	if (text 1 thru 1 of n) is "." then set n to "_" & n
+	return n
+end safeName
+
+on replaceText(t, a, b)
+	set od to AppleScript's text item delimiters
+	set AppleScript's text item delimiters to a
+	set parts to text items of t
+	set AppleScript's text item delimiters to b
+	set r to parts as text
+	set AppleScript's text item delimiters to od
+	return r
+end replaceText

@@ -1,0 +1,539 @@
+// Package mime parses untrusted mail messages (RFC 5322, MIME and Apple's
+// .emlx wrapper) into readable text and a list of attachments. Every limit is
+// enforced while parsing; hitting one sets a flag and never panics.
+package mime
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"io"
+	stdmime "mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"net/textproto"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/html/charset"
+)
+
+// Limits bound every resource a message can make the parser use. A zero field
+// takes its default.
+type Limits struct {
+	MaxMessageBytes    int
+	MaxParts           int
+	MaxDepth           int
+	MaxTextChars       int
+	MaxHeaderBytes     int
+	MaxAttachmentBytes int
+}
+
+// DefaultLimits returns the limits used for any field left zero.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxMessageBytes:    50 << 20,
+		MaxParts:           200,
+		MaxDepth:           10,
+		MaxTextChars:       200_000,
+		MaxHeaderBytes:     256 << 10,
+		MaxAttachmentBytes: 30 << 20,
+	}
+}
+
+func (l Limits) withDefaults() Limits {
+	d := DefaultLimits()
+	if l.MaxMessageBytes <= 0 {
+		l.MaxMessageBytes = d.MaxMessageBytes
+	}
+	if l.MaxParts <= 0 {
+		l.MaxParts = d.MaxParts
+	}
+	if l.MaxDepth <= 0 {
+		l.MaxDepth = d.MaxDepth
+	}
+	if l.MaxTextChars <= 0 {
+		l.MaxTextChars = d.MaxTextChars
+	}
+	if l.MaxHeaderBytes <= 0 {
+		l.MaxHeaderBytes = d.MaxHeaderBytes
+	}
+	if l.MaxAttachmentBytes <= 0 {
+		l.MaxAttachmentBytes = d.MaxAttachmentBytes
+	}
+	return l
+}
+
+// Errors returned by ParseEMLX and Attachment.
+var (
+	ErrBadEMLX   = errors.New("not a valid emlx file")
+	ErrNoPart    = errors.New("no such part")
+	ErrMissing   = errors.New("attachment content is not stored in this message")
+	ErrTooLarge  = errors.New("attachment is too large")
+	errNoMessage = errors.New("empty message")
+)
+
+// Address is one mailbox. When an address cannot be parsed, Address holds the
+// raw header text and Name is empty.
+type Address struct {
+	Name    string
+	Address string
+}
+
+func (a Address) String() string {
+	switch {
+	case a.Name == "":
+		return a.Address
+	case a.Address == "":
+		return a.Name
+	}
+	return a.Name + " <" + a.Address + ">"
+}
+
+// Part is an attachment or other non-text part.
+type Part struct {
+	Index       string // dotted path, e.g. "1.2"
+	Filename    string
+	ContentType string
+	Size        int // decoded bytes
+	ContentID   string
+	Missing     bool // body is not stored in the message (partial emlx)
+}
+
+// Message is a parsed mail message.
+type Message struct {
+	Subject    string
+	From       []Address
+	To         []Address
+	Cc         []Address
+	Bcc        []Address
+	ReplyTo    []Address
+	Date       time.Time
+	MessageID  string
+	InReplyTo  string
+	References []string
+
+	Text       string
+	Truncated  bool // Text was cut at MaxTextChars
+	Incomplete bool // a size, part-count or depth limit left something out
+	Parts      []Part
+}
+
+// Parse parses a raw RFC 5322 message.
+func Parse(r io.Reader, lim Limits) (*Message, error) {
+	lim = lim.withDefaults()
+	data, err := io.ReadAll(io.LimitReader(r, int64(lim.MaxMessageBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	return parseBytes(data, lim)
+}
+
+func parseBytes(data []byte, lim Limits) (*Message, error) {
+	msg := &Message{}
+	if len(data) > lim.MaxMessageBytes {
+		data = data[:lim.MaxMessageBytes]
+		msg.Incomplete = true
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errNoMessage
+	}
+	h, body := splitEntity(data, lim.MaxHeaderBytes)
+	fillHeaders(msg, h)
+	w := &walker{lim: lim, msg: msg}
+	w.entity(h, body, "1", 0)
+	w.finish()
+	return msg, nil
+}
+
+// EMLX returns the RFC 5322 bytes inside an Apple .emlx file: a first line
+// holding the decimal byte count, that many bytes of message, then a plist
+// that is ignored. A file shorter than its count yields what is there.
+func EMLX(r io.Reader, lim Limits) ([]byte, error) {
+	lim = lim.withDefaults()
+	br := bufio.NewReaderSize(r, 64)
+	line, err := br.Peek(32)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return nil, err
+	}
+	nl := bytes.IndexByte(line, '\n')
+	if nl < 0 {
+		return nil, ErrBadEMLX
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(line[:nl])))
+	if err != nil || n < 0 {
+		return nil, ErrBadEMLX
+	}
+	_, _ = br.Discard(nl + 1)
+	if n > lim.MaxMessageBytes {
+		n = lim.MaxMessageBytes
+	}
+	return io.ReadAll(io.LimitReader(br, int64(n)))
+}
+
+// ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
+// absent (partial files keep attachments elsewhere) are marked Missing.
+func ParseEMLX(r io.Reader, lim Limits) (*Message, error) {
+	lim = lim.withDefaults()
+	data, err := EMLX(r, lim)
+	if err != nil {
+		return nil, err
+	}
+	return parseBytes(data, lim)
+}
+
+// Attachment returns the decoded bytes of the part at indexPath of the raw
+// message src, never more than lim.MaxAttachmentBytes.
+func Attachment(src []byte, indexPath string, lim Limits) ([]byte, Part, error) {
+	lim = lim.withDefaults()
+	if len(src) > lim.MaxMessageBytes {
+		src = src[:lim.MaxMessageBytes]
+	}
+	h, body := splitEntity(src, lim.MaxHeaderBytes)
+	w := &walker{lim: lim, msg: &Message{}, target: indexPath}
+	w.entity(h, body, "1", 0)
+	if w.hit == nil {
+		return nil, Part{}, ErrNoPart
+	}
+	if w.hit.part.Missing {
+		return nil, w.hit.part, ErrMissing
+	}
+	if len(w.hit.data) > lim.MaxAttachmentBytes {
+		return nil, w.hit.part, ErrTooLarge
+	}
+	return w.hit.data, w.hit.part, nil
+}
+
+type hit struct {
+	part Part
+	data []byte
+}
+
+type walker struct {
+	lim    Limits
+	msg    *Message
+	count  int
+	plain  []string
+	html   []string
+	target string
+	hit    *hit
+}
+
+func (w *walker) done() bool { return w.hit != nil }
+
+func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth int) {
+	if w.done() {
+		return
+	}
+	if w.target != "" && !strings.HasPrefix(w.target+".", path+".") {
+		return
+	}
+	w.count++
+	if w.count > w.lim.MaxParts || depth > w.lim.MaxDepth {
+		w.msg.Incomplete = true
+		return
+	}
+	ct, params := parseType(h.Get("Content-Type"))
+	switch {
+	case strings.HasPrefix(ct, "multipart/") && params["boundary"] != "":
+		w.multipart(params["boundary"], body, path, depth)
+	case ct == "message/rfc822":
+		p := w.partInfo(ct, h, path)
+		data := decode(body, h.Get("Content-Transfer-Encoding"))
+		p.Size = len(data)
+		w.record(p, data, false)
+		ih, ib := splitEntity(data, w.lim.MaxHeaderBytes)
+		w.entity(ih, ib, path+".1", depth+1)
+	default:
+		if strings.HasPrefix(ct, "multipart/") {
+			ct = "text/plain"
+		}
+		w.leaf(ct, params, h, body, path)
+	}
+}
+
+func (w *walker) multipart(boundary string, body []byte, path string, depth int) {
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	n := 0
+	for !w.done() {
+		p, err := mr.NextRawPart()
+		if err != nil {
+			break
+		}
+		n++
+		data, _ := io.ReadAll(p)
+		w.entity(p.Header, data, path+"."+strconv.Itoa(n), depth+1)
+		if w.msg.Incomplete && w.count > w.lim.MaxParts {
+			break
+		}
+	}
+	if n == 0 && w.target == "" {
+		// Broken boundaries: keep the content readable rather than lose it.
+		w.leaf("text/plain", nil, textproto.MIMEHeader{}, body, path)
+	}
+}
+
+func (w *walker) partInfo(ct string, h textproto.MIMEHeader, path string) Part {
+	return Part{
+		Index:       path,
+		ContentType: ct,
+		Filename:    filename(h),
+		ContentID:   strings.Trim(strings.TrimSpace(h.Get("Content-Id")), "<>"),
+	}
+}
+
+func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeader, body []byte, path string) {
+	p := w.partInfo(ct, h, path)
+	disp, _ := parseType(h.Get("Content-Disposition"))
+	isText := (ct == "text/plain" || ct == "text/html") && disp != "attachment" && p.Filename == ""
+	data := decode(body, h.Get("Content-Transfer-Encoding"))
+	p.Size = len(data)
+	if !isText && len(body) == 0 {
+		p.Missing = true
+	}
+	w.record(p, data, isText)
+	if !isText || w.target != "" {
+		return
+	}
+	text := toUTF8(data, params["charset"], w.lim.MaxTextChars*4)
+	if ct == "text/html" {
+		w.html = append(w.html, text)
+	} else {
+		w.plain = append(w.plain, text)
+	}
+}
+
+// record notes the part: as the target, or in the part list when it is not a body.
+func (w *walker) record(p Part, data []byte, isText bool) {
+	if w.target != "" {
+		if p.Index == w.target {
+			w.hit = &hit{part: p, data: data}
+		}
+		return
+	}
+	if !isText {
+		w.msg.Parts = append(w.msg.Parts, p)
+	}
+}
+
+func (w *walker) finish() {
+	text := strings.Join(w.plain, "\n\n")
+	if strings.TrimSpace(text) == "" && len(w.html) > 0 {
+		var cut bool
+		text, cut = htmlToText(strings.NewReader(strings.Join(w.html, "\n")), w.lim.MaxTextChars)
+		w.msg.Truncated = cut
+	} else {
+		text = cleanText(text)
+	}
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > w.lim.MaxTextChars {
+		text = cutRunes(text, w.lim.MaxTextChars)
+		w.msg.Truncated = true
+	}
+	w.msg.Text = text
+}
+
+func cutRunes(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+// splitEntity splits an entity into header and body, reading at most
+// maxHeader bytes of header.
+func splitEntity(data []byte, maxHeader int) (textproto.MIMEHeader, []byte) {
+	var hdr, body []byte
+	switch {
+	case bytes.HasPrefix(data, []byte("\r\n")):
+		body = data[2:]
+	case bytes.HasPrefix(data, []byte("\n")):
+		body = data[1:]
+	default:
+		end, sep := len(data), 0
+		for _, s := range []string{"\r\n\r\n", "\n\n"} {
+			if i := bytes.Index(data, []byte(s)); i >= 0 && i < end {
+				end, sep = i, len(s)
+			}
+		}
+		hdr = data[:end]
+		if end < len(data) {
+			body = data[end+sep:]
+		}
+	}
+	if len(hdr) > maxHeader {
+		hdr = hdr[:maxHeader]
+	}
+	var b bytes.Buffer
+	b.Write(hdr)
+	b.WriteString("\r\n\r\n")
+	h, _ := textproto.NewReader(bufio.NewReader(&b)).ReadMIMEHeader()
+	if h == nil {
+		h = textproto.MIMEHeader{}
+	}
+	return h, body
+}
+
+func parseType(v string) (string, map[string]string) {
+	if strings.TrimSpace(v) == "" {
+		return "text/plain", nil
+	}
+	t, params, err := stdmime.ParseMediaType(v)
+	if t == "" {
+		// Malformed parameters: keep the bare type.
+		t = strings.ToLower(strings.TrimSpace(strings.SplitN(v, ";", 2)[0]))
+		if err != nil && !strings.Contains(t, "/") {
+			t = "text/plain"
+		}
+	}
+	return t, params
+}
+
+func filename(h textproto.MIMEHeader) string {
+	_, dp := parseType(h.Get("Content-Disposition"))
+	name := dp["filename"]
+	if name == "" {
+		_, tp := parseType(h.Get("Content-Type"))
+		name = tp["name"]
+	}
+	name = decodeWords(name)
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+var wordDecoder = &stdmime.WordDecoder{
+	CharsetReader: func(label string, r io.Reader) (io.Reader, error) {
+		return charset.NewReaderLabel(label, r)
+	},
+}
+
+func decodeWords(s string) string {
+	out, err := wordDecoder.DecodeHeader(s)
+	if err != nil {
+		out = s
+	}
+	return clean(out)
+}
+
+// clean makes a header value one line of valid UTF-8 without control characters.
+func clean(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
+}
+
+func fillHeaders(m *Message, h textproto.MIMEHeader) {
+	m.Subject = decodeWords(h.Get("Subject"))
+	m.From = addresses(h, "From")
+	m.To = addresses(h, "To")
+	m.Cc = addresses(h, "Cc")
+	m.Bcc = addresses(h, "Bcc")
+	m.ReplyTo = addresses(h, "Reply-To")
+	if d, err := mail.ParseDate(strings.TrimSpace(h.Get("Date"))); err == nil {
+		m.Date = d
+	}
+	m.MessageID = clean(h.Get("Message-Id"))
+	m.InReplyTo = clean(h.Get("In-Reply-To"))
+	m.References = strings.Fields(clean(strings.Join(h.Values("References"), " ")))
+}
+
+func addresses(h textproto.MIMEHeader, key string) []Address {
+	raw := strings.Join(h.Values(key), ",")
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	p := mail.AddressParser{WordDecoder: wordDecoder}
+	list, err := p.ParseList(raw)
+	if err != nil {
+		return []Address{{Address: clean(raw)}}
+	}
+	out := make([]Address, 0, len(list))
+	for _, a := range list {
+		out = append(out, Address{Name: clean(a.Name), Address: clean(a.Address)})
+	}
+	return out
+}
+
+// decode undoes the content transfer encoding, leniently.
+func decode(body []byte, cte string) []byte {
+	switch strings.ToLower(strings.TrimSpace(cte)) {
+	case "base64":
+		return decodeBase64(body)
+	case "quoted-printable":
+		out, _ := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		return out
+	}
+	return body
+}
+
+func decodeBase64(body []byte) []byte {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	var ok [256]bool
+	for i := 0; i < len(alphabet); i++ {
+		ok[alphabet[i]] = true
+	}
+	buf := make([]byte, 0, len(body))
+	for _, c := range body {
+		if ok[c] {
+			buf = append(buf, c)
+		} else if c == '=' {
+			break
+		}
+	}
+	if len(buf)%4 == 1 {
+		buf = buf[:len(buf)-1]
+	}
+	out := make([]byte, len(buf)*3/4+3)
+	n, _ := base64.RawStdEncoding.Decode(out, buf)
+	return out[:n]
+}
+
+// toUTF8 converts body from the named charset to UTF-8, reading at most max bytes.
+func toUTF8(data []byte, label string, max int) string {
+	var r io.Reader = bytes.NewReader(data)
+	if label != "" {
+		if cr, err := charset.NewReaderLabel(label, r); err == nil {
+			r = cr
+		}
+	}
+	out, _ := io.ReadAll(io.LimitReader(r, int64(max)))
+	return strings.ToValidUTF8(string(out), "\uFFFD")
+}
+
+// cleanText normalises line ends and drops control and invisible characters.
+func cleanText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), invisible(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func invisible(r rune) bool {
+	switch r {
+	case '\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF', '\u00AD':
+		return true
+	}
+	return false
+}

@@ -1,0 +1,17 @@
+From: x@example.com
+Subject: hidden
+Content-Type: text/html; charset=utf-8
+
+<html><head><title>TITLE-HIDDEN</title><style>.a{margin:0}</style></head><body>
+<script>alert("SCRIPT-HIDDEN")</script>
+<p>Visible one</p>
+<div style="display: none">DISPLAY-HIDDEN <div>nested</div></div>
+<span style="font-size:0px">FONT-HIDDEN</span>
+<div hidden>ATTR-HIDDEN</div>
+<p aria-hidden="true">ARIA-HIDDEN</p>
+<div style="width:0;height:0;overflow:hidden">ZERO-HIDDEN</div>
+<p style="font-size:0.9em">Small but visible</p>
+<!-- COMMENT-HIDDEN -->
+<p>Go to <a href="https://example.com/x">our site</a> &amp; read &lt;this&gt;</p>
+<a href="javascript:alert(1)">bad link</a>
+</body></html>

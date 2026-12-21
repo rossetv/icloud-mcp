@@ -1,0 +1,248 @@
+// Package eventkit gives Go access to the user's calendars and reminders
+// through EventKit. Data crosses the cgo boundary as JSON.
+package eventkit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+)
+
+// AuthStatus is the macOS authorisation state for one kind of data.
+type AuthStatus int
+
+const (
+	NotDetermined AuthStatus = 0
+	Restricted    AuthStatus = 1
+	Denied        AuthStatus = 2
+	Authorized    AuthStatus = 3
+	WriteOnly     AuthStatus = 4
+)
+
+const (
+	permCalendars = "Calendars"
+	permReminders = "Reminders"
+)
+
+// PermissionError means macOS has not granted access; the person must grant it.
+type PermissionError struct{ Permission string }
+
+func (e *PermissionError) Error() string { return e.Permission + " access is not granted" }
+
+// MissingPermission names the macOS permission to grant.
+func (e *PermissionError) MissingPermission() string { return e.Permission }
+
+// Store reads and writes calendars and reminders.
+type Store struct {
+	invoke func(request string) string
+	mu     sync.Mutex // one call in the event store at a time
+}
+
+// New returns a Store backed by the real EventKit store.
+func New() *Store { return &Store{invoke: nativeInvoke} }
+
+type request struct {
+	Op   string `json:"op"`
+	Args any    `json:"args,omitempty"`
+}
+
+type reply struct {
+	Result json.RawMessage `json:"result"`
+	Error  string          `json:"error"`
+}
+
+// call runs one bridge operation and decodes its result into out (may be nil).
+func (s *Store) call(ctx context.Context, op string, args, out any) error {
+	body, err := json.Marshal(request{Op: op, Args: args})
+	if err != nil {
+		return err
+	}
+	done := make(chan string, 1)
+	go func() {
+		if op != "status" { // status never blocks, and must not wait behind a permission prompt
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if ctx.Err() != nil { // the caller was told this timed out, so it must not run later
+				return
+			}
+		}
+		done <- s.invoke(string(body))
+	}()
+	var raw string
+	select {
+	case raw = <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var r reply
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return errors.New("calendar access returned an unreadable answer")
+	}
+	if r.Error != "" {
+		return bridgeError(r.Error)
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(r.Result, out); err != nil {
+		return errors.New("calendar access returned an unreadable answer")
+	}
+	return nil
+}
+
+// Invalid is a request the caller must fix. Its text is fixed words, never the caller's input.
+type Invalid string
+
+func (e Invalid) Error() string { return string(e) }
+
+// The conditions of the calendar store the tools report in plain words.
+var (
+	ErrNotFound   = errors.New("not found")
+	ErrReadOnly   = errors.New("calendar is read-only")
+	ErrNoCalendar = errors.New("unknown calendar")
+	// ErrNeedsOccurrence means the event repeats, so changing or deleting just
+	// this one needs the start of the occurrence.
+	ErrNeedsOccurrence = errors.New("this event repeats; say which occurrence")
+)
+
+// bridgeError names an error the bridge reported; its texts are fixed in the bridge.
+func bridgeError(msg string) error {
+	switch msg {
+	case "event not found", "reminder not found":
+		return ErrNotFound
+	case "calendar is read-only":
+		return ErrReadOnly
+	case "unknown calendar":
+		return ErrNoCalendar
+	case "this event repeats; say which occurrence":
+		return ErrNeedsOccurrence
+	case "the end is before the start", "the event has no start", "the event has no end", "the event has no calendar",
+		"the start is too far ahead", "the event is longer than its repeat", "the alarm is later than its repeat",
+		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range":
+		return Invalid(msg)
+	}
+	return errors.New(msg)
+}
+
+// Status reports the authorisation state for calendars and reminders.
+func (s *Store) Status() (events, reminders AuthStatus) {
+	var st struct{ Events, Reminders int }
+	if err := s.call(context.Background(), "status", nil, &st); err != nil {
+		return NotDetermined, NotDetermined
+	}
+	return AuthStatus(st.Events), AuthStatus(st.Reminders)
+}
+
+// RequestAccess asks macOS for full access to calendars and reminders. It can
+// show a permission prompt, so only serve calls it, at start, for undecided access.
+func (s *Store) RequestAccess(ctx context.Context) error {
+	var granted struct{ Events, Reminders bool }
+	if err := s.call(ctx, "requestAccess", nil, &granted); err != nil {
+		return err
+	}
+	if !granted.Events {
+		return &PermissionError{permCalendars}
+	}
+	if !granted.Reminders {
+		return &PermissionError{permReminders}
+	}
+	return nil
+}
+
+func (s *Store) require(permission string) error {
+	events, reminders := s.Status()
+	st := events
+	if permission == permReminders {
+		st = reminders
+	}
+	if st != Authorized {
+		return &PermissionError{permission}
+	}
+	return nil
+}
+
+// do checks the permission, then runs the operation.
+func (s *Store) do(ctx context.Context, permission, op string, args, out any) error {
+	if err := s.require(permission); err != nil {
+		return err
+	}
+	return s.call(ctx, op, args, out)
+}
+
+// Calendar is an event calendar or a reminder list.
+type Calendar struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Source   string `json:"source"`
+	Colour   string `json:"colour"`
+	Writable bool   `json:"writable"`
+	Type     string `json:"type"`
+}
+
+const (
+	defaultLimit = 50
+	maxLimit     = 200
+)
+
+func capLimit(n int) int {
+	switch {
+	case n <= 0:
+		return defaultLimit
+	case n > maxLimit:
+		return maxLimit
+	}
+	return n
+}
+
+func containsFold(text string, fields ...string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if text == "" {
+		return true
+	}
+	for _, f := range fields {
+		if strings.Contains(strings.ToLower(f), text) {
+			return true
+		}
+	}
+	return false
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// wireTime formats a time for the bridge: a date for all-day, else an instant.
+func wireTime(t time.Time, dateOnly bool) string {
+	if dateOnly {
+		return t.Format(time.DateOnly)
+	}
+	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// parseWire reads a bridge time. A date becomes local midnight.
+func parseWire(s, zone string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if len(s) == len(time.DateOnly) {
+		return time.ParseInLocation(time.DateOnly, s, time.Local)
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return t, err
+	}
+	if loc, err := time.LoadLocation(zone); err == nil && zone != "" {
+		t = t.In(loc)
+	}
+	return t, nil
+}
+
+func wireTimePtr(t *time.Time, dateOnly bool) *string {
+	if t == nil {
+		return nil
+	}
+	return ptr(wireTime(*t, dateOnly))
+}
+
+func errField(name string) error { return Invalid(name + " is required") }

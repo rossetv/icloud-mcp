@@ -1,0 +1,137 @@
+name: Release
+
+# A release is started by hand from main, never by pushing a tag. The signing certificate then
+# names this workflow on refs/heads/main, so deploy/install.sh can prove "built by this
+# repository's CI from main" offline, with one exact identity. A tag workflow would be signed
+# as refs/tags/..., which proves nothing about where the tagged commit lives.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, without the v (for example 1.2.3)
+        required: true
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Least-privilege default: jobs opt in to the permissions they need.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Bundle (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main'
+    # Both builds run on the arm64 runner; the amd64 one cross-compiles with cgo.
+    runs-on: macos-15
+
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [arm64, amd64]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          # No cache: a release is built from a clean slate, not from what earlier runs left.
+          cache: false
+
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z" >&2; exit 1; }
+
+      - name: Build the bundle
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+        run: packaging/bundle.sh "$ARCH" "$RUNNER_TEMP/out"
+
+      - name: Pack the bundle with its entitlements and Info.plist
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ents=(packaging/*.entitlements)
+          [ "${#ents[@]}" -eq 1 ] || { echo "expected one packaging/*.entitlements file" >&2; exit 1; }
+          app="$RUNNER_TEMP/out/iCloud MCP.app"
+          [ -d "$app" ] || { echo "bundle not found" >&2; exit 1; }
+          name="icloud-mcp-$VERSION-darwin-$ARCH"
+          mkdir -p "$RUNNER_TEMP/pack/$name" dist
+          cp -R "$app" "$RUNNER_TEMP/pack/$name/"
+          cp "${ents[0]}" "$RUNNER_TEMP/pack/$name/entitlements.plist"
+          cp "$app/Contents/Info.plist" "$RUNNER_TEMP/pack/$name/Info.plist"
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "dist/$name.tar.gz" -C "$RUNNER_TEMP/pack" "$name"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: bundle-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Sign and publish
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Create the tag and the release.
+      contents: write
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: dist
+          pattern: bundle-*
+          merge-multiple: true
+
+      - name: Refuse a version that is already tagged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        # The release would otherwise attach to an existing tag, wherever it points.
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "tag v$VERSION already exists" >&2
+            exit 1
+          fi
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Whoever installs checks it with: cosign verify-blob --bundle <asset>.sigstore.json
+      # --certificate-identity https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/heads/main
+      # --certificate-oidc-issuer https://token.actions.githubusercontent.com <asset>
+      - name: Checksum and sign (keyless)
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for f in *.tar.gz; do
+            shasum -a 256 "$f" > "$f.sha256"
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes "Built and signed by the release workflow from main at $GITHUB_SHA." \
+            dist/*.tar.gz dist/*.sha256 dist/*.sigstore.json

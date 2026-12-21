@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.rossetv.icloud-mcp.rotate</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>/Library/Application Support/icloud-mcp/install.sh</string>
+		<string>--rotate-audit</string>
+		<string>--user</string>
+		<string>someone</string>
+		<string>--label</string>
+		<string>io.github.rossetv.icloud-mcp</string>
+	</array>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/icloud-mcp/rotate.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Weekday</key>
+		<integer>0</integer>
+		<key>Hour</key>
+		<integer>3</integer>
+		<key>Minute</key>
+		<integer>17</integer>
+	</dict>
+</dict>
+</plist>

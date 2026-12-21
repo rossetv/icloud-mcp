@@ -1,0 +1,27 @@
+From: Alice <alice@example.com>
+Subject: Fwd: hi
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/plain
+
+Forwarding this.
+--outer
+Content-Type: message/rfc822
+
+From: Dan <dan@example.org>
+Subject: inner
+Content-Type: multipart/mixed; boundary="inner"
+
+--inner
+Content-Type: text/plain
+
+Inner words.
+--inner
+Content-Type: image/png; name="pic.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--inner--
+
+--outer--

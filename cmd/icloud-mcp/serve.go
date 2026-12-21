@@ -1,0 +1,244 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/access"
+	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/config"
+	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/mail"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
+	"github.com/rossetv/icloud-mcp/internal/marker"
+	"github.com/rossetv/icloud-mcp/internal/mcp"
+	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/notes"
+	"github.com/rossetv/icloud-mcp/internal/server"
+)
+
+const (
+	readTimeout  = 15 * time.Second
+	shutdownWait = 15 * time.Second
+	// Messages reads a sent file after the send returns, so a staged file is kept this long.
+	sweepEvery   = time.Hour
+	stagedMaxAge = time.Hour
+	// writeSlack is added to the call timeout. The write deadline runs from the end
+	// of the headers, so it covers reading the body, the front's wait past the
+	// call timeout, and writing the answer.
+	writeSlack = readTimeout + server.CallMargin + 5*time.Second
+)
+
+// useContainerTemp makes os.TempDir the container's own folder. App Sandbox set-up
+// changes TMPDIR too late for Go to see it, and Go's copy names a forbidden folder.
+func useContainerTemp(realHome, dataHome string) error {
+	if dataHome == realHome {
+		return nil
+	}
+	return os.Setenv("TMPDIR", filepath.Join(dataHome, "tmp"))
+}
+
+// starter is where serve gets its config and audit log; tests replace both.
+type starter struct {
+	load      func() (config.Config, error)
+	openAudit func(path string) (*audit.Log, error)
+}
+
+func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) error {
+	cfg, err := st.load()
+	if err != nil {
+		return fmt.Errorf("config is not right:\n%w", err)
+	}
+	addr, err := listenAddr(cfg.Listen, cfg.AllowNonLoopback)
+	if err != nil {
+		return err
+	}
+	home, err := config.RealHome()
+	if err != nil {
+		return err
+	}
+	// Under the App Sandbox these are the app's own container.
+	dataHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+
+	if err := useContainerTemp(home, dataHome); err != nil {
+		return err
+	}
+
+	auditLog, err := st.openAudit(cfg.AuditLog)
+	if err != nil {
+		return fmt.Errorf("audit log: %w", err)
+	}
+	defer func() { _ = auditLog.Close() }()
+
+	markers, err := marker.Open(filepath.Join(dataHome, "Library", "Application Support", "icloud-mcp", "markers"))
+	if err != nil {
+		return fmt.Errorf("markers: %w", err)
+	}
+
+	mailScript, err := mailapp.Compile()
+	if err != nil {
+		return fmt.Errorf("mail script: %w", err)
+	}
+	notesScript, err := osa.Compile("Notes", notes.Source())
+	if err != nil {
+		return fmt.Errorf("notes script: %w", err)
+	}
+	sender, err := messages.NewSender()
+	if err != nil {
+		return fmt.Errorf("messages script: %w", err)
+	}
+
+	stageDir := os.TempDir()
+	events := eventkit.New()
+	mailStore := lazyMail{newLazy("mail", "Mail has no data on this Mac; set up an account in Mail first",
+		func() (*mail.Store, error) { return mail.Open(home) }, log)}
+	messageStore := lazyMessages{newLazy("messages", "Messages has no history on this Mac; sign in to Messages first",
+		func() (*messages.Store, error) { return messages.Open(home) }, log)}
+	driveStore := lazyDrive{newLazy("drive", "iCloud Drive is not turned on for this Mac",
+		func() (*drive.Drive, error) { return drive.New(home) }, log)}
+
+	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
+	handler, err := mcp.New(mcp.Deps{
+		Version:         version,
+		Audit:           auditLog,
+		Logger:          log,
+		CallTimeout:     timeout,
+		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
+		Tools: []mcp.Register{
+			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir),
+			mcp.CalendarTools(events),
+			mcp.ReminderTools(events),
+			mcp.ContactTools(mcp.NativeContacts{}),
+			mcp.NoteTools(notes.New(notesScript)),
+			mcp.DriveTools(driveStore),
+			mcp.MessageTools(messageStore, sender, markers, func(name string, data []byte) (string, func(), error) {
+				return mailapp.Stage(stageDir, name, data)
+			}),
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	opts := server.Options{
+		PublicHost:        cfg.PublicHost,
+		MaxRequestBytes:   cfg.Limits.MaxRequestBytes,
+		MaxResponseBytes:  cfg.Limits.MaxResponseBytes,
+		CallTimeout:       timeout,
+		RequestsPerMinute: cfg.Limits.RequestsPerMinute,
+		Logger:            log,
+	}
+	if cfg.GatewaySecret.IsSet() {
+		opts.GatewaySecret = []byte(cfg.GatewaySecret.Reveal())
+	}
+	switch cfg.Auth.Mode {
+	case config.ModeToken:
+		opts.Token = []byte(cfg.Auth.Token.Reveal())
+	case config.ModeCloudflare:
+		cf := cfg.Auth.Cloudflare
+		opts.Access, err = access.New(cf.TeamDomain, cf.Audience, cf.AllowedEmails)
+		if err != nil {
+			return err
+		}
+	}
+	front, err := server.New(opts, handler)
+	if err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	// Only now is it certain that no other copy of the program is using its files there.
+	if err := mailapp.ClearStale(stageDir); err != nil {
+		log.Warn("old temporary files could not be removed")
+	}
+	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, log)
+	srv := httpServer(front, timeout, log)
+	go askUndecided(ctx, p, log)
+	log.Info("serving", "listen", ln.Addr().String(), "auth", cfg.Auth.Mode)
+	return run(ctx, srv, ln, log)
+}
+
+// sweepStaged removes staged folders older than maxAge every interval until ctx ends.
+func sweepStaged(ctx context.Context, dir string, every, maxAge time.Duration, now func() time.Time, log *slog.Logger) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := mailapp.ClearOlder(dir, maxAge, now()); err != nil {
+				log.Warn("old temporary files could not be removed")
+			}
+		}
+	}
+}
+
+// listenAddr resolves the configured address to the one to bind, refusing
+// anything but a loopback address unless allowNonLoopback is set. "localhost"
+// is bound as 127.0.0.1 so a name lookup cannot move it.
+func listenAddr(listen string, allowNonLoopback bool) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("listen address %q: %w", listen, err)
+	}
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "", fmt.Errorf("listen address %q: the host must be an IP address or localhost", listen)
+	}
+	if !ip.IsLoopback() && !allowNonLoopback {
+		return "", fmt.Errorf("listen address %q is not loopback; set allow_non_loopback to use it", listen)
+	}
+	return net.JoinHostPort(ip.String(), port), nil
+}
+
+func httpServer(h http.Handler, callTimeout time.Duration, log *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      callTimeout + writeSlack,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+}
+
+// run serves until ctx ends, then lets calls under way finish.
+func run(ctx context.Context, srv *http.Server, ln net.Listener, log *slog.Logger) error {
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("stopping")
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		return err
+	}
+	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

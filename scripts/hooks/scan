@@ -1,0 +1,19 @@
+#!/bin/sh
+# Looks for secrets, IBANs and real email addresses in the commits of a git range (all history
+# when none is given): in the files they change, in their messages, and in their author and
+# committer fields, which gitleaks does not read. All of them are checked with the same rules, so
+# a personal address in a commit identity fails like one in a file; GitHub's no-reply forms pass.
+set -eu
+set -f
+cd "$(git rev-parse --show-toplevel)"
+range="${1:-}"
+flags="--redact --no-banner --log-level warn --verbose"
+config="--config .gitleaks.toml"
+
+if [ -n "$range" ]; then
+	gitleaks git $flags $config --log-opts "$range"
+else
+	gitleaks git $flags $config
+fi
+git log --format='%B' $range | gitleaks stdin $flags $config
+git log --format='%an%n%ae%n%cn%n%ce' $range | gitleaks stdin $flags $config

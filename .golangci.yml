@@ -1,0 +1,17 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - misspell
+  settings:
+    misspell:
+      locale: UK
+  exclusions:
+    paths:
+      # A copy of a third-party package, kept close to upstream; see its README.
+      - internal/pdf
+formatters:
+  enable:
+    - gofmt
