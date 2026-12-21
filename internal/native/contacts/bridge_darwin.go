@@ -1,7 +1,7 @@
 package contacts
 
 /*
-#cgo CFLAGS: -fobjc-arc
+#cgo CFLAGS: -fobjc-arc -fobjc-arc-exceptions
 #cgo LDFLAGS: -framework Contacts -framework Foundation
 #include <stdlib.h>
 #include "bridge.h"

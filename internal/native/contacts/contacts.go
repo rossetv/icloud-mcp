@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // MaxLimit is the most contacts one search returns.
@@ -327,7 +328,23 @@ func validPhone(s string) bool {
 
 var birthdayRe = regexp.MustCompile(`^(\d{4}-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$`)
 
-func validBirthday(s string) bool { return s == "" || birthdayRe.MatchString(s) }
+// validBirthday accepts YYYY-MM-DD or MM-DD naming a real date. MM-DD is
+// checked in a leap year so 02-29 stays valid; year 0000 is refused.
+func validBirthday(s string) bool {
+	if s == "" {
+		return true
+	}
+	if !birthdayRe.MatchString(s) {
+		return false
+	}
+	if len(s) == 5 {
+		s = "2000-" + s
+	} else if strings.HasPrefix(s, "0000-") {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
 
 func validateInput(in ContactInput) error {
 	if in.GivenName == "" && in.FamilyName == "" && in.MiddleName == "" && in.Nickname == "" &&
