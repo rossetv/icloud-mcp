@@ -575,15 +575,15 @@ func TestChangeRefusesANoteWithAttachmentsAtBothComparisons(t *testing.T) {
 }
 
 func TestDeleteRefusesASharedNoteBeforeDeleting(t *testing.T) {
-	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "if shared of n or shared of (container of n) then error", "delete n")
+	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "if shared of n or shared of c then error", "delete n")
 }
 
 func TestChangeRefusesASharedNoteOrFolderBeforeMakingACopy(t *testing.T) {
-	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "shared of n or shared of (container of n)", "9018", "make new note")
+	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "shared of n or shared of c", "9018", "make new note")
 }
 
 func TestDeleteRefusesANoteInASharedFolder(t *testing.T) {
-	inOrder(t, "deleteNote", "shared of n or shared of (container of n)", "delete n")
+	inOrder(t, "deleteNote", "shared of n or shared of c", "delete n")
 }
 
 func TestCreateRefusesASharedFolderBeforeMakingTheNote(t *testing.T) {
