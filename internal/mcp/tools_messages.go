@@ -305,12 +305,16 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			if len(data) == 0 {
 				return messageSentOut{}, Problem("the file is empty")
 			}
+			to := target(in.To, in.Chat)
+			if err := to.Validate(); err != nil {
+				return messageSentOut{}, err
+			}
 			// Messages may read the file after send returns, so it is left for the sweep of old staged files.
 			path, _, err := stage(in.Name, data)
 			if err != nil {
 				return messageSentOut{}, errors.Join(Problem("could not prepare the file"), err)
 			}
-			to, start := target(in.To, in.Chat), time.Now()
+			start := time.Now()
 			sent, err := snd.SendFile(ctx, to, path)
 			if err != nil {
 				return messageSentOut{}, messagesTimeout(err)
