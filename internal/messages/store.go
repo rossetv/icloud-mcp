@@ -1,0 +1,275 @@
+// Package messages reads the Messages history read-only and sends through the
+// Messages app. Text in messages is untrusted data written by others.
+package messages
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
+)
+
+const (
+	maxLimit  = 200
+	appleBase = 978307200 // 2001-01-01 UTC as Unix seconds
+	nanoCut   = 100_000_000_000
+)
+
+// Store reads chat.db.
+type Store struct {
+	db   *sqlite.DB
+	home string
+	unit int64 // database ticks per second
+	now  func() time.Time
+}
+
+// Open opens <home>/Library/Messages/chat.db read-only.
+func Open(home string) (*Store, error) {
+	db, err := sqlite.Open(filepath.Join(home, "Library", "Messages", "chat.db"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, home: home, unit: 1_000_000_000, now: time.Now}
+	var max int64
+	rows, err := db.Query(context.Background(), `SELECT COALESCE(MAX(date),0) FROM message`)
+	if err == nil {
+		if rows.Next() {
+			err = rows.Scan(&max)
+		} else {
+			err = rows.Err()
+		}
+		rows.Close()
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if max != 0 && max < nanoCut {
+		s.unit = 1
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) toTime(v int64) time.Time {
+	if v == 0 {
+		return time.Time{}
+	}
+	if v > nanoCut || v < -nanoCut {
+		return time.Unix(appleBase+v/1_000_000_000, v%1_000_000_000).UTC()
+	}
+	return time.Unix(appleBase+v, 0).UTC()
+}
+
+func (s *Store) fromTime(t time.Time) int64 {
+	return (t.Unix() - appleBase) * s.unit
+}
+
+func clamp(limit int) int {
+	if limit <= 0 {
+		return 50
+	}
+	return min(limit, maxLimit)
+}
+
+// Chat is one conversation.
+type Chat struct {
+	ID           int64
+	GUID         string
+	Name         string // display name, or the participants' handles
+	Service      string
+	LastActivity time.Time
+	Unread       int
+}
+
+// ChatPage is a page of chats; Next is empty on the last page.
+type ChatPage struct {
+	Chats []Chat
+	Next  string
+}
+
+// Chats lists conversations, newest activity first. cursor is the Next of a
+// previous page, or empty.
+func (s *Store) Chats(ctx context.Context, limit int, cursor string) (ChatPage, error) {
+	limit = clamp(limit)
+	offset := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil || n < 0 {
+			return ChatPage{}, errors.New("invalid cursor")
+		}
+		offset = n
+	}
+	rows, err := s.db.Query(ctx, `SELECT c.ROWID, COALESCE(c.guid,''), COALESCE(c.display_name,''), COALESCE(c.service_name,''),
+ COALESCE((SELECT MAX(m.date) FROM chat_message_join j JOIN message m ON m.ROWID=j.message_id WHERE j.chat_id=c.ROWID),0) AS last,
+ (SELECT COUNT(*) FROM chat_message_join j JOIN message m ON m.ROWID=j.message_id
+   WHERE j.chat_id=c.ROWID AND m.is_from_me=0 AND m.is_read=0 AND COALESCE(m.associated_message_type,0)=0 AND m.item_type=0)
+FROM chat c ORDER BY last DESC, c.ROWID DESC LIMIT ? OFFSET ?`, limit+1, offset)
+	if err != nil {
+		return ChatPage{}, err
+	}
+	var page ChatPage
+	for rows.Next() {
+		var c Chat
+		var last, unread int64
+		if err := rows.Scan(&c.ID, &c.GUID, &c.Name, &c.Service, &last, &unread); err != nil {
+			rows.Close()
+			return ChatPage{}, err
+		}
+		c.LastActivity, c.Unread = s.toTime(last), int(unread)
+		page.Chats = append(page.Chats, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return ChatPage{}, err
+	}
+	if len(page.Chats) > limit {
+		page.Chats = page.Chats[:limit]
+		page.Next = strconv.Itoa(offset + limit)
+	}
+	for i := range page.Chats {
+		if page.Chats[i].Name == "" {
+			if page.Chats[i].Name, err = s.participants(ctx, page.Chats[i].ID); err != nil {
+				return ChatPage{}, err
+			}
+		}
+	}
+	return page, nil
+}
+
+func (s *Store) participants(ctx context.Context, chatID int64) (string, error) {
+	rows, err := s.db.Query(ctx, `SELECT h.id FROM chat_handle_join j JOIN handle h ON h.ROWID=j.handle_id WHERE j.chat_id=? ORDER BY h.ROWID`, chatID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	return strings.Join(ids, ", "), rows.Err()
+}
+
+// Attachment describes a file sent with a message.
+type Attachment struct {
+	ID        int64
+	Name      string
+	MIME      string
+	Size      int64
+	Available bool // the file is on this Mac
+}
+
+// Message is one message.
+type Message struct {
+	ID             int64
+	ChatID         int64
+	Date           time.Time
+	From           string // the sender's handle, or "me"
+	Text           string
+	HasAttachments bool
+	Attachments    []Attachment
+}
+
+// MessagePage is a page of messages, newest first. More says an older page exists.
+type MessagePage struct {
+	Messages []Message
+	More     bool
+}
+
+const msgSelect = `SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, COALESCE(h.id,''),
+ COALESCE(m.cache_has_attachments,0), COALESCE((SELECT chat_id FROM chat_message_join WHERE message_id=m.ROWID LIMIT 1),0)
+FROM message m LEFT JOIN handle h ON h.ROWID=m.handle_id WHERE COALESCE(m.associated_message_type,0)=0 AND m.item_type=0 `
+
+// Messages returns up to limit messages of a chat older than before (or the newest when nil).
+func (s *Store) Messages(ctx context.Context, chatID int64, before *time.Time, limit int) (MessagePage, error) {
+	limit = clamp(limit)
+	var b any
+	if before != nil {
+		b = s.fromTime(*before)
+	}
+	rows, err := s.db.Query(ctx, msgSelect+`AND EXISTS(SELECT 1 FROM chat_message_join j WHERE j.message_id=m.ROWID AND j.chat_id=?)
+ AND (? IS NULL OR m.date < ?) ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`, chatID, b, b, limit+1)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	msgs, err := s.scanMessages(rows)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	page := MessagePage{Messages: msgs}
+	if len(msgs) > limit {
+		page.Messages, page.More = msgs[:limit], true
+	}
+	return page, s.fillAttachments(ctx, page.Messages)
+}
+
+// scanMessages reads and closes rows, returning what it read even when iteration failed.
+func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
+	defer rows.Close()
+	for rows.Next() {
+		var m Message
+		var date, fromMe, hasAtt int64
+		var text sqlite.NullString
+		var body []byte
+		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID); err != nil {
+			return nil, err
+		}
+		m.Date, m.HasAttachments = s.toTime(date), hasAtt != 0
+		if fromMe != 0 {
+			m.From = "me"
+		}
+		m.Text = text.String
+		if !text.Valid || m.Text == "" {
+			if t, ok := decodeAttributedBody(body); ok {
+				m.Text = t
+			}
+		}
+		m.Text = strings.TrimSpace(strings.ReplaceAll(m.Text, "\uFFFC", ""))
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
+}
+
+func (s *Store) fillAttachments(ctx context.Context, msgs []Message) error {
+	for i := range msgs {
+		if !msgs[i].HasAttachments {
+			continue
+		}
+		rows, err := s.db.Query(ctx, `SELECT a.ROWID, COALESCE(a.transfer_name,''), COALESCE(a.mime_type,''), COALESCE(a.total_bytes,0), COALESCE(a.filename,'')
+FROM attachment a JOIN message_attachment_join j ON j.attachment_id=a.ROWID WHERE j.message_id=? ORDER BY a.ROWID`, msgs[i].ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var a Attachment
+			var filename string
+			if err := rows.Scan(&a.ID, &a.Name, &a.MIME, &a.Size, &filename); err != nil {
+				rows.Close()
+				return err
+			}
+			if a.Name == "" {
+				a.Name = filepath.Base(filename)
+			}
+			a.Available = s.exists(filename)
+			msgs[i].Attachments = append(msgs[i].Attachments, a)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return fmt.Errorf("attachments: %w", err)
+		}
+	}
+	return nil
+}
