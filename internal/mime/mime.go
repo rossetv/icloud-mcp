@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	stdmime "mime"
-	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
@@ -32,6 +31,8 @@ type Limits struct {
 	MaxTextChars       int
 	MaxHeaderBytes     int
 	MaxAttachmentBytes int
+	// TextOnly skips every part that is not body text: Parts stays empty.
+	TextOnly bool
 }
 
 // DefaultLimits returns the limits used for any field left zero.
@@ -215,13 +216,15 @@ type hit struct {
 }
 
 type walker struct {
-	lim    Limits
-	msg    *Message
-	count  int
-	plain  []string
-	html   []string
-	target string
-	hit    *hit
+	lim   Limits
+	msg   *Message
+	count int
+	plain []string
+	html  []string
+	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing finish would keep.
+	plainBytes, htmlBytes int
+	target                string
+	hit                   *hit
 }
 
 func (w *walker) done() bool { return w.hit != nil }
@@ -258,24 +261,62 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 }
 
 func (w *walker) multipart(boundary string, body []byte, path string, depth int) {
-	mr := multipart.NewReader(bytes.NewReader(body), boundary)
 	n := 0
-	for !w.done() {
-		p, err := mr.NextRawPart()
-		if err != nil {
-			break
+	dash := []byte("--" + boundary)
+	_, pos, closing, ok := findDelimiter(body, dash, 0)
+	for ok && !closing && !w.done() {
+		start, next, closing2, found := findDelimiter(body, dash, pos)
+		end := len(body)
+		if found {
+			end = start
+			// The line break before a delimiter belongs to the delimiter.
+			if end > pos && body[end-1] == '\n' {
+				end--
+				if end > pos && body[end-1] == '\r' {
+					end--
+				}
+			}
 		}
 		n++
-		data, _ := io.ReadAll(p)
-		w.entity(p.Header, data, path+"."+strconv.Itoa(n), depth+1)
+		h, data := splitEntity(body[pos:end:end], w.lim.MaxHeaderBytes)
+		w.entity(h, data, path+"."+strconv.Itoa(n), depth+1)
 		if w.msg.Incomplete && w.count > w.lim.MaxParts {
 			break
 		}
+		ok, closing, pos = found, closing2, next
 	}
 	if n == 0 && w.target == "" {
 		// Broken boundaries: keep the content readable rather than lose it.
 		w.leaf("text/plain", nil, textproto.MIMEHeader{}, body, path)
 	}
+}
+
+// findDelimiter finds the first line at or after from that is dash, or dash
+// followed by "--" (the closing delimiter). It returns the line's start and
+// the start of the line after it. Parts are sub-slices of the body, never copies.
+func findDelimiter(body, dash []byte, from int) (start, next int, closing, found bool) {
+	for i := from; i <= len(body); {
+		j := bytes.Index(body[i:], dash)
+		if j < 0 {
+			return 0, 0, false, false
+		}
+		j += i
+		i = j + len(dash)
+		if j > 0 && body[j-1] != '\n' {
+			continue
+		}
+		line, next := body[i:], len(body)
+		if eol := bytes.IndexByte(line, '\n'); eol >= 0 {
+			line, next = line[:eol], i+eol+1
+		}
+		switch string(bytes.TrimRight(line, " \t\r")) {
+		case "":
+			return j, next, false, true
+		case "--":
+			return j, next, true, true
+		}
+	}
+	return 0, 0, false, false
 }
 
 func (w *walker) partInfo(ct string, h textproto.MIMEHeader, path string) Part {
@@ -291,21 +332,40 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 	p := w.partInfo(ct, h, path)
 	disp, _ := parseType(h.Get("Content-Disposition"))
 	isText := (ct == "text/plain" || ct == "text/html") && disp != "attachment" && p.Filename == ""
-	data := decode(body, h.Get("Content-Transfer-Encoding"))
+	cte := h.Get("Content-Transfer-Encoding")
+	if !isText && w.target == "" {
+		// Only the size is wanted, so count the decoded bytes without keeping them.
+		if w.lim.TextOnly {
+			return
+		}
+		p.Size = decodedSize(body, cte)
+		p.Missing = len(body) == 0
+		w.msg.Parts = append(w.msg.Parts, p)
+		return
+	}
+	if isText && w.target == "" {
+		kept := &w.plainBytes
+		if ct == "text/html" {
+			kept = &w.htmlBytes
+		}
+		if *kept >= w.lim.MaxTextChars*4 {
+			return
+		}
+		text := toUTF8(decode(body, cte), params["charset"], w.lim.MaxTextChars*4-*kept)
+		*kept += len(text)
+		if ct == "text/html" {
+			w.html = append(w.html, text)
+		} else {
+			w.plain = append(w.plain, text)
+		}
+		return
+	}
+	data := decode(body, cte)
 	p.Size = len(data)
 	if !isText && len(body) == 0 {
 		p.Missing = true
 	}
 	w.record(p, data, isText)
-	if !isText || w.target != "" {
-		return
-	}
-	text := toUTF8(data, params["charset"], w.lim.MaxTextChars*4)
-	if ct == "text/html" {
-		w.html = append(w.html, text)
-	} else {
-		w.plain = append(w.plain, text)
-	}
 }
 
 // record notes the part: as the target, or in the part list when it is not a body.
@@ -481,15 +541,40 @@ func decode(body []byte, cte string) []byte {
 	return body
 }
 
-func decodeBase64(body []byte) []byte {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	var ok [256]bool
-	for i := 0; i < len(alphabet); i++ {
-		ok[alphabet[i]] = true
+// decodedSize is len(decode(body, cte)) without building the result.
+func decodedSize(body []byte, cte string) int {
+	switch strings.ToLower(strings.TrimSpace(cte)) {
+	case "base64":
+		n := 0
+		for _, c := range body {
+			if base64Alphabet[c] {
+				n++
+			} else if c == '=' {
+				break
+			}
+		}
+		if n%4 == 1 {
+			n--
+		}
+		return n * 3 / 4
+	case "quoted-printable":
+		n, _ := io.Copy(io.Discard, quotedprintable.NewReader(bytes.NewReader(body)))
+		return int(n)
 	}
+	return len(body)
+}
+
+var base64Alphabet = func() (ok [256]bool) {
+	for _, c := range []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") {
+		ok[c] = true
+	}
+	return
+}()
+
+func decodeBase64(body []byte) []byte {
 	buf := make([]byte, 0, len(body))
 	for _, c := range body {
-		if ok[c] {
+		if base64Alphabet[c] {
 			buf = append(buf, c)
 		} else if c == '=' {
 			break
