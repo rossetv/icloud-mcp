@@ -372,3 +372,17 @@ func TestEmptyPartDoesNotHideTheParts(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderOnlyPartDoesNotDropThePartsAfterIt(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b--"
+	m, err := Parse(strings.NewReader(raw), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.Text, "hello") || strings.Contains(m.Text, "--b") {
+		t.Errorf("text = %q", m.Text)
+	}
+	if len(m.Parts) != 1 || m.Parts[0].Filename != "a.pdf" {
+		t.Errorf("parts = %+v", m.Parts)
+	}
+}

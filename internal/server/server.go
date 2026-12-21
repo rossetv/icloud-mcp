@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -37,6 +38,11 @@ const (
 	// BusyWait is how long a request waits for room in the bytes-in-flight bound
 	// before it is told to retry; it must stay well under the read timeout.
 	BusyWait = 5 * time.Second
+	// bodyCost is the memory a request holds per body byte at its peak: the
+	// front's copy, the MCP handler's own read of it and two parses into the
+	// tool's input. Measured through the real handler with one large string
+	// argument; JSON made of many tiny values costs more.
+	bodyCost = 4
 )
 
 // AccessChecker verifies a Cloudflare Access assertion and returns the email it names.
@@ -53,6 +59,9 @@ type Options struct {
 
 	MaxRequestBytes  int64
 	MaxResponseBytes int64
+	// MemoryLimit is the process's soft memory limit; the requests admitted at
+	// once are sized to stay under it, but one of the largest size always fits.
+	MemoryLimit int64
 	// CallTimeout is the MCP handler's timeout for one call; the front waits CallMargin longer.
 	CallTimeout       time.Duration
 	RequestsPerMinute int
@@ -90,9 +99,10 @@ type front struct {
 	refLogged, refSkipped int
 
 	// inFlight is the weight of the request bodies being read or answered; a
-	// request waits when its weight would take it past twice the request limit.
+	// request waits when its weight would take it past bound.
 	flightMu sync.Mutex
 	inFlight int64
+	bound    int64
 	wake     chan struct{} // closed and replaced each time weight is released
 
 	mu       sync.Mutex
@@ -111,6 +121,8 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		return nil, fmt.Errorf("server: token must be at least %d bytes", minTokenBytes)
 	case opts.MaxRequestBytes <= 0 || opts.MaxResponseBytes <= 0 || opts.CallTimeout <= 0 || opts.RequestsPerMinute <= 0:
 		return nil, errors.New("server: limits must be positive")
+	case opts.MaxRequestBytes > math.MaxInt64/(2*bodyCost):
+		return nil, errors.New("server: request limit too large")
 	}
 	if opts.now == nil {
 		opts.now = time.Now
@@ -135,7 +147,15 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		refilled: opts.now(),
 		fails:    make(chan struct{}, failSlots),
 		wake:     make(chan struct{}),
+		bound:    flightBound(opts.MaxRequestBytes, opts.MemoryLimit),
 	}, nil
+}
+
+// flightBound is the weight the requests in flight may hold together: three
+// quarters of the memory limit, leaving the rest to the process, but always room
+// for one request of the largest size and never more than two of them.
+func flightBound(maxRequest, memoryLimit int64) int64 {
+	return min(max(memoryLimit/4*3, bodyCost*maxRequest), 2*bodyCost*maxRequest)
 }
 
 // recorder tracks what was sent.
@@ -297,11 +317,11 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
-	// A known length is charged as it is; an unknown one is charged in full
-	// until it has been read. An empty body costs nothing.
-	weight := req.ContentLength
+	// A known length is charged by what it will cost; an unknown one as the
+	// largest body until it has been read. An empty body costs nothing.
+	weight := bodyCost * req.ContentLength
 	if weight < 0 {
-		weight = limit
+		weight = bodyCost * limit
 	}
 	if weight > 0 {
 		if !f.acquire(req.Context(), weight) {
@@ -327,7 +347,7 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	if real := int64(len(body)); real < weight {
+	if real := bodyCost * int64(len(body)); real < weight {
 		f.release(weight - real)
 		weight = real
 	}
@@ -400,7 +420,7 @@ func (f *front) acquire(ctx context.Context, weight int64) bool {
 	defer wait.Stop()
 	for {
 		f.flightMu.Lock()
-		if f.inFlight+weight <= 2*f.opts.MaxRequestBytes {
+		if f.inFlight+weight <= f.bound {
 			f.inFlight += weight
 			f.flightMu.Unlock()
 			return true

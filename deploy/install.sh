@@ -246,7 +246,7 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0
+stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0
 # The plist to start the old agent from: the user's own if root can trust it, else the global one.
 # A FIFO or link the owner placed is never handed to launchctl.
 rollback_plist() { # prints the path; fails when there is none
@@ -278,7 +278,7 @@ restore_rotation() {
 	[ "$ok" = 1 ]
 }
 rollback() {
-	local ok=1 rot=1 noapp=0 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
+	local ok=1 rot=1 noapp=0 kept=0 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
 	local global="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$slow_stop" = 1 ]; then
 		# Nothing was changed: the old app and its plist are as they were.
@@ -291,15 +291,18 @@ rollback() {
 		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 		if [ -e "$aside/$app_name" ]; then
 			rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+		elif [ "$placed" = 0 ] && [ -e "$app" ]; then
+			# The failure came before the new app went in: the old app and its plist are still in place.
+			kept=1
 		else
 			# The old agent's plist may still be here, but its app is not: the new app must not run in its place.
 			noapp=1 ok=0
 			rm -rf "$app" || echo "install.sh: the new app could not be removed from $app" >&2
 		fi
 		# The new install overwrote the user's agent plist: put the old one back, written as the user.
-		if { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$aside/agent.plist" ]; then
+		if [ "$kept" = 0 ] && { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$aside/agent.plist" ]; then
 			owner_write "$home/Library/LaunchAgents" "$agents_plist" <"$aside/agent.plist" || ok=0
-		elif { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$global" ] && [ ! -L "$global" ]; then
+		elif [ "$kept" = 0 ] && { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$global" ] && [ ! -L "$global" ]; then
 			# The old agent was the global one, still in place: drop the new per-user plist.
 			sudo -u "#$uid" /bin/rm -f "$agents_plist" || ok=0
 		fi
@@ -590,6 +593,7 @@ install_release() {
 		mv -h "$app" "$aside/$app_name"
 	fi
 	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
+	placed=1
 	mv -h "$staged" "$app"
 	[ ! -L "$app" ] && [ "$(stat -f %u "$app")" = 0 ] || die "$app was changed during the install"
 

@@ -554,6 +554,17 @@ run install.sh "${install_args[@]}"
 [ ! -e "$config_dir/install.sh" ] && [ ! -e "$daemon" ] || fail "failed update: rotation script or job installed"
 called '^launchctl bootstrap system ' && fail "failed update: rotation job started"
 
+# --- an update that fails before the old app is set aside keeps the old app and starts it again.
+fresh
+old_app
+old_agent_plist
+mkdir -p "$(dirname "$config_dir")"
+: >"$config_dir"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "update fails before the app is set aside: exit $status, not 3: $out"
+[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "update fails before the app is set aside: the old app was removed"
+called "^launchctl kickstart -k gui/4242/$label\$" || fail "update fails before the app is set aside: the old app was not started again"
+
 # --- a failed first install takes away what it added, and says nothing changed (exit 1).
 fresh
 touch "$T/ctl/agent-down"

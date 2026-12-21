@@ -538,6 +538,27 @@ func TestOpeningAnAttachmentAllocatesAboutItsSizeOnce(t *testing.T) {
 	}
 }
 
+func TestAnAttachmentOverTheLimitIsRefusedWithoutReadingIt(t *testing.T) {
+	s, home := attachHome(t)
+	big := filepath.Join(home, "Library", "Messages", "Attachments", "ab", "big.bin")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxAttachmentBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	var r attach.Result
+	got := allocated(func() { r, err = s.Attachment(context.Background(), 7) })
+	if err != nil || r.Note != "too large to open" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if got > 1<<20 {
+		t.Errorf("allocated %d bytes for a file it refuses", got)
+	}
+}
+
 func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
 	year1 := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
 	year9999 := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)

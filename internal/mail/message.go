@@ -46,7 +46,7 @@ const (
 	messageSQL  = summaryColumns + `WHERE m.ROWID = ?1`
 	newSinceSQL = summaryColumns + `WHERE COALESCE(m.deleted,0) = 0 AND instr(?1, ',' || m.mailbox || ',') > 0
 AND NOT EXISTS(SELECT 1 FROM labels l WHERE l.message_id = m.ROWID AND instr(?5, ',' || l.mailbox_id || ',') > 0)
-AND m.ROWID > ?2 AND m.date_received >= ?3 ORDER BY m.ROWID ASC LIMIT ?4`
+AND m.ROWID > ?2 AND (m.date_received >= ?3 OR (?6 AND COALESCE(m.read,0) = 0)) ORDER BY m.ROWID ASC LIMIT ?4`
 	threadKeysSQL       = `SELECT COALESCE(conversation_id,0), COALESCE(subject,0) FROM messages WHERE ROWID = ?1`
 	threadKeysNoConvSQL = `SELECT 0, COALESCE(subject,0) FROM messages WHERE ROWID = ?1`
 	threadSQL           = summaryColumns + `WHERE COALESCE(m.deleted,0) = 0
@@ -415,13 +415,15 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		return Page{}, nil
 	}
 	var after, since int64
+	var keepUnread bool // past the first call, unread mail is delivered whatever its date
 	var floor time.Time // the marker time that reproduces this query's lower bound
 	if ok {
-		after = pos.ID
+		after, keepUnread = pos.ID, true
 		// Mail gives a moved message a new row id but keeps its date, so an old
-		// message that was only moved is not new. The window is a whole day because
-		// an account that syncs late gives its older mail higher row ids: a message
-		// moved within a day may be reported again, but real mail is never hidden.
+		// message that was only moved is not new. A moved message is nearly always
+		// read, so only a read message older than the window is left out: a late
+		// sync gives unread mail new row ids and old dates, and that is delivered.
+		// A read message moved within a day may be reported again.
 		floor = pos.Time
 		if !floor.IsZero() {
 			since = floor.Add(-newSinceAge).Unix()
@@ -430,7 +432,7 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		floor = s.now()
 		since = floor.Add(-newSinceAge).Unix()
 	}
-	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1, idList(skipped))
+	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1, idList(skipped), keepUnread)
 	if err != nil {
 		return Page{}, err
 	}
