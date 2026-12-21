@@ -834,3 +834,33 @@ func BenchmarkListLargeFolder(b *testing.B) {
 		}
 	}
 }
+
+func TestListingAnUnreadableFileSaysItIsNotAFolder(t *testing.T) {
+	e := newEnv(t, false)
+	p := filepath.Join(e.base, "locked.txt")
+	write(t, p, "x")
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.List(ctx, "locked.txt", 0, ""); !errors.Is(err, ErrNotAFolder) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestARootInUseStaysOpenWhenTheLinkIsRemoved(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.home, "Desktop", "a.txt"), "x")
+	held, err := e.d.syncedRoot("Desktop")
+	if err != nil || held == nil {
+		t.Fatalf("root %v, err %v", held, err)
+	}
+	if err := os.Remove(filepath.Join(e.base, "Desktop")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.d.syncedRoot("Desktop"); r != nil || err != nil {
+		t.Fatalf("unlinked folder still routed: %v %v", r, err)
+	}
+	if _, err := held.Stat("a.txt"); err != nil {
+		t.Fatalf("a root held by a call in flight was closed: %v", err)
+	}
+}

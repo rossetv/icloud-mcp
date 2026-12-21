@@ -97,7 +97,7 @@ type Drive struct {
 
 // New opens iCloud Drive under home. Desktop and Documents are separate roots
 // only when iCloud Drive's entries of those names link exactly to the home folders;
-// that is looked at on each call until found, so turning the sync on needs no restart.
+// that link is read on every call, so turning the sync on or off needs no restart.
 func New(home string) (*Drive, error) {
 	base := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
 	drive, err := os.OpenRoot(base)
@@ -130,7 +130,7 @@ func (d *Drive) syncedRoot(name string) (*os.Root, error) {
 		if linked {
 			return r, nil
 		}
-		_ = r.Close()
+		// Not closed: a call in flight may still hold it, and Go closes an unreachable root itself.
 		delete(d.synced, name)
 	}
 	if !linked {
