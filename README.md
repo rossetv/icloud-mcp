@@ -200,3 +200,5 @@ See [SECURITY.md](SECURITY.md) for what is checked and what is not, and
 ## Licence
 
 GPL-3.0, see [LICENSE](LICENSE).
+
+`internal/pdf` is a vendored copy of a BSD-licensed PDF reader, with its own [LICENSE](internal/pdf/LICENSE).
