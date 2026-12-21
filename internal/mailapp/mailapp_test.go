@@ -486,6 +486,14 @@ func TestMoveFindsNestedMailboxesButArchiveTakesOnlyTheAccountsOwn(t *testing.T)
 	}
 }
 
+func TestRefuseTrashSkipsOnlyAMissingTrash(t *testing.T) {
+	h := handlerOf(t, "refuseTrash")
+	if strings.Contains(h, "on error\n") {
+		t.Error("a bare on error lets a move proceed after any failure")
+	}
+	inOrder(t, "refuseTrash", "on error number n", "if n is not 9005 then error number n")
+}
+
 func TestSavedAttachmentsNeverShareAName(t *testing.T) {
 	cases := []struct {
 		name string

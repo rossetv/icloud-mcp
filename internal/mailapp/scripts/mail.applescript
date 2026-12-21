@@ -116,11 +116,12 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 end moveMessage
 
 -- Filing into the Trash is for deleteMessage, whatever language the account names it in.
--- An account with no Trash has nothing to compare with.
+-- Only an account with no Trash (9005) has nothing to compare with; any other failure stops the move.
 on refuseTrash(m, pTargetPath)
 	try
 		set p to my pathOf(my trashOf(m))
-	on error
+	on error number n
+		if n is not 9005 then error number n
 		return
 	end try
 	my refuseSame(pTargetPath, p, 9010)
