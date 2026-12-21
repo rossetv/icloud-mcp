@@ -37,10 +37,15 @@ type fake struct {
 	calls []call
 	ret   any
 	err   error
+	// during, when set, runs inside the call, as Mail would be working.
+	during func(h string)
 }
 
 func (f *fake) Call(_ context.Context, h string, args ...any) (any, error) {
 	f.calls = append(f.calls, call{h, args})
+	if f.during != nil {
+		f.during(h)
+	}
 	return f.ret, f.err
 }
 
@@ -234,5 +239,46 @@ func TestStageIsPrivateAndNameIsClean(t *testing.T) {
 		if _, err := os.Stat(filepath.Dir(p)); err == nil {
 			t.Error("cleanup left the folder")
 		}
+	}
+}
+
+func TestSendCutShortReportsAnUnknownOutcome(t *testing.T) {
+	timeout := &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
+	sends := map[string]func(m *Mailer, ctx context.Context) error{
+		"send draft": func(m *Mailer, ctx context.Context) error { _, err := m.SendDraft(ctx, Ref{ID: 3}); return err },
+		"compose": func(m *Mailer, ctx context.Context) error {
+			_, err := m.Compose(ctx, Draft{To: []string{"a@example.com"}, Send: true})
+			return err
+		},
+		"reply": func(m *Mailer, ctx context.Context) error {
+			_, err := m.Reply(ctx, Ref{ID: 3}, ReplyOpts{Send: true})
+			return err
+		},
+		"forward": func(m *Mailer, ctx context.Context) error {
+			_, err := m.Forward(ctx, Ref{ID: 3}, ForwardOpts{To: []string{"a@example.com"}, Send: true})
+			return err
+		},
+	}
+	for name, send := range sends {
+		if err := send(New(&fake{err: timeout}), context.Background()); !errors.Is(err, ErrSendUnknown) {
+			t.Errorf("%s, Apple-event timeout: %v", name, err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		f := &fake{err: context.Canceled, during: func(string) { cancel() }}
+		if err := send(New(f), ctx); !errors.Is(err, ErrSendUnknown) {
+			t.Errorf("%s, context ended mid-call: %v", name, err)
+		}
+		f = &fake{}
+		if err := send(New(f), ctx); !errors.Is(err, context.Canceled) || len(f.calls) != 0 {
+			t.Errorf("%s, context ended before the call: %v, %d calls", name, err, len(f.calls))
+		}
+	}
+}
+
+func TestDraftCutShortIsNotCalledASend(t *testing.T) {
+	timeout := &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
+	_, err := New(&fake{err: timeout}).Compose(context.Background(), Draft{Subject: "s"})
+	if errors.Is(err, ErrSendUnknown) || !errors.As(err, new(*osa.Error)) {
+		t.Errorf("err=%v", err)
 	}
 }
