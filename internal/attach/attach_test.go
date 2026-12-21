@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"math/rand"
 	"os"
 	"runtime"
 	"strings"
@@ -379,8 +380,7 @@ func TestPDFTextCutByBytesNotRunes(t *testing.T) {
 
 func TestImageDecodeWaitsForASlotAndGivesUpWithItsContext(t *testing.T) {
 	imageSlots <- struct{}{}
-	imageSlots <- struct{}{}
-	defer func() { <-imageSlots; <-imageSlots }()
+	defer func() { <-imageSlots }()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := Open(ctx, pngBytes(t, 4, 4, false), "a.png", "", DefaultLimits())
@@ -646,5 +646,45 @@ func TestSameFontNameOnTwoPagesKeepsEachMap(t *testing.T) {
 	res, err := open(t, data, "a.pdf", DefaultLimits())
 	if err != nil || !strings.Contains(res.Text, "A") || !strings.Contains(res.Text, "B") {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestOneImageDecodeAtATime(t *testing.T) {
+	if cap(imageSlots) != 1 {
+		t.Fatalf("slots: %d", cap(imageSlots))
+	}
+}
+
+func TestImageDecodeStopsAtItsTimeout(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 1500, 1500))
+	rng := rand.New(rand.NewSource(1))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(rng.Intn(256))
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	lim := DefaultLimits()
+	lim.DecodeTimeout = time.Millisecond
+	_, err := open(t, b.Bytes(), "noise.png", lim)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSixteenBitImageOverTheWeightedBudgetIsRefusedBeforeDecode(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA64(image.Rect(0, 0, 1500, 1500))); err != nil {
+		t.Fatal(err)
+	}
+	lim := DefaultLimits()
+	lim.MaxPixels = 3_000_000 // 2.25 MP fits as pixels, but at 8 bytes it is over 4*MaxPixels bytes
+	// A busy slot would make a decode wait for its timeout: a refusal does not.
+	imageSlots <- struct{}{}
+	defer func() { <-imageSlots }()
+	_, err := open(t, b.Bytes(), "deep.png", lim)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
 	}
 }

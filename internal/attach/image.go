@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/gif" // registers the GIF decoder
 	"image/jpeg"
@@ -16,15 +17,29 @@ import (
 
 var errImage = errors.New("image can't be decoded")
 
-// imageSlots bounds concurrent decodes; each can hold a MaxPixels bitmap.
-var imageSlots = make(chan struct{}, 2)
+// imageSlots bounds concurrent decodes; one decode can hold a decoded bitmap
+// of up to four bytes per MaxPixels.
+var imageSlots = make(chan struct{}, 1)
+
+// bytesPerPixel is what the decoder holds per pixel for a colour model, never
+// less than four so MaxPixels stays a cap on pixels as well.
+func bytesPerPixel(m color.Model) int {
+	switch m {
+	case color.RGBA64Model, color.NRGBA64Model:
+		return 8
+	}
+	return 4
+}
 
 func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, lim.DecodeTimeout)
+	defer cancel()
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return Result{}, errImage
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > lim.MaxPixels/cfg.Height {
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > lim.MaxPixels/cfg.Height ||
+		cfg.Width*cfg.Height > lim.MaxPixels*4/bytesPerPixel(cfg.ColorModel) {
 		return Result{}, errors.New("image has too many pixels")
 	}
 	select {
@@ -37,10 +52,15 @@ func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result
 	if err != nil {
 		return Result{}, errImage
 	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	w, h := fit(img.Bounds().Dx(), img.Bounds().Dy(), lim.MaxImageSide)
 	alpha := !opaque(img)
+	// Each smaller size is scaled from the last, smaller image, not the source.
+	out := scale(img, w, h, alpha)
+	img = nil
 	for quality := 85; ; {
-		out := scale(img, w, h, alpha)
 		var buf bytes.Buffer
 		if alpha {
 			res.MIME, err = "image/png", png.Encode(&buf, out)
@@ -54,11 +74,15 @@ func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result
 			res.Kind, res.Bytes = Image, buf.Bytes()
 			return res, nil
 		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
 		// Lower quality first, then size.
 		if !alpha && quality > 55 {
 			quality -= 15
 		} else {
 			w, h = max(1, w*3/4), max(1, h*3/4)
+			out = scale(out, w, h, alpha)
 		}
 	}
 }
