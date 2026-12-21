@@ -63,6 +63,15 @@ else
 	[ -z "$identity$keychain" ] || usage
 fi
 [ "$(id -u)" = 0 ] || die "run with sudo"
+# Root runs this script from the checkout: the file and every folder above it must be root's.
+here="$(cd -P "$(dirname "$0")" && pwd -P)"
+p="$here/$(basename "$0")"
+while :; do
+	read -r owner perm < <(stat -f '%u %Lp' "$p")
+	[ "$owner" = 0 ] && [ $((8#$perm & 8#022)) = 0 ] || die "$p must be root's, writable by root alone"
+	[ "$p" != / ] || break
+	p="$(dirname "$p")"
+done
 
 launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 launchctl bootout "system/$label.rotate" 2>/dev/null || true
@@ -72,7 +81,7 @@ rm -f "$log_dir/rotate.log"
 sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist"
 # Earlier versions installed the agent here.
 rm -f "$prefix/Library/LaunchAgents/$label.plist"
-rm -rf "$app" "$app.new"
+rm -rf "$app"
 if [ "$purge" = 1 ]; then
 	rm -rf "$config_dir"
 	# The logs are append-only; the flag must come off before they can be removed.

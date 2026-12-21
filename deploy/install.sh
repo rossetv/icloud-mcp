@@ -17,7 +17,6 @@ prefix="${ICLOUD_MCP_TEST_PREFIX:-}"
 app_name="iCloud MCP.app"
 exe_name="icloud-mcp"
 app="$prefix/Applications/$app_name"
-new_app="$app.new"
 # Fixed: the app's sandbox entitlements name these two folders.
 config_dir="$prefix/Library/Application Support/icloud-mcp"
 log_dir="$prefix/Library/Logs/icloud-mcp"
@@ -26,7 +25,7 @@ secret="$config_dir/gateway-secret"
 audit="$log_dir/audit.log"
 stderr_log="$log_dir/stderr.log"
 issuer="https://token.actions.githubusercontent.com"
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd -P "$(dirname "$0")" && pwd -P)"
 entitlements="$(dirname "$here")/packaging/icloud-mcp.entitlements"
 
 usage() {
@@ -143,11 +142,41 @@ no_link() {
 	done
 }
 
+# The folder and every folder above it, resolved physically, must be root's and closed to group
+# and others: anyone who can rename a parent can swap what is below it.
 root_only_dir() {
 	[ -d "$1" ] && [ ! -L "$1" ] || die "$1 is not a folder"
+	local d owner perm
+	d="$(cd -P "$1" && pwd -P)" || die "$1 is not a folder"
+	while :; do
+		read -r owner perm < <(stat -f '%u %Lp' "$d")
+		[ "$owner" = 0 ] && [ $((8#$perm & 8#022)) = 0 ] || die "$d must be root's, writable by root alone"
+		[ "$d" != / ] || break
+		d="$(dirname "$d")"
+	done
+}
+
+root_only_file() {
+	[ -f "$1" ] && [ ! -L "$1" ] || die "$1 is not a plain file"
 	local owner perm
 	read -r owner perm < <(stat -f '%u %Lp' "$1")
 	[ "$owner" = 0 ] && [ $((8#$perm & 8#022)) = 0 ] || die "$1 must be root's, writable by root alone"
+}
+
+# Root runs this script and reads its files from the checkout, so the checkout must be root's:
+# clone it with sudo into a folder only root can write.
+check_checkout() {
+	[ "$(id -u)" = 0 ] || die "run with sudo"
+	local f
+	root_only_file "$here/$(basename "$0")"
+	root_only_dir "$here"
+	if [ "$mode" = install_release ]; then
+		root_only_dir "$(dirname "$here")/packaging"
+		for f in config.example.json launchagent.plist.example rotate.plist.example; do
+			root_only_file "$here/$f"
+		done
+		root_only_file "$entitlements"
+	fi
 }
 
 check_keychain() {
@@ -216,7 +245,7 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status="" slow_stop=0 old_pid=""
+stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0
 # The plist to start the old agent from: the user's own if root can trust it, else the global one.
 # A FIFO or link the owner placed is never handed to launchctl.
 rollback_plist() { # prints the path; fails when there is none
@@ -284,12 +313,29 @@ rollback() {
 		final_status=4
 	fi
 }
+# A first install has no old app to put back: what the failed run added is taken away, so the
+# failure leaves the Mac as it was. If that fails too, the exit says so.
+undo_first() {
+	local ok=1
+	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+	launchctl bootout "system/$rotate_label" 2>/dev/null || true
+	sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist" || ok=0
+	rm -f "$rotate_plist" "$config_dir/install.sh" || ok=0
+	rm -rf "$app" "$aside" || ok=0
+	if [ "$ok" != 1 ]; then
+		echo "install.sh: the install failed and what it added could not be removed: the service may be running" >&2
+		final_status=4
+	fi
+}
 cleanup() {
 	local status=$?
 	set +e
 	if [ "$status" != 0 ] && [ "$stopped" = 1 ]; then
 		stopped=0
 		rollback
+	elif [ "$status" != 0 ] && [ "$first_added" = 1 ]; then
+		first_added=0
+		undo_first
 	fi
 	if [ "$keychain_unlocked" = 1 ]; then
 		security lock-keychain "$keychain" || true
@@ -407,7 +453,7 @@ install_release() {
 	check_keychain
 	[ -z "$pw_file" ] || read_password_file
 	check_cosign
-	no_link "$app" "$new_app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
+	no_link "$app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
 		"$config_dir/install.sh" "$rotate_plist" "$aside"
 
 	local arch=amd64
@@ -454,13 +500,13 @@ install_release() {
 	same_plist "$work/signed.plist" "$entitlements" ||
 		die "the signed entitlements differ from $entitlements"
 
-	# 4. Stage the new app beside the old one, so a failure leaves the old one in place. Root-owned
-	# so the user's own processes cannot change it.
-	no_link "$app" "$new_app"
-	rm -rf "$new_app"
-	ditto "$src/$app_name" "$new_app"
-	chown -R root:wheel "$new_app"
-	chmod -R go-w "$new_app"
+	# 4. Stage the new app in the root-only work folder, root-owned, so nothing is ever written
+	# under a name in /Applications that another user could have taken.
+	mkdir "$work/stage"
+	local staged="$work/stage/$app_name"
+	ditto "$src/$app_name" "$staged"
+	chown -R root:wheel "$staged"
+	chmod -R go-w "$staged"
 	# An earlier install that died with the app set aside leaves it in $aside and no app: put it
 	# back first. If that fails the service is down, and the copy stays.
 	if [ -e "$aside/$app_name" ] && [ ! -e "$app" ]; then
@@ -474,7 +520,7 @@ install_release() {
 		fi
 	fi
 	# A first install has no old app to put back; from here a failure with one rolls back.
-	[ ! -e "$app" ] || stopped=1
+	if [ -e "$app" ]; then stopped=1; else first_added=1; fi
 	old_pid="$(pid_of "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)")"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
@@ -499,7 +545,7 @@ install_release() {
 		mv -h "$app" "$aside/$app_name"
 	fi
 	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
-	mv -h "$new_app" "$app"
+	mv -h "$staged" "$app"
 	[ ! -L "$app" ] && [ "$(stat -f %u "$app")" = 0 ] || die "$app was changed during the install"
 
 	# 5. Configuration: a root-owned folder; files are created only when absent, never overwritten.
@@ -538,7 +584,16 @@ install_release() {
 	launchctl bootstrap "gui/$uid" "$agents/$label.plist"
 	launchctl kickstart -k "gui/$uid/$label"
 
-	# 8. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
+	# 8. The new agent must stay up; if it does not, the failure puts the old app back. The rotation
+	# job comes only after it has.
+	sleep 10
+	local state
+	state="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
+	case "$state" in
+	*"pid = "*) ;;
+	*) die "the new app is not running 10 seconds after it started" ;;
+	esac
+	# 9. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
 	# this script in the root-owned configuration folder, so nothing a user can write is run as root.
 	install -m 0755 -o root -g wheel "$here/install.sh" "$config_dir/install.sh"
 	cp "$here/rotate.plist.example" "$work/rotate.plist"
@@ -550,19 +605,12 @@ install_release() {
 	install -m 0644 -o root -g wheel "$work/rotate.plist" "$rotate_plist"
 	launchctl bootstrap system "$rotate_plist"
 
-	# 9. The new agent must stay up; if it does not, the failure puts the old app back.
-	sleep 10
-	local state
-	state="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
-	case "$state" in
-	*"pid = "*) ;;
-	*) die "the new app is not running 10 seconds after it started" ;;
-	esac
-	stopped=0
+	stopped=0 first_added=0
 	rm -rf "$aside"
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
 }
 
+check_checkout
 "$mode"

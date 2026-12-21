@@ -5,7 +5,7 @@
 # calls. Run: deploy/test/deploy_test.sh
 set -uo pipefail
 
-deploy="$(cd "$(dirname "$0")/.." && pwd)"
+deploy="$(cd -P "$(dirname "$0")/.." && pwd -P)"
 repo="$(dirname "$deploy")"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
@@ -118,6 +118,15 @@ stub sudo <<'EOF'
 exec "$@"
 EOF
 stub sleep </dev/null
+# rm-fails: the app cannot be removed.
+stub rm <<'EOF2'
+if [ -e "$T/ctl/rm-fails" ]; then
+	for a; do
+		case "$a" in *"iCloud MCP.app") echo "rm: failed" >&2; exit 1 ;; esac
+	done
+fi
+exec /bin/rm "$@"
+EOF2
 stub mv <<'EOF2'
 [ ! -e "$T/ctl/mv-fails" ] || { echo "mv: failed" >&2; exit 1; }
 # restore-fails: the old app cannot be moved back out of its root-only folder.
@@ -252,7 +261,8 @@ called "^launchctl bootstrap gui/4242 $agent\$" || fail "install: agent not boot
 called '^cosign verify-blob .*--certificate-identity https://github\.com/rossetv/icloud-mcp/\.github/workflows/release\.yml@refs/heads/main --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com ' ||
 	fail "install: signature not checked against the main-branch workflow"
 called "^codesign --force .*--entitlements $ents -s Local Signer " || fail "install: not signed with the checkout's entitlements"
-called '^chown -R root:wheel .*/iCloud MCP\.app\.new$' || fail "install: app not root-owned"
+called '^chown -R root:wheel .*/stage/iCloud MCP\.app$' || fail "install: app not root-owned before it is moved into place"
+called '^ditto .*/iCloud MCP\.app\.new$' && fail "install: wrote a staged app under /Applications"
 called "^install -m 0600 -o 4242 -g wheel /dev/null .*/gateway-secret\$" || fail "install: secret not the user's alone"
 called "^chflags -h sappnd $log_dir/audit\.log\$" || fail "install: audit log not append-only"
 called "^install -m 0600 -o 4242 -g wheel /dev/null $log_dir/stderr\.log\$" || fail "install: error log not the user's alone"
@@ -379,7 +389,7 @@ expect_refused "broadened signature"
 [ ! -e "$app" ] && [ ! -e "$app.new" ] || fail "broadened signature: app installed"
 
 # --- a symbolic link at any path the install writes is refused, and its target left alone.
-for rel in "Applications/iCloud MCP.app" "Applications/iCloud MCP.app.new" \
+for rel in "Applications/iCloud MCP.app" \
 	"Library/Application Support/icloud-mcp/gateway-secret" \
 	"Library/Application Support/icloud-mcp/config.json" "Library/Logs/icloud-mcp/audit.log"; do
 	fresh
@@ -392,6 +402,27 @@ for rel in "Applications/iCloud MCP.app" "Applications/iCloud MCP.app.new" \
 	[ ! -e "$app/Contents" ] || fail "link at $rel: app installed"
 	called '^(codesign|launchctl|chown|install) ' && fail "link at $rel: changed the Mac"
 done
+
+# --- the checkout root runs from must be root's, up to /.
+checkout_refused() { # name, path whose real owner shows
+	fresh
+	echo "$2" >"$T/ctl/real-owner"
+	run "$3" "${@:4}"
+	expect_refused "$1"
+	[ "$status" = 1 ] || fail "$1: exit $status, not 1"
+	case "$out" in *"must be root's"*) ;; *) fail "$1: no plain message: $out" ;; esac
+	called '^(codesign|launchctl|chown|install|curl|security) ' && fail "$1: ran a tool before refusing"
+}
+fresh
+checkout_refused "script not root's" "$deploy/install.sh" install.sh "${install_args[@]}"
+checkout_refused "deploy folder not root's" "$deploy" install.sh "${install_args[@]}"
+checkout_refused "checkout folder not root's" "$repo" install.sh "${install_args[@]}"
+checkout_refused "config example not root's" "$deploy/config.example.json" install.sh "${install_args[@]}"
+checkout_refused "entitlements not root's" "$repo/packaging/icloud-mcp.entitlements" install.sh "${install_args[@]}"
+checkout_refused "packaging folder not root's" "$repo/packaging" install.sh "${install_args[@]}"
+checkout_refused "make-identity from a checkout not root's" "$repo" install.sh --make-identity --identity "Local Signer" --keychain "$tmp/none.keychain-db"
+checkout_refused "uninstall from a checkout not root's" "$repo" uninstall.sh --user testowner
+expect_untouched "checkout not root's"
 
 # --- the signing keychain must be root's alone.
 fresh
@@ -408,6 +439,10 @@ mv "$keychain" "$T/real.keychain-db"
 ln -s "$T/real.keychain-db" "$keychain"
 run install.sh "${install_args[@]}"
 expect_refused "keychain is a link"
+fresh
+echo "$mac/Library" >"$T/ctl/real-owner"
+run install.sh "${install_args[@]}"
+expect_refused "keychain under a folder that is not root's"
 
 # --- the keychain password comes from a root-only file; it is never on a command line.
 password='Sup3r+Secret/pw=='
@@ -459,6 +494,8 @@ refuse_pw "password file readable by others" spoil_mode
 refuse_pw "password with characters security -i would split" spoil_chars
 refuse_pw "empty password file" spoil_empty
 refuse_pw "password file in a group-writable folder" spoil_dir
+spoil_ancestor() { echo "$T" >"$T/ctl/real-owner"; }
+refuse_pw "password file under a folder that is not root's" spoil_ancestor
 
 # A password that does not unlock the keychain stops the install before the app is touched.
 fresh
@@ -481,6 +518,31 @@ run install.sh "${install_args[@]}"
 [ ! -e "$config_dir/previous" ] || fail "agent down: aside copy left behind"
 [ "$(grep -c '^launchctl bootstrap gui/' "$T/calls")" = 2 ] || fail "agent down: the old agent was not started again"
 called '^launchctl kickstart -k gui/4242/' || fail "agent down: no restart"
+
+# --- a failed health check leaves no new root-run copy of the script and no rotation job behind.
+fresh
+old_app
+old_agent_plist
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "failed update: exit $status, not 3: $out"
+[ ! -e "$config_dir/install.sh" ] && [ ! -e "$daemon" ] || fail "failed update: rotation script or job installed"
+called '^launchctl bootstrap system ' && fail "failed update: rotation job started"
+
+# --- a failed first install takes away what it added, and says nothing changed (exit 1).
+fresh
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] || fail "failed first install: exit $status, not 1: $out"
+[ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] && [ ! -e "$config_dir/previous" ] ||
+	fail "failed first install: left the app, agent, rotation job or aside folder"
+called "^launchctl bootout gui/4242/$label\$" || fail "failed first install: agent not stopped"
+# If the removal fails too, the exit says so.
+fresh
+touch "$T/ctl/agent-down" "$T/ctl/rm-fails"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "failed first install, removal fails: exit $status, not 4: $out"
+case "$out" in *"could not be removed"*) ;; *) fail "failed first install, removal fails: no plain message: $out" ;; esac
 
 # --- the old agent plist comes back with the old app.
 fresh
