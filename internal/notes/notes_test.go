@@ -578,6 +578,18 @@ func TestDeleteRefusesASharedNoteBeforeDeleting(t *testing.T) {
 	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "if shared of n then error", "delete n")
 }
 
+func TestChangeRefusesASharedNoteOrFolderBeforeMakingACopy(t *testing.T) {
+	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "shared of n or shared of (container of n)", "9018", "make new note")
+}
+
+func TestDeleteRefusesANoteInASharedFolder(t *testing.T) {
+	inOrder(t, "deleteNote", "shared of n or shared of (container of n)", "delete n")
+}
+
+func TestCreateRefusesASharedFolderBeforeMakingTheNote(t *testing.T) {
+	inOrder(t, "createNote", "my folderWithId(folderID)", "shared of f", "9018", "make new note")
+}
+
 func TestReadSaysWhenTheTextWasCut(t *testing.T) {
 	long := "<div>" + strings.Repeat("a", maxTextLen+10) + "</div>"
 	got, err := New(&fake{reply: noteReply(long, false)}).Read(context.Background(), "1")

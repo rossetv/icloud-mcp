@@ -166,6 +166,8 @@ on createNote(folderID, html)
 	with timeout of 60 seconds
 		tell application "Notes"
 			set f to my folderWithId(folderID)
+			-- A note made in a shared folder would be published to everyone it is shared with.
+			if shared of f then error "the folder is shared" number 9018
 			set n to make new note at f with properties {body:html}
 			return {nid:(id of n), nname:(name of n), fname:(my containerName(n))}
 		end tell
@@ -180,6 +182,8 @@ on changeNote(nid, oldBody, copyBody, newBody)
 		tell application "Notes"
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
+			-- A change to a shared note shows to everyone at once, and its copy lands in the owner's Recently Deleted.
+			if shared of n or shared of (container of n) then error "the note is shared" number 9018
 			set cur to body of n
 			if not my sameText(cur, oldBody) then error "the note changed" number 9014
 			if (count of attachments of n) is not 0 then error "the note has attachments" number 9017
@@ -213,7 +217,7 @@ on deleteNote(nid)
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
 			-- A note someone else shared may not come back for the owner from Recently Deleted.
-			if shared of n then error "the note is shared" number 9018
+			if shared of n or shared of (container of n) then error "the note is shared" number 9018
 			set noteLocked to password protected of n
 			set theName to name of n
 			set theFolder to ""
