@@ -3,7 +3,9 @@ package mime
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -156,5 +158,37 @@ func TestEMLXAllocatesAboutTheMessageSizeOnce(t *testing.T) {
 	}
 	if got > size+size/10 {
 		t.Errorf("allocated %d bytes for a %d byte message", got, size)
+	}
+}
+
+func TestParseAttachmentAgreesWithParseAndAttachment(t *testing.T) {
+	src := []byte("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nhi\n--b\nContent-Type: application/x-a\nContent-Transfer-Encoding: base64\n\naGVsbG8=\n--b\nContent-Type: application/x-b\nContent-Disposition: attachment; filename=b.bin\n\n\n--b\nContent-Type: message/rfc822\n\nSubject: in\nContent-Type: application/x-c\n\ninner\n--b--\n")
+	want, err := ParseBytes(src, Limits{})
+	if err != nil || len(want.Parts) != 4 {
+		t.Fatalf("parts %+v, %v", want, err)
+	}
+	for i, p := range want.Parts {
+		msg, data, err := ParseAttachment(src, Limits{}, i)
+		if err != nil || !reflect.DeepEqual(msg, want) {
+			t.Fatalf("part %d: message differs or %v", i, err)
+		}
+		old, _, oerr := Attachment(src, p.Index, Limits{})
+		if oerr != nil && !errors.Is(oerr, ErrMissing) || !bytes.Equal(data, old) {
+			t.Errorf("part %d: %q, want %q (%v)", i, data, old, oerr)
+		}
+	}
+	if _, data, err := ParseAttachment(src, Limits{}, 9); err != nil || data != nil {
+		t.Errorf("out of range: %q %v", data, err)
+	}
+	if _, _, err := ParseAttachment(src, Limits{MaxAttachmentBytes: 3}, 0); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+}
+
+func TestParseBytesDoesNotCopyTheMessage(t *testing.T) {
+	data := []byte("Subject: x\n\nhi\n" + strings.Repeat("0123456789\n", 1_000_000))
+	got := allocated(func() { _, _ = ParseBytes(data, Limits{MaxMessageBytes: 64 << 20}) })
+	if got > uint64(len(data))/2 {
+		t.Errorf("allocated %d KB for a %d KB message", got>>10, len(data)>>10)
 	}
 }

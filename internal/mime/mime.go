@@ -138,21 +138,56 @@ func Parse(r io.Reader, lim Limits) (*Message, error) {
 	return parseBytes(data, lim)
 }
 
+// ParseBytes parses a raw message the caller already holds, without copying it.
+func ParseBytes(data []byte, lim Limits) (*Message, error) {
+	return parseBytes(data, lim.withDefaults())
+}
+
+// ParseAttachment parses data as ParseBytes does and also decodes the attachment
+// at msg.Parts[n] in the same walk. The bytes are nil when the part has no body
+// or n is out of range; ErrTooLarge, with the message, when they pass
+// lim.MaxAttachmentBytes.
+func ParseAttachment(data []byte, lim Limits, n int) (*Message, []byte, error) {
+	lim = lim.withDefaults()
+	msg, w, err := parse(data, lim, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	if w.hit == nil || w.hit.part.Missing {
+		return msg, nil, nil
+	}
+	out := w.hit.data
+	if len(out) > lim.MaxAttachmentBytes {
+		return msg, nil, ErrTooLarge
+	}
+	// A part is often a sub-slice of data; do not let a small one pin the whole message.
+	if len(out) < len(data)/2 {
+		out = bytes.Clone(out)
+	}
+	return msg, out, nil
+}
+
 func parseBytes(data []byte, lim Limits) (*Message, error) {
+	msg, _, err := parse(data, lim, -1)
+	return msg, err
+}
+
+// parse walks data; keep is the ordinal of the attachment whose bytes to decode, or -1.
+func parse(data []byte, lim Limits, keep int) (*Message, *walker, error) {
 	msg := &Message{}
 	if len(data) > lim.MaxMessageBytes {
 		data = data[:lim.MaxMessageBytes]
 		msg.Incomplete = true
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errNoMessage
+		return nil, nil, errNoMessage
 	}
 	h, body, _ := splitEntity(data, lim.MaxHeaderBytes)
 	fillHeaders(msg, h)
-	w := &walker{lim: lim, msg: msg}
+	w := &walker{lim: lim, msg: msg, keep: keep}
 	w.entity(h, body, "1", 0)
 	w.finish()
-	return msg, nil
+	return msg, w, nil
 }
 
 // EMLX returns the RFC 5322 bytes inside an Apple .emlx file: a first line
@@ -201,7 +236,7 @@ func Attachment(src []byte, indexPath string, lim Limits) ([]byte, Part, error) 
 		src = src[:lim.MaxMessageBytes]
 	}
 	h, body, _ := splitEntity(src, lim.MaxHeaderBytes)
-	w := &walker{lim: lim, msg: &Message{}, target: indexPath}
+	w := &walker{lim: lim, msg: &Message{}, target: indexPath, keep: -1}
 	w.entity(h, body, "1", 0)
 	if w.hit == nil {
 		return nil, Part{}, ErrNoPart
@@ -234,10 +269,11 @@ type walker struct {
 	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing finish would keep.
 	plainBytes, htmlBytes int
 	target                string
+	keep                  int // ordinal of the part list entry whose bytes to keep; -1 none
 	hit                   *hit
 }
 
-func (w *walker) done() bool { return w.hit != nil }
+func (w *walker) done() bool { return w.target != "" && w.hit != nil }
 
 func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth int) {
 	if w.done() {
@@ -360,10 +396,12 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 		if w.lim.TextOnly {
 			return
 		}
-		p.Size = decodedSize(body, cte)
-		p.Missing = len(body) == 0
-		w.msg.Parts = append(w.msg.Parts, p)
-		return
+		if len(w.msg.Parts) != w.keep {
+			p.Size = decodedSize(body, cte)
+			p.Missing = len(body) == 0
+			w.msg.Parts = append(w.msg.Parts, p)
+			return
+		}
 	}
 	if isText && w.target == "" {
 		kept := &w.plainBytes
@@ -399,6 +437,9 @@ func (w *walker) record(p Part, data []byte, isText bool) {
 		return
 	}
 	if !isText {
+		if len(w.msg.Parts) == w.keep {
+			w.hit = &hit{part: p, data: data}
+		}
 		w.msg.Parts = append(w.msg.Parts, p)
 	}
 }
