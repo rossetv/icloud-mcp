@@ -48,7 +48,7 @@ end forwardMessage
 
 on sendDraft(pId, pAcct, pBox, pDir)
 	with timeout of 300 seconds
-		set dm to my findMsg(pId, pAcct, pBox)
+		set dm to my findDraft(pId, pAcct, pBox)
 		tell application "Mail"
 			set theSubject to subject of dm
 			set theBody to (content of dm) as text
@@ -104,7 +104,7 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 			set acct to account of (mailbox of m)
 			set tgt to my findMailbox(acct, pTarget)
 			if tgt is missing value then error "mailbox not found" number 9002
-			my refuseSame(item 3 of d, tgt)
+			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -119,9 +119,10 @@ on archiveMessage(pId, pAcct, pBox)
 		set d to my describe(m)
 		tell application "Mail"
 			set acct to account of (mailbox of m)
-			set tgt to my findMailbox(acct, "Archive")
+			-- Only Mail's own name for it: a search by name could find a folder of the user's inside another.
+			set tgt to my namedMailbox(acct, {"Archive"})
 			if tgt is missing value then error "no archive mailbox" number 9003
-			my refuseSame(item 3 of d, tgt)
+			my refuseSame(item 3 of d, my pathOf(tgt), 9007)
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -131,9 +132,9 @@ on archiveMessage(pId, pAcct, pBox)
 end archiveMessage
 
 -- A message already in its target is left alone.
-on refuseSame(pPath, tgt)
+on refuseSame(pPath, pTargetPath, pNumber)
 	considering case
-		if pPath is my pathOf(tgt) then error "already in the mailbox" number 9007
+		if pPath is pTargetPath then error "already in the mailbox" number pNumber
 	end considering
 end refuseSame
 
@@ -167,6 +168,16 @@ on findMsg(pId, pAcct, pBox)
 	end tell
 	error "message not found" number 9001
 end findMsg
+
+-- Mail's drafts mailbox holds every account's drafts, wherever the account keeps them.
+on findDraft(pId, pAcct, pBox)
+	tell application "Mail"
+		set ms to (messages of drafts mailbox whose id is pId)
+		if (count of ms) > 0 then return item 1 of ms
+	end tell
+	my findMsg(pId, pAcct, pBox)
+	error "not a draft" number 9008
+end findDraft
 
 on describe(m)
 	tell application "Mail"
@@ -250,16 +261,39 @@ end namedMailbox
 on trashOf(m)
 	tell application "Mail"
 		set acct to account of (mailbox of m)
-		set acctName to name of acct
-		set perAccount to mailboxes of trash mailbox
-		repeat with b in perAccount
-			if (name of (account of b)) is acctName then return contents of b
-		end repeat
+		set acctId to id of acct
+		set boxes to mailboxes of trash mailbox
 	end tell
+	set owners to {}
+	repeat with b in boxes
+		set end of owners to my accountIdOf(contents of b)
+	end repeat
+	set i to my pickOwned(acctId, owners)
+	if i is not 0 then return item i of boxes
 	set b to my namedMailbox(acct, {"Deleted Messages", "Trash", "Bin"})
 	if b is missing value then error "no trash mailbox" number 9005
 	return b
 end trashOf
+
+-- The id of a mailbox's account; empty for a local mailbox, which has none.
+on accountIdOf(b)
+	tell application "Mail"
+		try
+			set a to account of b
+			return id of a
+		end try
+	end tell
+	return ""
+end accountIdOf
+
+-- The index of the first mailbox owned by the account, matched by id since two accounts may share a name; 0 for none.
+on pickOwned(pAcctId, owners)
+	if pAcctId is "" then return 0
+	repeat with i from 1 to count of owners
+		if (item i of owners) is pAcctId then return i
+	end repeat
+	return 0
+end pickOwned
 
 -- Moving is the only safe way to remove mail: Mail crashes when a script marks a message
 -- as deleted. What is already in Trash is left alone.
@@ -267,9 +301,7 @@ on toTrash(m)
 	set d to my describe(m)
 	set tgt to my trashOf(m)
 	set p to my pathOf(tgt)
-	considering case
-		if item 3 of d is p then error "already in trash" number 9006
-	end considering
+	my refuseSame(item 3 of d, p, 9006)
 	tell application "Mail" to move m to tgt
 	set item 1 of d to 0
 	set item 3 of d to p
@@ -339,21 +371,21 @@ on savedDraft(pSubject, pKnown)
 	return {0, pSubject, "", ""}
 end savedDraft
 
+-- Every attachment goes along or none does: one that is not downloaded stops the call before anything is made.
 on saveAttachments(m, pDir)
 	set out to {}
 	set used to {}
 	tell application "Mail"
 		set i to 0
 		repeat with a in mail attachments of m
-			if downloaded of a then
-				set i to i + 1
-				set n to my safeName(name of a)
-				if used contains n then set n to (i as text) & "-" & n
-				set end of used to n
-				set p to pDir & "/" & n
-				save a in (POSIX file p)
-				set end of out to p
-			end if
+			if not (downloaded of a) then error "attachment not downloaded" number 9009
+			set i to i + 1
+			set n to my safeName(name of a)
+			if used contains n then set n to (i as text) & "-" & n
+			set end of used to n
+			set p to pDir & "/" & n
+			save a in (POSIX file p)
+			set end of out to p
 		end repeat
 	end tell
 	return out

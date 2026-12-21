@@ -91,6 +91,8 @@ const (
 	errNoTrash   = 9005
 	errInTrash   = 9006
 	errInTarget  = 9007
+	errNotDraft  = 9008
+	errNoContent = 9009
 )
 
 var (
@@ -103,6 +105,9 @@ var (
 	ErrInTrash     = errors.New("already in Trash")
 	ErrInMailbox   = errors.New("already in that mailbox")
 	ErrNoTrash     = errors.New("this account has no trash mailbox")
+	ErrNotDraft    = errors.New("that message is not a draft")
+	// ErrNotDownloaded means an attachment is not on this Mac, so nothing was made or sent.
+	ErrNotDownloaded = errors.New("an attachment is not downloaded")
 	// ErrNotSent means the send never began, so nothing was sent.
 	ErrNotSent = errors.New("not sent: Mail was busy; try again")
 	// ErrSendUnknown means the call ended before Mail answered, after the send may have begun.
@@ -131,6 +136,10 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrInTrash
 		case errInTarget:
 			return nil, ErrInMailbox
+		case errNotDraft:
+			return nil, ErrNotDraft
+		case errNoContent:
+			return nil, ErrNotDownloaded
 		}
 	}
 	return v, err
@@ -216,7 +225,8 @@ func (m *Mailer) Reply(ctx context.Context, ref Ref, o ReplyOpts) (Acted, error)
 }
 
 // Forward forwards a message, or saves the forward to Drafts. With
-// IncludeAttachments only attachments Mail has downloaded go along.
+// IncludeAttachments every attachment goes along; if Mail has not downloaded one,
+// nothing is made, with ErrNotDownloaded.
 func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, error) {
 	from, err := address(o.From)
 	if err != nil {
@@ -238,7 +248,8 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 	return acted(v, err)
 }
 
-// SendDraft sends a draft as a new message, then moves the draft to Trash. The result's
+// SendDraft sends a draft as a new message, then moves the draft to Trash. A message
+// that is not in a drafts mailbox is refused with ErrNotDraft. The result's
 // Mailbox is empty. ErrDraftKept means it was sent, ErrSendUnknown that it may
 // have been; any other error means nothing was sent.
 func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {

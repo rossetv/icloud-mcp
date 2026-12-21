@@ -73,17 +73,17 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 
 		Write(ts, Tool{Name: "mail_draft_new", Description: "Save a new message in Drafts. Nothing is sent."}, m.draftNew)
 		Write(ts, Tool{Name: "mail_draft_reply", Description: "Save a reply (or a reply to all) to a message in Drafts, with the original quoted. Nothing is sent."}, m.draftReply)
-		Write(ts, Tool{Name: "mail_draft_forward", Description: "Save a forward of a message in Drafts, with the original's attachments unless skip_attachments is set. Nothing is sent."}, m.draftForward)
+		Write(ts, Tool{Name: "mail_draft_forward", Description: "Save a forward of a message in Drafts, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. Nothing is sent."}, m.draftForward)
 		Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. A sent message cannot be recalled. Confirm the message and recipients with the owner first."}, m.sendNew)
 		Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled. Confirm the text and recipients with the owner first."}, m.sendReply)
-		Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given. A sent message cannot be recalled. Confirm the recipients with the owner first."}, m.sendForward)
-		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. A sent message cannot be recalled. Confirm with the owner first."}, m.sendDraft)
+		Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. A sent message cannot be recalled. Confirm the recipients with the owner first."}, m.sendForward)
+		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, and only with all its attachments downloaded. A sent message cannot be recalled. Confirm with the owner first."}, m.sendDraft)
 
 		Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
 		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.move)
 		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.archive)
-		Destructive(ts, Tool{Name: "mail_move_to_trash", OpenWorld: true, Description: "Move a message or a draft to its account's Trash. It stays there and can be moved back; this is not a permanent delete. Nothing here erases mail permanently: that is done in the Mail app."}, m.moveToTrash)
+		Destructive(ts, Tool{Name: "mail_move_to_trash", OpenWorld: true, Description: "Move a message or a draft to its account's Trash. It can be moved back until the Trash is emptied, which Mail or the mail server may do by itself after a while. Nothing here erases mail permanently: that is done in the Mail app."}, m.moveToTrash)
 	}
 }
 
@@ -91,6 +91,8 @@ var mailErrors = []plainError{
 	{mailapp.ErrSendUnknown, "the send was cut short: it may have been sent; check Sent before trying again"},
 	{mailapp.ErrNotSent, "not sent: Mail was busy; try again"},
 	{mailapp.ErrSendFailed, "Mail could not send it; check Sent before trying again"},
+	{mailapp.ErrNotDraft, "that message is not a draft, so nothing was sent; use mail_send_forward to send it to someone"},
+	{mailapp.ErrNotDownloaded, "an attachment of that message is not downloaded, so nothing was saved or sent; open the message in Mail first"},
 	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was moved"},
 	{mailapp.ErrInTrash, "already in Trash, so nothing was changed; it can be erased there, in the Mail app"},
 	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
@@ -841,5 +843,5 @@ func (m *mailTools) moveToTrash(ctx context.Context, in mailTargetIn) (mailRemov
 		return mailRemovedOut{}, err
 	}
 	return mailRemovedOut{MovedToTrash: true, ID: in.ID, Subject: a.Subject,
-		Note: "moved to " + a.Mailbox + "; it can be moved back, and it has a new id there"}, nil
+		Note: "moved to " + a.Mailbox + "; it can be moved back until the Trash is emptied, and it has a new id there"}, nil
 }

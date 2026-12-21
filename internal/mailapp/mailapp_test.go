@@ -193,28 +193,64 @@ func TestScriptNeverDeletesInPlace(t *testing.T) {
 	}
 }
 
-func TestMessageAlreadyInTrashIsLeftAlone(t *testing.T) {
-	_, body, _ := strings.Cut(source, "on toTrash(m)")
-	body, _, _ = strings.Cut(body, "end toTrash")
-	check, move := strings.Index(body, "if item 3 of d is p then error"), strings.Index(body, "move m to")
-	if check < 0 || move < check {
-		t.Error("toTrash moves a message without checking where it is")
+// handlerOf returns the body of one handler of the script.
+func handlerOf(t *testing.T, name string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(source, "\non "+name+"(")
+	body, _, ended := strings.Cut(rest, "\nend "+name)
+	if !ok || !ended {
+		t.Fatalf("no handler %s", name)
+	}
+	return body
+}
+
+// inOrder checks that each step appears in the handler after the one before it.
+func inOrder(t *testing.T, name string, steps ...string) {
+	t.Helper()
+	rest := handlerOf(t, name)
+	for _, s := range steps {
+		_, after, ok := strings.Cut(rest, s)
+		if !ok {
+			t.Errorf("%s: %q is missing or out of order", name, s)
+			return
+		}
+		rest = after
 	}
 }
 
-func TestMessageAlreadyInItsTargetIsLeftAlone(t *testing.T) {
-	for _, handler := range []string{"moveMessage", "archiveMessage"} {
-		_, body, _ := strings.Cut(source, "on "+handler+"(")
-		body, _, _ = strings.Cut(body, "end "+handler)
-		check, move := strings.Index(body, "my refuseSame("), strings.Index(body, "move m to")
-		if check < 0 || move < check {
-			t.Errorf("%s moves a message without checking where it is", handler)
+func TestMessageAlreadyWhereItGoesIsLeftAlone(t *testing.T) {
+	for _, c := range []struct {
+		at, target string
+		refused    bool
+	}{
+		{"[Gmail]/Bin", "[Gmail]/Bin", true},
+		{"INBOX", "[Gmail]/Bin", false},
+		{"trash", "Trash", false}, // names differ by case on some servers
+	} {
+		_, err := compiled.Call(context.Background(), "refuseSame", c.at, c.target, errInTrash)
+		var oe *osa.Error
+		if got := errors.As(err, &oe) && oe.Number == errInTrash; got != c.refused || !c.refused && err != nil {
+			t.Errorf("%s to %s: %v", c.at, c.target, err)
 		}
 	}
-	_, body, _ := strings.Cut(source, "on refuseSame(")
-	if !strings.Contains(body, "number 9007") {
-		t.Error("refuseSame does not raise the same-mailbox error")
+	inOrder(t, "toTrash", "my refuseSame(item 3 of d, p, 9006)", "move m to tgt")
+	for _, h := range []string{"moveMessage", "archiveMessage"} {
+		inOrder(t, h, "my refuseSame(item 3 of d, my pathOf(tgt), 9007)", "move m to tgt")
 	}
+}
+
+func TestOnlyADraftIsSentAsADraft(t *testing.T) {
+	inOrder(t, "sendDraft", "my findDraft(pId, pAcct, pBox)", "my buildMessage(")
+	inOrder(t, "findDraft", "messages of drafts mailbox whose id is pId", "then return item 1 of ms", "number 9008")
+	if n := strings.Count(handlerOf(t, "findDraft"), "return"); n != 1 {
+		t.Errorf("findDraft returns a message in %d places", n)
+	}
+}
+
+func TestAnAttachmentNotDownloadedStopsTheCallBeforeAnythingIsMade(t *testing.T) {
+	inOrder(t, "saveAttachments", `if not (downloaded of a) then error "attachment not downloaded" number 9009`, "save a in")
+	inOrder(t, "sendDraft", "my saveAttachments(", "my buildMessage(")
+	inOrder(t, "forwardMessage", "my saveAttachments(", "to forward orig")
 }
 
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
@@ -232,7 +268,8 @@ func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
-	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox} {
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox,
+		errNotDraft: ErrNotDraft, errNoContent: ErrNotDownloaded} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
 			t.Errorf("%d: %v", num, err)
@@ -385,13 +422,24 @@ func TestScriptNeverLoopsOverAPropertyOfAFilteredReference(t *testing.T) {
 	}
 }
 
-func TestTrashIsFoundWhereverTheAccountKeepsIt(t *testing.T) {
+func TestTrashIsTheOneOfTheMessagesOwnAccount(t *testing.T) {
 	// Gmail's trash is "[Gmail]/Bin", which no top-level name finds; the
 	// application's trash mailbox lists every account's own.
-	_, body, _ := strings.Cut(source, "on trashOf(m)")
-	body, _, _ = strings.Cut(body, "end trashOf")
-	if !strings.Contains(body, "mailboxes of trash mailbox") {
-		t.Error("trashOf does not look in the application's trash mailbox")
+	inOrder(t, "trashOf", "id of acct", "mailboxes of trash mailbox", "my accountIdOf(contents of b)", "my pickOwned(acctId, owners)")
+	for _, c := range []struct {
+		acct   string
+		owners []string
+		want   int64
+	}{
+		{"id-b", []string{"id-a", "id-b"}, 2},
+		{"id-b", []string{"", "id-b"}, 2}, // a local mailbox has no account
+		{"id-c", []string{"id-a", ""}, 0},
+		{"", []string{"", "id-a"}, 0},
+	} {
+		got, err := compiled.Call(context.Background(), "pickOwned", c.acct, c.owners)
+		if err != nil || got != c.want {
+			t.Errorf("%q in %q: got %v %v, want %d", c.acct, c.owners, got, err, c.want)
+		}
 	}
 }
 
@@ -422,12 +470,10 @@ func TestMailsOwnSpecialNamesAreGivenInItsCase(t *testing.T) {
 	}
 }
 
-func TestMoveAndArchiveFindNestedMailboxes(t *testing.T) {
-	for _, h := range []string{"moveMessage", "archiveMessage"} {
-		_, body, _ := strings.Cut(source, "on "+h+"(")
-		body, _, _ = strings.Cut(body, "end "+h)
-		if !strings.Contains(body, "my findMailbox(acct,") {
-			t.Errorf("%s does not look the mailbox up by path", h)
-		}
+func TestMoveFindsNestedMailboxesButArchiveTakesOnlyTheAccountsOwn(t *testing.T) {
+	inOrder(t, "moveMessage", "my findMailbox(acct, pTarget)")
+	inOrder(t, "archiveMessage", `my namedMailbox(acct, {"Archive"})`)
+	if strings.Contains(handlerOf(t, "archiveMessage"), "findMailbox") {
+		t.Error("archiving searches for a folder that happens to be called Archive")
 	}
 }
