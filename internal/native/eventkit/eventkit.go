@@ -121,7 +121,7 @@ func bridgeError(msg string) error {
 		return ErrNeedsOccurrence
 	case "the end is before the start", "the event has no start", "the event has no end", "the event has no calendar",
 		"the start is too far ahead", "the event is longer than its repeat", "the alarm is later than its repeat",
-		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range":
+		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range", "bad url", "bad recurrence":
 		return Invalid(msg)
 	}
 	return errors.New(msg)

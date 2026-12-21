@@ -523,3 +523,74 @@ func TestCallsReachTheEventStoreOneAtATime(t *testing.T) {
 		t.Fatal("two calls were inside the event store at once")
 	}
 }
+
+func TestRecurrenceBoundsAreRefusedBeforeTheBridge(t *testing.T) {
+	f, s := newFake(nil)
+	for name, r := range map[string]*Recurrence{
+		"count too big":     {Frequency: "daily", Count: 4294967296},
+		"count over limit":  {Frequency: "daily", Count: 1001},
+		"interval too big":  {Frequency: "daily", Interval: 4294967297},
+		"interval over":     {Frequency: "daily", Interval: 1000},
+		"interval negative": {Frequency: "daily", Interval: -1},
+	} {
+		var inv Invalid
+		_, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), Recurrence: r})
+		if !errors.As(err, &inv) {
+			t.Errorf("create %s: err = %v", name, err)
+		}
+		_, err = s.UpdateEvent(t.Context(), "e", nil, EventPatch{Recurrence: r}, ThisEvent)
+		if !errors.As(err, &inv) {
+			t.Errorf("update %s: err = %v", name, err)
+		}
+	}
+	if len(f.ops) != 0 {
+		t.Errorf("bridge ran %v", f.ops)
+	}
+	for _, r := range []*Recurrence{{Frequency: "daily", Count: 1000, Interval: 999}, {Frequency: "weekly"}} {
+		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), Recurrence: r}); err != nil {
+			t.Errorf("%+v refused: %v", r, err)
+		}
+	}
+}
+
+func TestURLsAreCheckedBeforeTheBridge(t *testing.T) {
+	f, s := newFake(map[string]string{"updateEvent": `{"result":{}}`, "createReminder": `{"result":{}}`, "updateReminder": `{"result":{}}`})
+	for _, u := range []string{"http://a b", "javascript:alert(1)", "file:///etc/hosts", "no-scheme", "://x"} {
+		var inv Invalid
+		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), URL: u}); !errors.As(err, &inv) {
+			t.Errorf("create event %q: err = %v", u, err)
+		}
+		if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{URL: ptr(u)}, ThisEvent); !errors.As(err, &inv) {
+			t.Errorf("update event %q: err = %v", u, err)
+		}
+		if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", URL: u}); !errors.As(err, &inv) {
+			t.Errorf("create reminder %q: err = %v", u, err)
+		}
+		if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{URL: ptr(u)}); !errors.As(err, &inv) {
+			t.Errorf("update reminder %q: err = %v", u, err)
+		}
+	}
+	if len(f.ops) != 0 {
+		t.Errorf("bridge ran %v", f.ops)
+	}
+	for _, u := range []string{"https://example.com/a?b=1", "HTTP://example.com", "mailto:a@example.com", ""} {
+		if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{URL: ptr(u)}, ThisEvent); err != nil {
+			t.Errorf("update event %q refused: %v", u, err)
+		}
+		if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{URL: ptr(u)}); err != nil {
+			t.Errorf("update reminder %q refused: %v", u, err)
+		}
+	}
+	if got, ok := f.args["updateReminder"]["url"]; !ok || got != "" {
+		t.Errorf("clearing the url was not sent: %v", f.args["updateReminder"])
+	}
+}
+
+func TestBadURLFromTheBridgeIsInvalid(t *testing.T) {
+	_, s := newFake(map[string]string{"updateEvent": `{"error":"bad url"}`})
+	_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)
+	var inv Invalid
+	if !errors.As(err, &inv) {
+		t.Errorf("err = %v", err)
+	}
+}

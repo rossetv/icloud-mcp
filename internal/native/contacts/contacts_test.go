@@ -349,3 +349,16 @@ func TestACallWhoseContextEndedWhileItWaitedNeverRuns(t *testing.T) {
 		t.Errorf("bridge ran %v", ran)
 	}
 }
+
+func TestValidBirthdayRefusesImpossibleDates(t *testing.T) {
+	for _, s := range []string{"2025-02-31", "04-31", "02-30", "0000-01-01", "2025-02-29"} {
+		if validBirthday(s) {
+			t.Errorf("validBirthday(%q) = true, want false", s)
+		}
+	}
+	for _, s := range []string{"", "1990-05-17", "02-29", "2024-02-29", "12-31"} {
+		if !validBirthday(s) {
+			t.Errorf("validBirthday(%q) = false, want true", s)
+		}
+	}
+}

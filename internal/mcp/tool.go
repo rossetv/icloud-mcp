@@ -43,6 +43,12 @@ type Counted interface {
 	AuditRecipients() int
 }
 
+// Spanned is implemented by an input that says how many occurrences of a
+// repeating event a call touches; it is recorded whatever the outcome.
+type Spanned interface {
+	AuditSpan() string
+}
+
 // WithContent is implemented by a result that carries content besides its JSON,
 // such as an image preview.
 type WithContent interface {
@@ -156,6 +162,9 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	}
 	if c, ok := any(in).(Counted); ok && err != nil && e.Recipients == 0 {
 		_ = guard(func() { e.Recipients = c.AuditRecipients() })
+	}
+	if sp, ok := any(in).(Spanned); ok && e.Span == "" {
+		_ = guard(func() { e.Span = sp.AuditSpan() })
 	}
 	if oldFileTrashed(err) {
 		e.Deleted = true
