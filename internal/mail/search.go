@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/rossetv/icloud-mcp/internal/mime"
 )
 
 const (
@@ -210,7 +213,7 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 				break
 			}
 			scanned++
-			if text, err := s.bodyText(ctx, files, c); err == nil && strings.Contains(strings.ToLower(text), needle) {
+			if text, err := s.searchText(ctx, files, c); err == nil && strings.Contains(strings.ToLower(text), needle) {
 				items = append(items, c)
 			}
 		}
@@ -305,4 +308,22 @@ func snippet(s string) string {
 		return string([]rune(s)[:200])
 	}
 	return s
+}
+
+// searchText is a message's body text for a search; attachments are not decoded.
+func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary) (string, error) {
+	p, _, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	msg, err := mime.ParseEMLX(f, mime.Limits{TextOnly: true})
+	if err != nil {
+		return "", err
+	}
+	return msg.Text, nil
 }
