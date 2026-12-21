@@ -88,7 +88,7 @@ func (s *Store) ReminderLists() ([]ReminderList, error) {
 // bound leaves out reminders with no due date.
 func (s *Store) Reminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) ([]Reminder, error) {
 	if dueFrom != nil && dueTo != nil && dueTo.Before(*dueFrom) {
-		return nil, errors.New("the due range ends before it starts")
+		return nil, Invalid("the due range ends before it starts")
 	}
 	var ws []wireReminder
 	if err := s.do(ctx, permReminders, "reminders", map[string]any{"listIds": listIDs}, &ws); err != nil {
@@ -138,7 +138,7 @@ type ReminderInput struct {
 
 func checkPriority(p int) error {
 	if p < 0 || p > 9 {
-		return errors.New("priority must be 0 to 9")
+		return Invalid("priority must be 0 to 9")
 	}
 	return nil
 }
@@ -182,7 +182,7 @@ func (s *Store) UpdateReminder(id string, p ReminderPatch) (Reminder, error) {
 		return Reminder{}, errField("reminder id")
 	}
 	if p.Title != nil && strings.TrimSpace(*p.Title) == "" {
-		return Reminder{}, errors.New("the title cannot be empty")
+		return Reminder{}, Invalid("the title cannot be empty")
 	}
 	if p.Priority != nil {
 		if err := checkPriority(*p.Priority); err != nil {
@@ -190,14 +190,14 @@ func (s *Store) UpdateReminder(id string, p ReminderPatch) (Reminder, error) {
 		}
 	}
 	if p.ClearDue && p.Due != nil {
-		return Reminder{}, errors.New("set a due date or clear it, not both")
+		return Reminder{}, Invalid("set a due date or clear it, not both")
 	}
 	a := reminderArgs{ID: id, Title: p.Title, Notes: p.Notes, Due: wireTimePtr(p.Due, p.DueAllDay), Priority: p.Priority, URL: p.URL}
 	if p.ClearDue {
 		a.Due = ptr("")
 	}
 	if a == (reminderArgs{ID: id}) {
-		return Reminder{}, errors.New("nothing to change")
+		return Reminder{}, Invalid("nothing to change")
 	}
 	return s.oneReminder("updateReminder", a)
 }

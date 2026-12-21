@@ -75,7 +75,7 @@ func TestRequestAccessNamesTheDeniedPermission(t *testing.T) {
 
 func TestBridgeErrorsAndGarbageBecomeShortErrors(t *testing.T) {
 	_, s := newFake(map[string]string{"calendars": `{"error":"event not found"}`, "reminderLists": `not json`})
-	if _, err := s.Calendars(); err == nil || err.Error() != "event not found" {
+	if _, err := s.Calendars(); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := s.ReminderLists(); err == nil {
@@ -323,4 +323,18 @@ func TestLiveListsCalendars(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d calendars", len(cs))
+}
+
+func TestBridgeConditionsAreSentinels(t *testing.T) {
+	for msg, want := range map[string]error{
+		"event not found":       ErrNotFound,
+		"reminder not found":    ErrNotFound,
+		"calendar is read-only": ErrReadOnly,
+		"unknown calendar":      ErrNoCalendar,
+	} {
+		_, s := newFake(map[string]string{"calendars": `{"error":"` + msg + `"}`})
+		if _, err := s.Calendars(); !errors.Is(err, want) {
+			t.Errorf("%q: err = %v", msg, err)
+		}
+	}
 }

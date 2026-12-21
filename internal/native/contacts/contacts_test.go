@@ -120,7 +120,7 @@ func TestSearchRunsOnlyThePredicatesThatFit(t *testing.T) {
 
 func TestSearchRefusesEmptyQuery(t *testing.T) {
 	install(t, &fakeBridge{status: Authorized})
-	if _, err := Search(context.Background(), "  ", 5); !errors.Is(err, ErrInvalid) {
+	if _, err := Search(context.Background(), "  ", 5); !isInvalid(err) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func TestCreateValidation(t *testing.T) {
 	for name, in := range bad {
 		f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{"contact":{}}` }}
 		install(t, f)
-		if _, err := Create(context.Background(), in); !errors.Is(err, ErrInvalid) {
+		if _, err := Create(context.Background(), in); !isInvalid(err) {
 			t.Errorf("%s: got %v", name, err)
 		}
 		if len(f.ops) != 0 {
@@ -190,7 +190,7 @@ func TestUpdateSendsOnlyGivenFields(t *testing.T) {
 func TestUpdateRejectsBadEmail(t *testing.T) {
 	install(t, &fakeBridge{status: Authorized})
 	_, err := Update(context.Background(), "9", ContactPatch{Emails: []Labelled{{Value: "nope"}}})
-	if !errors.Is(err, ErrInvalid) {
+	if !isInvalid(err) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -245,5 +245,17 @@ func TestClassify(t *testing.T) {
 		if got := classify(q); got != want {
 			t.Errorf("%q: got %v want %v", q, got, want)
 		}
+	}
+}
+
+func isInvalid(err error) bool {
+	var iv Invalid
+	return errors.As(err, &iv)
+}
+
+func TestBridgeNotFoundIsASentinel(t *testing.T) {
+	install(t, &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{"error":"contact not found"}` }})
+	if _, err := Get(context.Background(), "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }

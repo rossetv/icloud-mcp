@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -72,7 +71,7 @@ func (s *Store) call(ctx context.Context, op string, args, out any) error {
 		return errors.New("calendar access returned an unreadable answer")
 	}
 	if r.Error != "" {
-		return errors.New(r.Error)
+		return bridgeError(r.Error)
 	}
 	if out == nil {
 		return nil
@@ -81,6 +80,31 @@ func (s *Store) call(ctx context.Context, op string, args, out any) error {
 		return errors.New("calendar access returned an unreadable answer")
 	}
 	return nil
+}
+
+// Invalid is a request the caller must fix. Its text is fixed words, never the caller's input.
+type Invalid string
+
+func (e Invalid) Error() string { return string(e) }
+
+// The conditions of the calendar store the tools report in plain words.
+var (
+	ErrNotFound   = errors.New("not found")
+	ErrReadOnly   = errors.New("calendar is read-only")
+	ErrNoCalendar = errors.New("unknown calendar")
+)
+
+// bridgeError names an error the bridge reported; its texts are fixed in the bridge.
+func bridgeError(msg string) error {
+	switch msg {
+	case "event not found", "reminder not found":
+		return ErrNotFound
+	case "calendar is read-only":
+		return ErrReadOnly
+	case "unknown calendar":
+		return ErrNoCalendar
+	}
+	return errors.New(msg)
 }
 
 // Status reports the authorisation state for calendars and reminders.
@@ -201,4 +225,4 @@ func wireTimePtr(t *time.Time, dateOnly bool) *string {
 	return ptr(wireTime(*t, dateOnly))
 }
 
-func errField(name string) error { return fmt.Errorf("%s is required", name) }
+func errField(name string) error { return Invalid(name + " is required") }

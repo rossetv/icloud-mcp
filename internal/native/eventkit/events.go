@@ -30,7 +30,7 @@ func ParseSpan(s string) (Span, error) {
 	case "future", "all":
 		return FutureEvents, nil
 	}
-	return "", errors.New("span must be this or all")
+	return "", Invalid("span must be this or all")
 }
 
 // Recurrence repeats an event: daily, weekly, monthly or yearly, every Interval,
@@ -51,16 +51,16 @@ func (r *Recurrence) wire() (*Recurrence, error) {
 	switch out.Frequency {
 	case "daily", "weekly", "monthly", "yearly":
 	default:
-		return nil, errors.New("recurrence must be daily, weekly, monthly or yearly")
+		return nil, Invalid("recurrence must be daily, weekly, monthly or yearly")
 	}
 	if out.Interval < 0 {
-		return nil, errors.New("recurrence interval must be positive")
+		return nil, Invalid("recurrence interval must be positive")
 	}
 	if out.Interval == 0 {
 		out.Interval = 1
 	}
 	if out.Count < 0 || (out.Count > 0 && out.Until != nil) {
-		return nil, errors.New("recurrence takes a count or an end date, not both")
+		return nil, Invalid("recurrence takes a count or an end date, not both")
 	}
 	if out.Until != nil {
 		out.Until = ptr(out.Until.UTC().Truncate(time.Second))
@@ -164,7 +164,7 @@ type eventArgs struct {
 func checkAlarms(a []int) error {
 	for _, m := range a {
 		if m < 0 || m > maxAlarmMin {
-			return errors.New("an alarm must be 0 to 40320 minutes before")
+			return Invalid("an alarm must be 0 to 40320 minutes before")
 		}
 	}
 	return nil
@@ -214,13 +214,13 @@ func (s *Store) Calendars() ([]Calendar, error) {
 // calendar and by text in the title, location or notes, sorted by start.
 func (s *Store) Events(ctx context.Context, from, to time.Time, calendarIDs []string, text string, limit int) ([]Event, error) {
 	if from.IsZero() || to.IsZero() {
-		return nil, errors.New("a start and an end of the range are required")
+		return nil, Invalid("a start and an end of the range are required")
 	}
 	if !to.After(from) {
-		return nil, errors.New("the range must end after it starts")
+		return nil, Invalid("the range must end after it starts")
 	}
 	if to.Sub(from) > maxRange {
-		return nil, errors.New("the range is longer than 366 days")
+		return nil, Invalid("the range is longer than 366 days")
 	}
 	all, err := s.events(ctx, "events", map[string]any{"from": wireTime(from, false), "to": wireTime(to, false), "calendarIds": calendarIDs})
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *Store) CreateEvent(in EventInput) (Event, error) {
 		}
 	}
 	if end.Before(in.Start) {
-		return Event{}, errors.New("the event ends before it starts")
+		return Event{}, Invalid("the event ends before it starts")
 	}
 	if err := checkAlarms(in.Alarms); err != nil {
 		return Event{}, err
@@ -328,10 +328,10 @@ func (s *Store) UpdateEvent(id string, occurrenceStart *time.Time, p EventPatch,
 		return Event{}, err
 	}
 	if p.Title != nil && strings.TrimSpace(*p.Title) == "" {
-		return Event{}, errors.New("the title cannot be empty")
+		return Event{}, Invalid("the title cannot be empty")
 	}
 	if p.Start != nil && p.End != nil && p.End.Before(*p.Start) {
-		return Event{}, errors.New("the event ends before it starts")
+		return Event{}, Invalid("the event ends before it starts")
 	}
 	if err := checkAlarms(p.Alarms); err != nil {
 		return Event{}, err
@@ -350,7 +350,7 @@ func (s *Store) UpdateEvent(id string, occurrenceStart *time.Time, p EventPatch,
 	b := a
 	b.ID, b.Occurrence, b.Span = "", "", ""
 	if b == (eventArgs{}) {
-		return Event{}, errors.New("nothing to change")
+		return Event{}, Invalid("nothing to change")
 	}
 	return s.oneEvent("updateEvent", a)
 }

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 )
@@ -33,8 +32,13 @@ func (*PermissionError) Error() string { return "contacts access not granted" }
 // MissingPermission names the permission to grant.
 func (*PermissionError) MissingPermission() string { return "Contacts" }
 
-// ErrInvalid marks input the caller must fix.
-var ErrInvalid = errors.New("invalid contact")
+// Invalid is input the caller must fix. Its text is fixed words, never the caller's input.
+type Invalid string
+
+func (e Invalid) Error() string { return string(e) }
+
+// ErrNotFound means no contact has that id.
+var ErrNotFound = errors.New("contact not found")
 
 // The bridge calls, replaced in tests so none touches the real store.
 var (
@@ -136,7 +140,7 @@ func authorized(s AuthStatus) bool { return s == Authorized || s == Limited }
 func Search(ctx context.Context, query string, limit int) ([]Summary, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return nil, fmt.Errorf("%w: empty search", ErrInvalid)
+		return nil, Invalid("empty search")
 	}
 	if limit <= 0 || limit > MaxLimit {
 		limit = MaxLimit
@@ -170,7 +174,7 @@ func Search(ctx context.Context, query string, limit int) ([]Summary, error) {
 // Get returns one contact.
 func Get(ctx context.Context, id string) (Contact, error) {
 	if id == "" {
-		return Contact{}, fmt.Errorf("%w: missing id", ErrInvalid)
+		return Contact{}, Invalid("missing id")
 	}
 	return one(ctx, "get", map[string]any{"id": id})
 }
@@ -188,7 +192,7 @@ func Create(ctx context.Context, in ContactInput) (Contact, error) {
 // Update changes the given fields of a contact.
 func Update(ctx context.Context, id string, p ContactPatch) (Contact, error) {
 	if id == "" {
-		return Contact{}, fmt.Errorf("%w: missing id", ErrInvalid)
+		return Contact{}, Invalid("missing id")
 	}
 	if err := validatePatch(p); err != nil {
 		return Contact{}, err
@@ -210,7 +214,7 @@ func Update(ctx context.Context, id string, p ContactPatch) (Contact, error) {
 // Delete removes a contact for good and returns what was removed.
 func Delete(ctx context.Context, id string) (Summary, error) {
 	if id == "" {
-		return Summary{}, fmt.Errorf("%w: missing id", ErrInvalid)
+		return Summary{}, Invalid("missing id")
 	}
 	var r struct {
 		Contact Summary `json:"contact"`
@@ -260,6 +264,9 @@ func call(ctx context.Context, op string, req, out any) error {
 	if reply.Denied {
 		return &PermissionError{}
 	}
+	if reply.Error == "contact not found" {
+		return ErrNotFound
+	}
 	if reply.Error != "" {
 		return errors.New(reply.Error)
 	}
@@ -296,7 +303,7 @@ func validBirthday(s string) bool { return s == "" || birthdayRe.MatchString(s) 
 func validateInput(in ContactInput) error {
 	if in.GivenName == "" && in.FamilyName == "" && in.MiddleName == "" && in.Nickname == "" &&
 		in.Organisation == "" && len(in.Emails) == 0 && len(in.Phones) == 0 {
-		return fmt.Errorf("%w: give a name, organisation, email or phone", ErrInvalid)
+		return Invalid("give a name, organisation, email or phone")
 	}
 	return validateLists(in.Emails, in.Phones, in.URLs, in.Birthday)
 }
@@ -312,21 +319,21 @@ func validatePatch(p ContactPatch) error {
 func validateLists(emails, phones, urls []Labelled, birthday string) error {
 	for _, e := range emails {
 		if !validEmail(e.Value) {
-			return fmt.Errorf("%w: not an email address", ErrInvalid)
+			return Invalid("not an email address")
 		}
 	}
 	for _, p := range phones {
 		if !validPhone(p.Value) {
-			return fmt.Errorf("%w: not a phone number", ErrInvalid)
+			return Invalid("not a phone number")
 		}
 	}
 	for _, u := range urls {
 		if strings.TrimSpace(u.Value) == "" {
-			return fmt.Errorf("%w: empty url", ErrInvalid)
+			return Invalid("empty url")
 		}
 	}
 	if !validBirthday(birthday) {
-		return fmt.Errorf("%w: birthday must be YYYY-MM-DD or MM-DD", ErrInvalid)
+		return Invalid("birthday must be YYYY-MM-DD or MM-DD")
 	}
 	return nil
 }
