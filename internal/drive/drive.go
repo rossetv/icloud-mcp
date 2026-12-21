@@ -198,7 +198,7 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	if err != nil {
 		return Page{}, mapErr(err)
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	ents, err := dir.ReadDir(-1)
 	if err != nil {
 		return Page{}, errNotFolder
@@ -335,7 +335,7 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 		if err != nil {
 			return nil, mapErr(err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 		if err == nil && len(b) > maxFileBytes {
 			err = errTooBig
