@@ -30,10 +30,10 @@ the new one takes its place, and `notes_change` leaves the old text in Recently 
 left alone, and so are notes in an account that has no Recently Deleted folder. A shared note is refused too,
 since for one someone else shared it cannot be shown to be restorable: delete it in the Notes app itself.
 
-Mail refuses a few things: `from` must be one of Mail's own addresses; `mail_move` will not move into Trash or
-Junk (use `mail_move_to_trash`); messages in On My Mac mailboxes are not supported. The forward tools take
+Mail refuses a few things: `from` must be one of Mail's own addresses; `mail_move` files anywhere except Trash (Junk is
+allowed; use `mail_move_to_trash` to remove); messages in On My Mac mailboxes are not supported. The forward tools take
 `attachments` and `attach_from` like the new and reply ones. A file sent with `messages_send_file` stays in a
-temporary folder for up to an hour, since Messages may read it later, and is then swept. `calendar_update_event`
+temporary folder for up to two hours, since Messages may read it later; it is swept hourly once it is over an hour old. `calendar_update_event`
 and `calendar_delete_event` with `span` `this` on a repeating event need `occurrence`; `all` means that occurrence and every later one.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
@@ -179,6 +179,9 @@ and empties `stderr.log` in place when it is over 10 MiB. To rotate by hand:
 ```
 sudo deploy/install.sh --rotate-audit --user "$(id -un)"
 ```
+
+Rotated `audit-<time>.log` files stay append-only and root-owned. To remove an old one:
+`sudo chflags nosappnd /Library/Logs/icloud-mcp/audit-<time>.log`, then `sudo rm` it.
 
 
 To uninstall:
