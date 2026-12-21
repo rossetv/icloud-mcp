@@ -263,7 +263,7 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 		Destructive(ts, Tool{
 			Name: "messages_send_text",
 			Description: "SEND a text message through the Messages app to a person (phone number or email) or an existing conversation. " +
-				"A sent message cannot be recalled by this server. Confirm the recipient and text with the owner first.",
+				"A sent message cannot be recalled by this server.",
 			OpenWorld: true,
 		}, func(ctx context.Context, in sendTextIn) (messageSentOut, error) {
 			if len([]rune(in.Text)) > maxMessageChars {
@@ -276,7 +276,7 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 		Destructive(ts, Tool{
 			Name: "messages_send_file",
 			Description: "SEND a file (base64 content up to 10 MB) through the Messages app to a person (phone number or email) or an existing conversation. " +
-				"A sent file cannot be recalled by this server. Confirm the recipient and file with the owner first.",
+				"A sent file cannot be recalled by this server.",
 			OpenWorld: true,
 		}, func(ctx context.Context, in sendFileIn) (messageSentOut, error) {
 			if strings.TrimSpace(in.Name) == "" {

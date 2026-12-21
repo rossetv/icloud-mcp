@@ -168,6 +168,18 @@ func TestMessageToolsCarryTheRightHints(t *testing.T) {
 	}
 }
 
+func TestSendToolsAskForConfirmationExactlyOnce(t *testing.T) {
+	rig := newMessagesRig(t)
+	for _, tool := range listTools(t, MessageTools(rig.store, rig.sender, rig.markers, rig.stage.stage)) {
+		if tool.Name != "messages_send_text" && tool.Name != "messages_send_file" {
+			continue
+		}
+		if n := strings.Count(strings.ToLower(tool.Description), "confirm"); n != 1 {
+			t.Errorf("%s: %d sentences ask to confirm, want 1: %q", tool.Name, n, tool.Description)
+		}
+	}
+}
+
 func TestMessagesReadMapsArgumentsAndShowsAttachments(t *testing.T) {
 	rig := newMessagesRig(t)
 	r := rig.call("messages_read", map[string]any{"chat_id": 7, "before": "2026-01-02T03:04:05Z", "limit": 3})
