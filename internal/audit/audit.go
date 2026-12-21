@@ -53,8 +53,13 @@ type Log struct {
 	now func() time.Time
 }
 
+// getuid is replaced in tests.
+var getuid = os.Getuid
+
 // Open opens an existing log for appending. It never creates or truncates the
-// file, and refuses a symlink or a file that is not regular.
+// file, and refuses a symlink, a file that is not regular, one that group or
+// others can write, or one owned by another user. The program never rotates the
+// file: the append-only flag forbids renaming, and entries are small and hold no content.
 func Open(path string) (*Log, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -67,6 +72,14 @@ func Open(path string) (*Log, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		_ = f.Close()
 		return nil, errors.New("audit log must be a regular file (audit_log setting)")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
+		_ = f.Close()
+		return nil, errors.New("audit log must be owned by the service user (audit_log setting)")
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		_ = f.Close()
+		return nil, errors.New("audit log must not be writable by others (audit_log setting)")
 	}
 	return &Log{f: f, now: time.Now}, nil
 }

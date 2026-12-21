@@ -146,3 +146,25 @@ func TestWriteFailureIsReturned(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestWritableByOthersIsRefused(t *testing.T) {
+	for _, mode := range []os.FileMode{0o620, 0o602} {
+		p := newFile(t, "")
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(p); err == nil {
+			t.Fatalf("mode %o accepted", mode)
+		}
+	}
+}
+
+func TestFileOfAnotherUserIsRefused(t *testing.T) {
+	p := newFile(t, "")
+	old := getuid
+	getuid = func() int { return os.Getuid() + 1 }
+	defer func() { getuid = old }()
+	if _, err := Open(p); err == nil {
+		t.Fatal("foreign owner accepted")
+	}
+}
