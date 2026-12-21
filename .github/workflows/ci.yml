@@ -115,7 +115,7 @@ jobs:
 
   secret-scan:
     name: Secret scan (gitleaks)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: github.event_name == 'pull_request'
     needs: changes
     runs-on: ubuntu-latest
 
@@ -184,7 +184,7 @@ jobs:
           fail-on-severity: moderate
 
   build:
-    name: Build ({{ matrix.arch }})
+    name: Build (${{ matrix.arch }})
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     # Both builds run on the arm64 runner; the amd64 one cross-compiles with cgo.
