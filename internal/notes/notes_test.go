@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -298,5 +299,32 @@ func TestScriptVariablesAreNotAppleScriptTerms(t *testing.T) {
 		if v, err := s.Call(context.Background(), "t"); err != nil || v != int64(5) {
 			t.Errorf("%q is not a plain variable: %v", n, err)
 		}
+	}
+}
+
+func TestFindWithoutTextListsTheNewestNotesOnly(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 3, 1, h, 0, 0, 0, time.UTC) }
+	f := &fake{reply: map[string]func([]any) (any, error){
+		"listNotes": ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}}),
+		"describeNotes": ret([]any{row("newest", false, ""), row("middle", false, "")}),
+	}}
+	got, err := New(f).Find(context.Background(), "", "fid", 2)
+	if err != nil || len(got.Notes) != 2 || got.Partial {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if len(f.calls) != 2 || f.calls[0].args[0] != "fid" {
+		t.Fatalf("calls %+v", f.calls)
+	}
+	if ids, _ := f.calls[1].args[0].([]string); !slices.Equal(ids, []string{"newest", "middle"}) {
+		t.Fatalf("described %v", f.calls[1].args)
+	}
+}
+
+func TestFindWithoutTextRefusesMismatchedLists(t *testing.T) {
+	f := &fake{reply: map[string]func([]any) (any, error){
+		"listNotes": ret(map[string]any{"ids": []any{"a", "b"}, "mtimes": []any{time.Unix(1, 0)}}),
+	}}
+	if _, err := New(f).Find(context.Background(), "", "", 5); !errors.Is(err, errShape) {
+		t.Fatalf("err %v", err)
 	}
 }

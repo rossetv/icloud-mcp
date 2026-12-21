@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,12 +89,16 @@ func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 	return out, nil
 }
 
-// Find matches note names first, then bodies within a time budget.
+// Find matches note names first, then bodies within a time budget. Empty text
+// lists the most recently changed notes.
 func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Found, error) {
 	if limit <= 0 {
 		limit = defaultLimit
 	}
 	limit = min(limit, maxLimit)
+	if text == "" {
+		return c.newest(ctx, folderID, limit)
+	}
 	rows, err := c.list(ctx, "findByName", text, folderID, limit)
 	if err != nil {
 		return Found{}, err
@@ -131,6 +136,42 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Fo
 		}
 	}
 	return res, nil
+}
+
+// newest reads every note's id and date in one event each, which stays fast
+// over thousands of notes, then describes only the newest.
+func (c *Client) newest(ctx context.Context, folderID string, limit int) (Found, error) {
+	m, err := c.get(ctx, "listNotes", folderID)
+	if err != nil {
+		return Found{}, err
+	}
+	ids, _ := m["ids"].([]any)
+	dates, _ := m["mtimes"].([]any)
+	if len(ids) != len(dates) {
+		return Found{}, fmt.Errorf("listNotes: %w", errShape)
+	}
+	type dated struct {
+		id string
+		t  time.Time
+	}
+	all := make([]dated, len(ids))
+	for i := range ids {
+		all[i].id, _ = ids[i].(string)
+		all[i].t, _ = dates[i].(time.Time)
+	}
+	slices.SortStableFunc(all, func(a, b dated) int { return b.t.Compare(a.t) })
+	pick := make([]string, 0, min(limit, len(all)))
+	for _, d := range all[:min(limit, len(all))] {
+		pick = append(pick, d.id)
+	}
+	if len(pick) == 0 {
+		return Found{}, nil
+	}
+	rows, err := c.list(ctx, "describeNotes", pick)
+	if err != nil {
+		return Found{}, err
+	}
+	return Found{Notes: toNotes(rows)}, nil
 }
 
 func (c *Client) Read(ctx context.Context, id string) (Content, error) {

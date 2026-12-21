@@ -131,3 +131,27 @@ on containerName(x)
 	end tell
 	return ""
 end containerName
+
+on listNotes(folderID)
+	with timeout of 60 seconds
+		tell application "Notes"
+			if folderID is "" then return {ids:(id of notes), mtimes:(modification date of notes)}
+			set f to first folder whose id is folderID
+			return {ids:(id of notes of f), mtimes:(modification date of notes of f)}
+		end tell
+	end timeout
+end listNotes
+
+on describeNotes(nids)
+	with timeout of 120 seconds
+		tell application "Notes"
+			set out to {}
+			repeat with nid in nids
+				try
+					set end of out to my describeNote(note id (contents of nid))
+				end try
+			end repeat
+			return out
+		end tell
+	end timeout
+end describeNotes
