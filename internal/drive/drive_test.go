@@ -280,7 +280,8 @@ func TestDelete(t *testing.T) {
 	if err != nil || got.TrashedTo == "" || got.Folder {
 		t.Fatalf("%v %+v", err, got)
 	}
-	if len(e.trashed) != 1 || e.trashed[0] != filepath.Join(e.home, "Desktop", "old.txt") {
+	want, _ := filepath.EvalSymlinks(filepath.Join(e.home, "Desktop"))
+	if len(e.trashed) != 1 || e.trashed[0] != filepath.Join(want, "old.txt") {
 		t.Fatalf("trashed %v", e.trashed)
 	}
 	if _, err := e.d.Delete(ctx, "Desktop"); err == nil {
@@ -288,6 +289,24 @@ func TestDelete(t *testing.T) {
 	}
 	if _, err := e.d.Delete(ctx, "missing"); err == nil {
 		t.Fatal("deleted nothing")
+	}
+}
+
+func TestTrashRefusesAFolderSwappedForALink(t *testing.T) {
+	e := newEnv(t, false)
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "f.txt"), "secret")
+	write(t, filepath.Join(e.base, "b", "f.txt"), "other")
+	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
+	_ = os.Symlink(filepath.Join(e.base, "b"), filepath.Join(e.base, "in"))
+	// Built by hand: the swap happens after resolve has checked the path.
+	for _, rel := range []string{"out/f.txt", "in/f.txt"} {
+		if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: rel}); err == nil {
+			t.Errorf("trashed %s", rel)
+		}
+	}
+	if len(e.trashed) != 0 {
+		t.Fatalf("trash called with %v", e.trashed)
 	}
 }
 

@@ -4,6 +4,7 @@
 package drive
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
@@ -27,6 +30,7 @@ const (
 	maxPathBytes = 4096
 	defaultLimit = 100
 	maxLimit     = 500
+	sfDataless   = 0x40000000
 )
 
 var (
@@ -40,6 +44,7 @@ var (
 	errRoot      = errors.New("that is a top-level folder and cannot be changed")
 	errCross     = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
 	errDownload  = errors.New("still downloading from iCloud; try again shortly")
+	errChanged   = errors.New("the path changed while in use; try again")
 )
 
 // Drive is the fenced view of iCloud Drive.
@@ -112,7 +117,6 @@ type target struct {
 	rel    string // "." for the root itself
 }
 
-func (t target) real() string { return filepath.Join(t.root.Name(), filepath.FromSlash(t.rel)) }
 func (t target) isRoot() bool { return t.rel == "." }
 func (t target) show(rel string) string {
 	if rel == "." {
@@ -169,8 +173,7 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 func (d *Drive) entry(t target, rel string, fi fs.FileInfo) Entry {
 	e := Entry{Name: fi.Name(), Path: t.show(rel), Folder: fi.IsDir(), Size: fi.Size(), Modified: fi.ModTime()}
 	if !e.Folder {
-		abs := filepath.Join(t.root.Name(), filepath.FromSlash(rel))
-		e.CloudOnly, _ = files.IsDataless(abs)
+		e.CloudOnly = dataless(fi)
 	}
 	return e
 }
@@ -321,8 +324,7 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 	if fi.Size() > maxFileBytes {
 		return attach.Result{}, errTooBig
 	}
-	cloud, _ := files.IsDataless(t.real())
-	data, err := d.readFile(ctx, t, cloud)
+	data, err := d.readFile(ctx, t, dataless(fi))
 	if err != nil {
 		return attach.Result{}, err
 	}
@@ -490,11 +492,52 @@ func (d *Drive) Delete(ctx context.Context, p string) (Deleted, error) {
 	if fi.Mode()&fs.ModeSymlink != 0 {
 		return Deleted{}, errLinks
 	}
-	dest, err := d.trash(t.real())
+	dest, err := d.trashFenced(t)
 	if err != nil {
 		return Deleted{}, err
 	}
 	return Deleted{Path: t.show(t.rel), Folder: fi.IsDir(), TrashedTo: dest}, nil
+}
+
+// trashFenced trashes t only while it still sits at its path inside its root.
+func (d *Drive) trashFenced(t target) (string, error) {
+	rootPath, err := openPath(t.root, ".")
+	if err != nil {
+		return "", mapErr(err)
+	}
+	got, err := openPath(t.root, t.rel)
+	if err != nil {
+		return "", mapErr(err)
+	}
+	// Case may differ on a case-insensitive volume; the path trashed is the one the file really has.
+	if !strings.EqualFold(got, filepath.Join(rootPath, filepath.FromSlash(t.rel))) || !strings.HasPrefix(got, rootPath+"/") {
+		return "", errChanged
+	}
+	return d.trash(got)
+}
+
+// openPath opens rel inside r without following a final link or downloading it, and returns the path the open file really has.
+func openPath(r *os.Root, rel string) (string, error) {
+	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_EVTONLY, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, maxPathBytes+1)
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETPATH, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
+		return "", errno
+	}
+	n := bytes.IndexByte(buf, 0)
+	if n < 0 {
+		return "", errors.New("path too long")
+	}
+	return string(buf[:n]), nil
+}
+
+// dataless reports whether fi is an iCloud placeholder whose content is not on this Mac.
+func dataless(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Flags&sfDataless != 0
 }
 
 func mapErr(err error) error {
