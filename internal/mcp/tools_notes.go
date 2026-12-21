@@ -119,7 +119,7 @@ func NoteTools(n NoteStore) Register {
 	return func(ts *Toolset) {
 		Read(ts, Tool{
 			Name:        "notes_list_folders",
-			Description: "List the folders in the Notes app with their ids and how many notes each holds. Recently Deleted is left out.",
+			Description: "List the folders in the Notes app with their ids and how many notes each holds. Recently Deleted is left out." + untrusted,
 		}, func(ctx context.Context, _ struct{}) (noteFoldersOut, error) {
 			fs, err := n.Folders(ctx)
 			out := noteFoldersOut{Folders: make([]noteFolder, 0, len(fs))}
@@ -198,7 +198,7 @@ func NoteTools(n NoteStore) Register {
 			Description: "Replace a note's title and/or text with new plain text. The old version is first copied to a note named \"Previous version of ...\" and that copy is moved to Recently Deleted, " +
 				"where the owner can restore it in the Notes app; if it cannot be kept, the note is not changed. " +
 				"Refused for locked notes, for notes in Recently Deleted, for notes of an account that has no Recently Deleted folder, and for notes with attachments, checklists, tables or drawings, which a change would lose. " +
-				"A note whose read text was cut (truncated) must not be rewritten from what was read.",
+				"A note whose read text was cut (truncated) must not be rewritten from what was read." + untrusted,
 		}, func(ctx context.Context, in noteChangeIn) (noteChangeOut, error) {
 			switch {
 			case strings.TrimSpace(in.ID) == "":

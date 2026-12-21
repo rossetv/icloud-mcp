@@ -81,7 +81,7 @@ func TestEverySafetyHintMatchesTheToolKind(t *testing.T) {
 		"calendar_list_calendars": "read", "calendar_find_events": "read", "calendar_read_event": "read",
 		"calendar_create_event": "write", "calendar_update_event": "destructive", "calendar_delete_event": "destructive",
 		"reminder_list_lists": "read", "reminder_find": "read", "reminder_create": "write",
-		"reminder_update": "destructive", "reminder_complete": "write", "reminder_delete": "destructive",
+		"reminder_update": "destructive", "reminder_complete": "destructive", "reminder_delete": "destructive",
 		"contact_search": "read", "contact_read": "read", "contact_create": "write",
 		"contact_update": "destructive", "contact_delete": "destructive",
 	}

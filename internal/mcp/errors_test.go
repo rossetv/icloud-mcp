@@ -90,9 +90,10 @@ var sentinelWords = map[string]map[error]string{
 		messages.ErrEmptySearch:  "text is required",
 	},
 	"calendar": {
-		eventkit.ErrNotFound:   "not found; list or search again",
-		eventkit.ErrReadOnly:   "that calendar is read-only",
-		eventkit.ErrNoCalendar: "no such calendar; list the calendars first",
+		eventkit.ErrNotFound:        "not found; list or search again",
+		eventkit.ErrReadOnly:        "that calendar is read-only",
+		eventkit.ErrNoCalendar:      "no such calendar; list the calendars first",
+		eventkit.ErrNeedsOccurrence: "this event repeats: ask the owner when the occurrence starts, then pass that time as occurrence",
 	},
 	"contacts": {
 		contacts.ErrNotFound: "contact not found; search again",
