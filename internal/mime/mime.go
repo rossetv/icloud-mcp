@@ -286,6 +286,10 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 				end--
 			}
 		}
+		if !found && pos >= len(body) {
+			// A last delimiter with nothing after it opens no part.
+			break
+		}
 		h, data, complete := splitEntity(body[pos:end:end], w.lim.MaxHeaderBytes)
 		if !complete {
 			// Cut off inside its headers: there is no part to show.
