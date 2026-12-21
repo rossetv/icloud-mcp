@@ -235,6 +235,24 @@ func TestWriteRules(t *testing.T) {
 	}
 }
 
+func TestWriteKeepsPermissions(t *testing.T) {
+	e := newEnv(t, false)
+	if _, err := e.d.Write(ctx, "new.txt", []byte("x"), false); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(e.base, "old.sh")
+	write(t, old, "a")
+	_ = os.Chmod(old, 0o750)
+	if _, err := e.d.Write(ctx, "old.sh", []byte("b"), true); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"new.txt": 0o644, "old.sh": 0o750} {
+		if fi, err := os.Stat(filepath.Join(e.base, name)); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, want %v", name, err, fi.Mode().Perm(), want)
+		}
+	}
+}
+
 func TestMakeFolderAndMove(t *testing.T) {
 	e := newEnv(t, true)
 	if _, err := e.d.MakeFolder(ctx, "Projects"); err != nil {

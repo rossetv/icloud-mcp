@@ -380,7 +380,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 	if fi, err := t.root.Stat(dir); err != nil || !fi.IsDir() {
 		return Written{}, errNotFolder
 	}
-	replaced := false
+	replaced, mode := false, fs.FileMode(0o644)
 	if fi, err := t.root.Lstat(t.rel); err == nil {
 		if fi.IsDir() {
 			return Written{}, errIsFolder
@@ -388,7 +388,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		if !overwrite {
 			return Written{}, errExists
 		}
-		replaced = true
+		replaced, mode = true, fi.Mode().Perm()
 	}
 	var f *os.File
 	var tmp string
@@ -402,14 +402,21 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 	if err != nil {
 		return Written{}, mapErr(err)
 	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = t.root.Remove(tmp)
+		}
+	}()
 	_, werr := f.Write(data)
-	if werr = errors.Join(werr, f.Close()); werr == nil {
+	werr = errors.Join(werr, f.Chmod(mode), f.Close())
+	if werr == nil {
 		werr = t.root.Rename(tmp, t.rel)
 	}
 	if werr != nil {
-		_ = t.root.Remove(tmp)
 		return Written{}, mapErr(werr)
 	}
+	renamed = true
 	return Written{Path: t.show(t.rel), Size: len(data), Replaced: replaced}, nil
 }
 
