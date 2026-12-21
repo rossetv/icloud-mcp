@@ -249,39 +249,72 @@ func TestPDFRefusedWhileAllParseSlotsBusy(t *testing.T) {
 	}
 }
 
-// bombPDF builds a one-page PDF whose content stream is rawLen bytes of text
-// operators once expanded, but small on disk.
-func bombPDF(t *testing.T, rawLen int) []byte {
-	t.Helper()
+// flateStream is a FlateDecode stream object whose data is head followed by
+// chunk repeated until at least rawLen bytes, small on disk once compressed.
+func flateStream(head, chunk string, rawLen int) string {
 	var z bytes.Buffer
 	zw := zlib.NewWriter(&z)
-	chunk := []byte(strings.Repeat("BT (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) Tj ET\n", 1000))
-	for n := 0; n < rawLen; n += len(chunk) {
-		_, _ = zw.Write(chunk)
+	_, _ = zw.Write([]byte(head))
+	c := []byte(chunk)
+	for n := len(head); n < rawLen; n += len(c) {
+		_, _ = zw.Write(c)
 	}
 	_ = zw.Close()
+	return fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", z.Len(), z.Bytes())
+}
+
+// onePagePDF builds a one-page PDF with the given resources dictionary. objs
+// are numbered from 4, and the first is the page's content stream.
+func onePagePDF(resources string, objs ...string) []byte {
 	var out bytes.Buffer
 	var offs []int
 	obj := func(body string) {
 		offs = append(offs, out.Len())
-		out.WriteString(body)
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offs), body)
 	}
 	out.WriteString("%PDF-1.4\n")
-	obj("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
-	obj("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
-	obj("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << >> >>\nendobj\n")
-	obj(fmt.Sprintf("4 0 obj\n<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream\nendobj\n", z.Len(), z.Bytes()))
+	obj("<< /Type /Catalog /Pages 2 0 R >>")
+	obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources " + resources + " >>")
+	for _, o := range objs {
+		obj(o)
+	}
 	xref := out.Len()
-	fmt.Fprintf(&out, "xref\n0 5\n0000000000 65535 f \n")
+	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
 	for _, o := range offs {
 		fmt.Fprintf(&out, "%010d 00000 n \n", o)
 	}
-	fmt.Fprintf(&out, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offs)+1, xref)
 	return out.Bytes()
 }
 
-func TestCompressedPDFBombStaysBounded(t *testing.T) {
-	data := bombPDF(t, 400<<20)
+// bombPDF builds a one-page PDF whose content stream is rawLen bytes of text
+// operators once expanded, but small on disk.
+func bombPDF(rawLen int) []byte {
+	return onePagePDF("<< >>", flateStream("", strings.Repeat("BT (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) Tj ET\n", 1000), rawLen))
+}
+
+// fontMapPDF builds a one-page PDF that shows text in each of fonts fonts,
+// each with its own ToUnicode map of rawLen bytes once expanded.
+func fontMapPDF(fonts, rawLen int) []byte {
+	var res, content strings.Builder
+	objs := []string{""}
+	for i := range fonts {
+		fmt.Fprintf(&res, "/F%d %d 0 R ", i, 5+2*i)
+		fmt.Fprintf(&content, "BT /F%d 12 Tf <0001> Tj ET\n", i)
+		objs = append(objs,
+			fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /Made /Encoding /Identity-H /ToUnicode %d 0 R >>", 6+2*i),
+			flateStream("1 begincodespacerange <0000> <ffff> endcodespacerange\n",
+				"100 beginbfchar\n"+strings.Repeat("<0001> <0041>\n", 100)+"endbfchar\n", rawLen))
+	}
+	objs[0] = flateStream(content.String(), " ", 0)
+	return onePagePDF("<< /Font << "+res.String()+">> >>", objs...)
+}
+
+// bounded opens data and fails unless the page was skipped as too big
+// without allocating much on the way.
+func bounded(t *testing.T, data []byte) {
+	t.Helper()
 	if len(data) > 2<<20 {
 		t.Fatalf("test PDF is not small: %d", len(data))
 	}
@@ -300,8 +333,39 @@ func TestCompressedPDFBombStaysBounded(t *testing.T) {
 	}
 }
 
+func TestCompressedPDFBombStaysBounded(t *testing.T) {
+	bounded(t, bombPDF(128<<20))
+}
+
+func TestFontMapBombStaysBounded(t *testing.T) {
+	bounded(t, fontMapPDF(1, 100<<20))
+}
+
+func TestFontMapsShareOnePageBudget(t *testing.T) {
+	bounded(t, fontMapPDF(3, maxPageStream*2/3))
+}
+
+func TestPDFFontMapDecodesText(t *testing.T) {
+	res, err := open(t, fontMapPDF(2, 1000), "a.pdf", DefaultLimits())
+	if err != nil || res.Truncated || strings.Count(res.Text, "A") != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// The page budget leaves out XObjects because text extraction never follows
+// Do; if it starts to, their streams must join the budget.
+func TestPDFFormXObjectsAreNotRead(t *testing.T) {
+	data := onePagePDF("<< /XObject << /X0 5 0 R >> >>",
+		flateStream("q /X0 Do Q\n", " ", 0),
+		strings.Replace(flateStream("BT (hidden) Tj ET\n", " ", 0), "<<", "<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]", 1))
+	res, err := open(t, data, "a.pdf", DefaultLimits())
+	if err != nil || strings.Contains(res.Text, "hidden") {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 func TestPDFTextCutByBytesNotRunes(t *testing.T) {
-	data := bombPDF(t, 200<<10)
+	data := bombPDF(200 << 10)
 	lim := DefaultLimits()
 	lim.MaxTextChars = 50
 	res, err := open(t, data, "a.pdf", lim)

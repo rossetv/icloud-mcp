@@ -17,33 +17,54 @@ var pdfSlots = make(chan struct{}, 2)
 
 const noText = "no text found"
 
-// maxPageStream bounds one page's expanded content stream; a few hundred KB of
-// compressed data can otherwise expand to gigabytes before any text is cut.
+// maxPageStream bounds what one page's streams expand to, together; a few
+// hundred KB of compressed data can otherwise expand to gigabytes.
 const maxPageStream = 4 << 20
 
-// pageTooBig reports whether the page's content, once expanded, passes maxPageStream.
-// The stream is only counted here, never held.
+// pageTooBig reports whether the streams text extraction expands for the page
+// pass maxPageStream between them: its content and each font's ToUnicode map.
+// Form XObjects are left out because extraction never follows Do. The streams
+// are only counted here, never held.
 func pageTooBig(p pdf.Page) bool {
 	c := p.V.Key("Contents")
-	var parts []pdf.Value
+	var streams []pdf.Value
 	if c.Kind() == pdf.Array {
 		for i := 0; i < c.Len(); i++ {
-			parts = append(parts, c.Index(i))
+			streams = append(streams, c.Index(i))
 		}
 	} else {
-		parts = append(parts, c)
+		streams = append(streams, c)
+	}
+	fonts := p.Resources().Key("Font")
+	for _, name := range fonts.Keys() {
+		streams = append(streams, fonts.Key(name).Key("ToUnicode"))
 	}
 	left := int64(maxPageStream)
-	for _, v := range parts {
-		rd := v.Reader()
-		n, _ := io.Copy(io.Discard, io.LimitReader(rd, left+1))
-		_ = rd.Close()
+	for _, v := range streams {
+		if v.Kind() != pdf.Stream {
+			continue
+		}
+		n := streamLen(v, left+1)
 		if n > left {
 			return true
 		}
 		left -= n
 	}
 	return false
+}
+
+// streamLen counts v's expanded bytes up to limit. A stream the parser cannot
+// read counts as empty, since the parser gives up on it too.
+func streamLen(v pdf.Value, limit int64) (n int64) {
+	defer func() {
+		if recover() != nil {
+			n = 0
+		}
+	}()
+	rd := v.Reader()
+	defer func() { _ = rd.Close() }()
+	n, _ = io.Copy(io.Discard, io.LimitReader(rd, limit))
+	return n
 }
 
 func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
