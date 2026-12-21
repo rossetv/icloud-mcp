@@ -233,6 +233,26 @@ func TestMailboxRoles(t *testing.T) {
 	}
 }
 
+func TestMailboxesFlagOnlyLocalURLsAsLocal(t *testing.T) {
+	f := newFixture(t, true)
+	f.sql.WriteString(`INSERT INTO mailboxes VALUES(20,'local://` + acct + `/Archive',1,0);
+INSERT INTO mailboxes VALUES(21,'ews://` + acct + `/Inbox',1,0);
+`)
+	got, err := f.open().Mailboxes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := map[int64]bool{}
+	for _, b := range got {
+		local[b.ID] = b.Local
+	}
+	for id, want := range map[int64]bool{1: false, 7: false, 20: true, 21: false} {
+		if local[id] != want {
+			t.Errorf("mailbox %d: Local = %v, want %v", id, local[id], want)
+		}
+	}
+}
+
 func TestSearchFilters(t *testing.T) {
 	f := newFixture(t, true)
 	f.add(msg{id: 1, from: "ann@example.com", fromName: "Ann Lee", to: []string{"bob@example.com"}, subject: "Lunch plans", summary: "noodles", date: noon.Add(-1 * time.Hour), read: true})

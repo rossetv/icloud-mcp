@@ -47,6 +47,7 @@ type Mailbox struct {
 	Unread  int64
 	Total   int64
 	Role    Role
+	Local   bool // an On My Mac mailbox, which has a local:// URL and no account
 }
 
 // Store reads one Mail data directory.
@@ -106,9 +107,15 @@ func (s *Store) Mailboxes(ctx context.Context) ([]Mailbox, error) {
 			return nil, err
 		}
 		m.Account, m.Name, m.Role = parseMailboxURL(u)
+		m.Local = isLocalURL(u)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+func isLocalURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && strings.EqualFold(u.Scheme, "local")
 }
 
 // mailboxParts splits a mailbox URL into account and decoded path components.
