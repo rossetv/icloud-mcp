@@ -1,0 +1,269 @@
+package mcp
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/rossetv/icloud-mcp/internal/attach"
+	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/drive"
+)
+
+type fakeDrive struct {
+	read attach.Result
+	err  error
+
+	calls     []string
+	path      string
+	to        string
+	data      []byte
+	overwrite bool
+	limit     int
+	cursor    string
+}
+
+func (f *fakeDrive) List(_ context.Context, p string, limit int, cursor string) (drive.Page, error) {
+	f.calls = append(f.calls, "list")
+	f.path, f.limit, f.cursor = p, limit, cursor
+	return drive.Page{Entries: []drive.Entry{{Name: "a.txt", Path: "Docs/a.txt", Size: 4, CloudOnly: true}}, Next: "100"}, f.err
+}
+
+func (f *fakeDrive) Search(_ context.Context, name, under string, limit int) (drive.Found, error) {
+	f.calls = append(f.calls, "search")
+	f.path = name
+	return drive.Found{Partial: true}, f.err
+}
+
+func (f *fakeDrive) Read(_ context.Context, p string) (attach.Result, error) {
+	f.calls = append(f.calls, "read")
+	f.path = p
+	return f.read, f.err
+}
+
+func (f *fakeDrive) Write(_ context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
+	f.calls = append(f.calls, "write")
+	f.path, f.data, f.overwrite = p, data, overwrite
+	return drive.Written{Path: p, Size: len(data), Replaced: overwrite}, f.err
+}
+
+func (f *fakeDrive) MakeFolder(_ context.Context, p string) (string, error) {
+	f.calls = append(f.calls, "mkdir")
+	return p, f.err
+}
+
+func (f *fakeDrive) Move(_ context.Context, from, to string, overwrite bool) (drive.Written, error) {
+	f.calls = append(f.calls, "move")
+	f.path, f.to, f.overwrite = from, to, overwrite
+	return drive.Written{Path: to}, f.err
+}
+
+func (f *fakeDrive) Delete(_ context.Context, p string) (drive.Deleted, error) {
+	f.calls = append(f.calls, "delete")
+	return drive.Deleted{Path: p, Folder: true, TrashedTo: ".Trash/" + p}, f.err
+}
+
+func driveHandler(t *testing.T, f *fakeDrive) (*fakeAudit, func(string, any) toolResult) {
+	t.Helper()
+	a := &fakeAudit{}
+	h := newHandler(t, testDeps(a, DriveTools(f)))
+	return a, func(name string, args any) toolResult { return callTool(t, h, name, args) }
+}
+
+func lastAudit(a *fakeAudit) audit.Entry {
+	got := a.all()
+	return got[len(got)-1]
+}
+
+func TestDriveToolsCarryTheRightHints(t *testing.T) {
+	checkTools(t, DriveTools(&fakeDrive{}))
+	got := annotationsByName(t, DriveTools(&fakeDrive{}))
+	for _, name := range []string{"drive_list", "drive_search", "drive_read"} {
+		if !got[name].ReadOnlyHint {
+			t.Errorf("%s is not read-only", name)
+		}
+	}
+	for _, name := range []string{"drive_replace_file", "drive_delete"} {
+		if d := got[name].DestructiveHint; d == nil || !*d {
+			t.Errorf("%s is not marked destructive", name)
+		}
+	}
+	for _, name := range []string{"drive_create_file", "drive_create_folder", "drive_move"} {
+		if d := got[name].DestructiveHint; got[name].ReadOnlyHint || d == nil || *d {
+			t.Errorf("%s hints %+v", name, got[name])
+		}
+	}
+}
+
+func TestDriveListPassesArgumentsAndShowsCloudOnly(t *testing.T) {
+	f := &fakeDrive{}
+	_, call := driveHandler(t, f)
+	r := call("drive_list", map[string]any{"path": "Docs", "limit": 10, "cursor": "5"})
+	if r.IsError || f.path != "Docs" || f.limit != 10 || f.cursor != "5" {
+		t.Fatalf("result %+v, store got %q %d %q", r, f.path, f.limit, f.cursor)
+	}
+	for _, want := range []string{`"cloud_only":true`, `"next":"100"`} {
+		if !strings.Contains(string(r.StructuredContent), want) {
+			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
+		}
+	}
+}
+
+func TestDriveSearchSaysWhenCutShort(t *testing.T) {
+	f := &fakeDrive{}
+	_, call := driveHandler(t, f)
+	if r := call("drive_search", map[string]any{"name": " "}); !r.IsError || len(f.calls) != 0 {
+		t.Fatalf("blank name reached the store: %+v", r)
+	}
+	r := call("drive_search", map[string]any{"name": "report"})
+	if r.IsError || !strings.Contains(string(r.StructuredContent), "cut short") {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+func TestDriveReadGivesTextAsTextAndImagesAsImages(t *testing.T) {
+	f := &fakeDrive{read: attach.Result{Kind: attach.Text, Name: "a.txt", MIME: "text/plain", Size: 5, Text: "hello"}}
+	_, call := driveHandler(t, f)
+	r := call("drive_read", map[string]any{"path": "a.txt"})
+	if r.IsError || !strings.Contains(r.text(), "hello") {
+		t.Fatalf("text result %+v", r)
+	}
+
+	png := []byte{0x89, 'P', 'N', 'G'}
+	f.read = attach.Result{Kind: attach.Image, Name: "p.png", MIME: "image/png", Size: 4, Bytes: png}
+	r = call("drive_read", map[string]any{"path": "p.png"})
+	var img bool
+	for _, c := range r.Content {
+		if c.Type == "image" && string(c.Data) == string(png) && c.MIMEType == "image/png" {
+			img = true
+		}
+		if strings.Contains(string(c.Data), "PNG") && c.Type != "image" {
+			t.Errorf("image bytes sent as %s", c.Type)
+		}
+	}
+	if r.IsError || !img {
+		t.Fatalf("image result %+v", r)
+	}
+
+	f.read = attach.Result{Kind: attach.Other, Name: "x.zip", MIME: "application/zip", Size: 99, Note: "a application/zip file can't be shown"}
+	r = call("drive_read", map[string]any{"path": "x.zip"})
+	if r.IsError || !strings.Contains(r.text(), "x.zip") || !strings.Contains(r.text(), "99") {
+		t.Fatalf("other result %+v", r)
+	}
+}
+
+func TestDriveReadOfAFileStillInTheCloudSaysSo(t *testing.T) {
+	_, call := driveHandler(t, &fakeDrive{err: errors.New("still downloading from iCloud; try again shortly")})
+	r := call("drive_read", map[string]any{"path": "big.pdf"})
+	if !r.IsError || !strings.Contains(r.text(), "still downloading") {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+func TestDriveCreateFileTakesTextOrBase64ButNeverReplaces(t *testing.T) {
+	f := &fakeDrive{}
+	a, call := driveHandler(t, f)
+	r := call("drive_create_file", map[string]any{"path": "n.txt", "text": "héllo"})
+	if r.IsError || string(f.data) != "héllo" || f.overwrite {
+		t.Fatalf("text: %+v, got %q overwrite %v", r, f.data, f.overwrite)
+	}
+	if e := lastAudit(a); e.Tool != "drive_create_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "n.txt" || e.Deleted {
+		t.Errorf("audit %+v", e)
+	}
+
+	r = call("drive_create_file", map[string]any{"path": "b.bin", "base64": base64.StdEncoding.EncodeToString([]byte{0, 1, 2})})
+	if r.IsError || string(f.data) != "\x00\x01\x02" {
+		t.Fatalf("base64: %+v, got %v", r, f.data)
+	}
+
+	r = call("drive_create_file", map[string]any{"path": "e.txt", "text": ""})
+	if r.IsError || len(f.data) != 0 || f.path != "e.txt" {
+		t.Fatalf("empty file: %+v", r)
+	}
+}
+
+func TestDriveWriteRefusesBadContentBeforeTheStore(t *testing.T) {
+	f := &fakeDrive{}
+	_, call := driveHandler(t, f)
+	cases := map[string]map[string]any{
+		"neither":    {"path": "a"},
+		"both":       {"path": "a", "text": "x", "base64": "eA=="},
+		"bad base64": {"path": "a", "base64": "!!!"},
+		"no path":    {"path": " ", "text": "x"},
+	}
+	for name, args := range cases {
+		for _, tool := range []string{"drive_create_file", "drive_replace_file"} {
+			if r := call(tool, args); !r.IsError {
+				t.Errorf("%s %s: accepted", tool, name)
+			}
+		}
+	}
+	// Called directly: the same checks without pushing megabytes through HTTP.
+	text := strings.Repeat("a", maxUploadBytes+1)
+	if _, err := writeDriveFile(context.Background(), f, driveWriteIn{Path: "a", Text: &text}, false); !errors.Is(err, errTooLarge) {
+		t.Errorf("text too big: %v", err)
+	}
+	if _, err := decodeBase64(strings.Repeat("QUFB", base64.StdEncoding.EncodedLen(maxUploadBytes)/4+1)); !errors.Is(err, errTooLarge) {
+		t.Errorf("base64 too big: %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("store was called: %v", f.calls)
+	}
+}
+
+func TestDriveReplaceOverwritesAndIsAudited(t *testing.T) {
+	f := &fakeDrive{}
+	a, call := driveHandler(t, f)
+	r := call("drive_replace_file", map[string]any{"path": "a.txt", "text": "new"})
+	if r.IsError || !f.overwrite || !strings.Contains(string(r.StructuredContent), `"replaced":true`) {
+		t.Fatalf("result %+v overwrite %v", r, f.overwrite)
+	}
+	if e := lastAudit(a); e.Tool != "drive_replace_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" {
+		t.Errorf("audit %+v", e)
+	}
+	for _, tool := range listTools(t, DriveTools(f)) {
+		if tool.Name == "drive_replace_file" && !strings.Contains(tool.Description, "Overwrite") {
+			t.Errorf("description %q", tool.Description)
+		}
+	}
+}
+
+func TestDriveMoveNeverOverwrites(t *testing.T) {
+	f := &fakeDrive{}
+	a, call := driveHandler(t, f)
+	r := call("drive_move", map[string]any{"from": "a.txt", "to": "b.txt"})
+	if r.IsError {
+		t.Fatalf("result %+v", r)
+	}
+	if f.overwrite || f.path != "a.txt" || f.to != "b.txt" {
+		t.Errorf("store got %q -> %q overwrite %v", f.path, f.to, f.overwrite)
+	}
+	if e := lastAudit(a); len(e.ItemIDs) != 2 || e.ItemIDs[0] != "a.txt" || e.ItemIDs[1] != "b.txt" {
+		t.Errorf("audit %+v", e)
+	}
+}
+
+func TestDriveDeleteGoesToTheTrashAndNamesWhatWasDeleted(t *testing.T) {
+	a, call := driveHandler(t, &fakeDrive{})
+	r := call("drive_delete", map[string]any{"path": "Old"})
+	s := string(r.StructuredContent)
+	if r.IsError || !strings.Contains(s, `"path":"Old"`) || !strings.Contains(s, "Trash") {
+		t.Fatalf("result %+v", r)
+	}
+	if e := lastAudit(a); e.Tool != "drive_delete" || !e.Deleted || e.Permanent || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "Old" {
+		t.Errorf("audit %+v", e)
+	}
+	if r := call("drive_delete", map[string]any{"path": ""}); !r.IsError {
+		t.Error("empty path accepted")
+	}
+}
+
+func TestDriveErrorsAreShortAndPlain(t *testing.T) {
+	_, call := driveHandler(t, &fakeDrive{err: errors.New("path must be relative to iCloud Drive, without '..'")})
+	r := call("drive_create_folder", map[string]any{"path": "../x"})
+	if !r.IsError || !strings.Contains(r.text(), "relative to iCloud Drive") {
+		t.Fatalf("result %+v", r)
+	}
+}
