@@ -282,3 +282,23 @@ func TestDraftCutShortIsNotCalledASend(t *testing.T) {
 		t.Errorf("err=%v", err)
 	}
 }
+
+func TestStagedFilesOutliveACallMailIsStillRunning(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	release := make(chan struct{})
+	f := &fake{during: func(h string) {
+		if h == "settle" {
+			<-release
+		}
+	}}
+	cleaned := make(chan struct{})
+	New(f).AfterCall(ctx, func() { close(cleaned) })
+	select {
+	case <-cleaned:
+		t.Fatal("cleaned up while Mail could still be reading the files")
+	default:
+	}
+	close(release)
+	<-cleaned
+}

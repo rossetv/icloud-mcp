@@ -148,6 +148,20 @@ func (m *Mailer) callMaybeSend(ctx context.Context, send bool, handler string, a
 	return m.call(ctx, handler, args...)
 }
 
+// AfterCall runs cleanup once Mail is done with the last call made under ctx.
+// A call whose context ended returns at once while Mail may still be running
+// it, reading staged files, so cleanup then waits for that call to end.
+func (m *Mailer) AfterCall(ctx context.Context, cleanup func()) {
+	if ctx.Err() == nil {
+		cleanup()
+		return
+	}
+	go func() {
+		_, _ = m.run.Call(context.Background(), "settle")
+		cleanup()
+	}()
+}
+
 // Accounts lists the Mail accounts with their addresses.
 func (m *Mailer) Accounts(ctx context.Context) ([]Account, error) {
 	v, err := m.call(ctx, "listAccounts")
@@ -205,7 +219,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 	if err != nil {
 		return Acted{}, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
 	v, err := m.callMaybeSend(ctx, o.Send, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send)
 	return acted(v, err)
 }
@@ -218,7 +232,7 @@ func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {
 	if err != nil {
 		return Acted{}, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
 	v, err := m.send(ctx, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir)
 	a, err := acted(v, err)
 	if err != nil {

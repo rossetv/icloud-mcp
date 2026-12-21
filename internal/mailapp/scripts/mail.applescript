@@ -150,6 +150,11 @@ on eraseMessage(pId, pAcct, pBox)
 	end timeout
 end eraseMessage
 
+-- Calls run one at a time, so this returns only once the call before it has ended.
+on settle()
+	return 0
+end settle
+
 -- helpers
 
 on findMsg(pId, pAcct, pBox)

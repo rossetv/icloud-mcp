@@ -7,7 +7,8 @@ import (
 )
 
 // Stage writes data as a file called name (cleaned) in a fresh 0700 folder
-// under base and returns its path and a cleanup that removes the folder.
+// under base and returns its path and a cleanup that removes the folder. Hand
+// cleanup to Mailer.AfterCall so the file outlives the call that attaches it.
 func Stage(base, name string, data []byte) (path string, cleanup func(), err error) {
 	dir, err := os.MkdirTemp(base, "attach")
 	if err != nil {
