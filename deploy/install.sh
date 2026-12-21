@@ -43,6 +43,7 @@ exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
 4 failed after the service was stopped and the old app could not be put back: the service is down;
 5 the old app did not stop in time; it was started again and nothing changed (safe to retry later)
 EOF
+	final_status=2
 	exit 2
 }
 
@@ -277,7 +278,7 @@ restore_rotation() {
 	[ "$ok" = 1 ]
 }
 rollback() {
-	local ok=1 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
+	local ok=1 rot=1 noapp=0 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
 	local global="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$slow_stop" = 1 ]; then
 		# Nothing was changed: the old app and its plist are as they were.
@@ -290,11 +291,15 @@ rollback() {
 		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 		if [ -e "$aside/$app_name" ]; then
 			rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+		else
+			# The old agent's plist may still be here, but its app is not: the new app must not run in its place.
+			noapp=1 ok=0
+			rm -rf "$app" || echo "install.sh: the new app could not be removed from $app" >&2
 		fi
 		# The new install overwrote the user's agent plist: put the old one back, written as the user.
-		if [ "$ok" = 1 ] && [ -f "$aside/agent.plist" ]; then
+		if { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$aside/agent.plist" ]; then
 			owner_write "$home/Library/LaunchAgents" "$agents_plist" <"$aside/agent.plist" || ok=0
-		elif [ "$ok" = 1 ] && [ -f "$global" ] && [ ! -L "$global" ]; then
+		elif { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$global" ] && [ ! -L "$global" ]; then
 			# The old agent was the global one, still in place: drop the new per-user plist.
 			sudo -u "#$uid" /bin/rm -f "$agents_plist" || ok=0
 		fi
@@ -303,7 +308,7 @@ rollback() {
 		else
 			ok=0
 		fi
-		restore_rotation || ok=0
+		restore_rotation || rot=0
 	fi
 	if [ "$ok" = 1 ]; then
 		launchctl kickstart -k "gui/$uid/$label" || ok=0
@@ -322,10 +327,17 @@ rollback() {
 	if [ "$ok" = 1 ] && [ "$slow_stop" = 1 ]; then
 		echo "install.sh: the old app did not stop in time; it was started again and nothing changed" >&2
 		final_status=5
-	elif [ "$ok" = 1 ]; then
+	elif [ "$ok" = 1 ] && [ "$rot" = 1 ]; then
 		rm -rf "$aside"
 		echo "install.sh: the install failed; the old app is back and running" >&2
 		final_status=3
+	elif [ "$ok" = 1 ]; then
+		echo "install.sh: the install failed; the old app is back and running, but its rotation job could not be put back" >&2
+		echo "install.sh: the old rotation job and script are in $aside" >&2
+		final_status=3
+	elif [ "$noapp" = 1 ]; then
+		echo "install.sh: the install failed and there was no old app to restore: the service is DOWN" >&2
+		final_status=4
 	else
 		echo "install.sh: the install failed and the old app could not be put back: the service is DOWN" >&2
 		[ ! -e "$aside/$app_name" ] || echo "install.sh: the old app is in $aside" >&2
@@ -371,6 +383,10 @@ cleanup() {
 	fi
 	if [ -n "$work" ]; then
 		rm -rf "$work"
+	fi
+	# A failed command's own code (5 from launchctl, say) must not pass for one of the meanings above.
+	if [ "$status" != 0 ] && [ -z "$final_status" ]; then
+		final_status=1
 	fi
 	if [ -n "$final_status" ]; then
 		exit "$final_status"

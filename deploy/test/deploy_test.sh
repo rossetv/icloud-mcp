@@ -175,6 +175,12 @@ case "$*" in
 "bootstrap system "*)
 	# $T/ctl/rotate-fails: the first start of the rotation job fails; the rollback's own works.
 	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system ' "$T/calls")" -gt 1 ] || exit 1
+	# $T/ctl/rotate-restore-fails: the rollback cannot start the old rotation job again.
+	[ ! -e "$T/ctl/rotate-restore-fails" ] || [ "$(grep -c '^launchctl bootstrap system ' "$T/calls")" -le 1 ] || exit 1
+	;;
+"kickstart "*)
+	# $T/ctl/kickstart-status: the first start fails with this exit code.
+	[ ! -e "$T/ctl/kickstart-status" ] || [ "$(grep -c '^launchctl kickstart ' "$T/calls")" -gt 1 ] || exit "$(cat "$T/ctl/kickstart-status")"
 	;;
 "bootstrap gui/"*) : >"$T/booted" ;;
 "bootout gui/"*) rm -f "$T/booted" ;;
@@ -571,6 +577,14 @@ run install.sh "${install_args[@]}"
 [ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] ||
 	fail "first install, rotation job fails: left the app, agent, rotation job or its script"
 
+# A failing command's own code is never taken for a meaning of the table: launchctl's 5 on a first
+# install that was undone cleanly is 1.
+fresh
+echo 5 >"$T/ctl/kickstart-status"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] || fail "first install, launchctl exits 5: exit $status, not 1: $out"
+[ ! -e "$app" ] && [ ! -e "$agent" ] || fail "first install, launchctl exits 5: the app or agent was left"
+
 # --- an update whose rotation job fails to start is rolled back whole: the old job and script return.
 old_rotation() {
 	mkdir -p "$config_dir"
@@ -600,6 +614,20 @@ run install.sh "${install_args[@]}"
 [ "$status" = 3 ] || fail "update without a rotation job, it fails: exit $status, not 3: $out"
 [ ! -e "$daemon" ] && [ ! -e "$config_dir/install.sh" ] || fail "update without a rotation job, it fails: a new job or script was left"
 
+# If only the old rotation job cannot be put back, the old app is still started and running: exit 3, with its own message.
+fresh
+old_app
+old_agent_plist
+old_rotation
+touch "$T/ctl/rotate-fails" "$T/ctl/rotate-restore-fails"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "rotation restore fails: exit $status, not 3: $out"
+case "$out" in *DOWN*) fail "rotation restore fails: said the service is down: $out" ;; esac
+case "$out" in *"rotation job could not be put back"*) ;; *) fail "rotation restore fails: not said what failed: $out" ;; esac
+[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "rotation restore fails: the old app was not put back"
+called '^launchctl kickstart -k gui/4242/' && [ "$(grep -c '^launchctl kickstart ' "$T/calls")" = 2 ] || fail "rotation restore fails: the old app was not started"
+[ -f "$config_dir/previous/rotate.plist" ] || fail "rotation restore fails: the old rotation job copy was not kept"
+
 # --- an app that vanished from /Applications while the agent is installed is an update, not a first install.
 fresh
 old_agent_plist
@@ -617,7 +645,11 @@ plutil -insert Marker -string old-agent "$agent"
 old_rotation
 touch "$T/ctl/agent-down"
 run install.sh "${install_args[@]}"
-[ "$status" = 3 ] || fail "app gone, new agent down: exit $status, not 3: $out"
+# There is no old app to start, so the failed new app must not run in its place: the exit says down.
+[ "$status" = 4 ] || fail "app gone, new agent down: exit $status, not 4: $out"
+case "$out" in *"no old app to restore"*) ;; *) fail "app gone, new agent down: not said there was no old app: $out" ;; esac
+[ ! -e "$app" ] || fail "app gone, new agent down: the failed new app was left in place"
+[ "$(grep -c '^launchctl bootstrap gui/' "$T/calls")" = 1 ] || fail "app gone, new agent down: an agent was started with no old app"
 [ "$(plutil -extract Marker raw -o - "$agent" 2>/dev/null)" = old-agent ] || fail "app gone, new agent down: the user's agent plist was not kept"
 [ "$(plutil -extract Marker raw -o - "$daemon" 2>/dev/null)" = old-rotation ] && [ -f "$config_dir/install.sh" ] ||
 	fail "app gone, new agent down: the rotation job or its script was removed"
