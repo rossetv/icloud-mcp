@@ -29,6 +29,9 @@ import (
 const (
 	readTimeout  = 15 * time.Second
 	shutdownWait = 15 * time.Second
+	// Messages reads a sent file after the send returns, so a staged file is kept this long.
+	sweepEvery   = time.Hour
+	stagedMaxAge = time.Hour
 	// writeSlack is added to the call timeout. The write deadline runs from the end
 	// of the headers, so it covers reading the body, the front's wait past the
 	// call timeout, and writing the answer.
@@ -163,10 +166,27 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	if err := mailapp.ClearStale(stageDir); err != nil {
 		log.Warn("old temporary files could not be removed")
 	}
+	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, log)
 	srv := httpServer(front, timeout, log)
 	go askUndecided(ctx, p, log)
 	log.Info("serving", "listen", ln.Addr().String(), "auth", cfg.Auth.Mode)
 	return run(ctx, srv, ln, log)
+}
+
+// sweepStaged removes staged folders older than maxAge every interval until ctx ends.
+func sweepStaged(ctx context.Context, dir string, every, maxAge time.Duration, now func() time.Time, log *slog.Logger) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := mailapp.ClearOlder(dir, maxAge, now()); err != nil {
+				log.Warn("old temporary files could not be removed")
+			}
+		}
+	}
 }
 
 // listenAddr resolves the configured address to the one to bind, refusing

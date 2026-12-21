@@ -139,6 +139,70 @@ func TestRunStopsCleanlyWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestSweepStagedRemovesOldFoldersUntilCancelled(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	old, other := filepath.Join(dir, "icloud-mcp-old"), filepath.Join(dir, "other")
+	for _, p := range []string{old, other} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		sweepStaged(ctx, dir, 5*time.Millisecond, time.Hour, func() time.Time { return time.Now().Add(2 * time.Hour) }, slog.New(slog.DiscardHandler))
+		close(done)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(old); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("an old staged folder was never swept")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("removed a folder that is not ours")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not stop with its context")
+	}
+}
+
+func TestSweepStagedKeepsFoldersYoungerThanTheAge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fresh := filepath.Join(dir, "icloud-mcp-fresh")
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	ticks := make(chan struct{})
+	go func() {
+		sweepStaged(ctx, dir, 5*time.Millisecond, time.Hour, func() time.Time {
+			select {
+			case ticks <- struct{}{}:
+			default:
+			}
+			return time.Now()
+		}, slog.New(slog.DiscardHandler))
+		close(ticks)
+	}()
+	<-ticks // a sweep has run with a clock that makes the folder young
+	cancel()
+	for range ticks { // until the sweep has stopped
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("a folder younger than the age was removed")
+	}
+}
+
 type permErr struct{}
 
 func (permErr) Error() string             { return "open /Users/someone/Library/Mail: denied" }
