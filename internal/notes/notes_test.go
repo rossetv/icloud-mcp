@@ -305,7 +305,7 @@ func TestScriptVariablesAreNotAppleScriptTerms(t *testing.T) {
 func TestFindWithoutTextListsTheNewestNotesOnly(t *testing.T) {
 	at := func(h int) time.Time { return time.Date(2026, 3, 1, h, 0, 0, 0, time.UTC) }
 	f := &fake{reply: map[string]func([]any) (any, error){
-		"listNotes": ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}}),
+		"listNotes":     ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}}),
 		"describeNotes": ret([]any{row("newest", false, ""), row("middle", false, "")}),
 	}}
 	got, err := New(f).Find(context.Background(), "", "fid", 2)
