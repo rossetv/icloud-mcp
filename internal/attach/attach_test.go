@@ -2,15 +2,21 @@ package attach
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func open(t *testing.T, data []byte, name string, lim Limits) (Result, error) {
@@ -240,5 +246,78 @@ func TestPDFRefusedWhileAllParseSlotsBusy(t *testing.T) {
 	res, _ = open(t, data, "hello.pdf", DefaultLimits())
 	if res.Kind != Text {
 		t.Fatalf("slot not released: %+v", res)
+	}
+}
+
+// bombPDF builds a one-page PDF whose content stream is rawLen bytes of text
+// operators once expanded, but small on disk.
+func bombPDF(t *testing.T, rawLen int) []byte {
+	t.Helper()
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	chunk := []byte(strings.Repeat("BT (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) Tj ET\n", 1000))
+	for n := 0; n < rawLen; n += len(chunk) {
+		_, _ = zw.Write(chunk)
+	}
+	_ = zw.Close()
+	var out bytes.Buffer
+	var offs []int
+	obj := func(body string) {
+		offs = append(offs, out.Len())
+		out.WriteString(body)
+	}
+	out.WriteString("%PDF-1.4\n")
+	obj("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+	obj("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+	obj("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << >> >>\nendobj\n")
+	obj(fmt.Sprintf("4 0 obj\n<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream\nendobj\n", z.Len(), z.Bytes()))
+	xref := out.Len()
+	fmt.Fprintf(&out, "xref\n0 5\n0000000000 65535 f \n")
+	for _, o := range offs {
+		fmt.Fprintf(&out, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&out, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	return out.Bytes()
+}
+
+func TestCompressedPDFBombStaysBounded(t *testing.T) {
+	data := bombPDF(t, 400<<20)
+	if len(data) > 2<<20 {
+		t.Fatalf("test PDF is not small: %d", len(data))
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	lim := DefaultLimits()
+	lim.DecodeTimeout = time.Minute
+	res, err := open(t, data, "bomb.pdf", lim)
+	runtime.ReadMemStats(&after)
+	if err != nil || !res.Truncated || res.Text != "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Fatalf("allocated %d MiB", got>>20)
+	}
+}
+
+func TestPDFTextCutByBytesNotRunes(t *testing.T) {
+	data := bombPDF(t, 200<<10)
+	lim := DefaultLimits()
+	lim.MaxTextChars = 50
+	res, err := open(t, data, "a.pdf", lim)
+	if err != nil || !res.Truncated || utf8.RuneCountInString(res.Text) != 50 {
+		t.Fatalf("%d %v %v", utf8.RuneCountInString(res.Text), res.Truncated, err)
+	}
+}
+
+func TestImageDecodeWaitsForASlotAndGivesUpWithItsContext(t *testing.T) {
+	imageSlots <- struct{}{}
+	imageSlots <- struct{}{}
+	defer func() { <-imageSlots; <-imageSlots }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := Open(ctx, pngBytes(t, 4, 4, false), "a.png", "", DefaultLimits())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
 	}
 }

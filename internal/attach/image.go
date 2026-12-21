@@ -2,6 +2,7 @@ package attach
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/draw"
@@ -15,13 +16,22 @@ import (
 
 var errImage = errors.New("image can't be decoded")
 
-func openImage(data []byte, res Result, lim Limits) (Result, error) {
+// imageSlots bounds concurrent decodes; each can hold a MaxPixels bitmap.
+var imageSlots = make(chan struct{}, 2)
+
+func openImage(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return Result{}, errImage
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > lim.MaxPixels/cfg.Height {
 		return Result{}, errors.New("image has too many pixels")
+	}
+	select {
+	case imageSlots <- struct{}{}:
+		defer func() { <-imageSlots }()
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

@@ -82,7 +82,7 @@ func Open(ctx context.Context, data []byte, name, declaredType string, lim Limit
 	case mime == "application/pdf":
 		return openPDF(ctx, data, res, lim)
 	case mime == "image/jpeg", mime == "image/png", mime == "image/gif", mime == "image/webp":
-		return openImage(data, res, lim)
+		return openImage(ctx, data, res, lim)
 	case mime == "image/heic" || mime == "image/heif":
 		res.Kind, res.Note = Other, "HEIC/HEIF images can't be shown"
 	case strings.HasPrefix(mime, "text/"):
@@ -115,10 +115,7 @@ func sniff(b []byte) string {
 // textOf returns up to max runes, reading invalid UTF-8 as Latin-1.
 func textOf(b []byte, max int) (string, bool) {
 	if utf8.Valid(b) {
-		if utf8.RuneCount(b) <= max {
-			return string(b), false
-		}
-		return string([]rune(string(b))[:max]), true
+		return cutRunes(string(b), max)
 	}
 	r := make([]rune, 0, min(len(b), max))
 	for _, c := range b {
@@ -128,4 +125,15 @@ func textOf(b []byte, max int) (string, bool) {
 		r = append(r, rune(c))
 	}
 	return string(r), false
+}
+
+// cutRunes keeps the first n runes of s, without copying s into runes.
+func cutRunes(s string, n int) (string, bool) {
+	for i := range s {
+		if n == 0 {
+			return s[:i], true
+		}
+		n--
+	}
+	return s, false
 }

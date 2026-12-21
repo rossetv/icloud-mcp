@@ -3,9 +3,11 @@ package attach
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
 )
@@ -14,6 +16,35 @@ import (
 var pdfSlots = make(chan struct{}, 2)
 
 const noText = "no text found"
+
+// maxPageStream bounds one page's expanded content stream; a few hundred KB of
+// compressed data can otherwise expand to gigabytes before any text is cut.
+const maxPageStream = 4 << 20
+
+// pageTooBig reports whether the page's content, once expanded, passes maxPageStream.
+// The stream is only counted here, never held.
+func pageTooBig(p pdf.Page) bool {
+	c := p.V.Key("Contents")
+	var parts []pdf.Value
+	if c.Kind() == pdf.Array {
+		for i := 0; i < c.Len(); i++ {
+			parts = append(parts, c.Index(i))
+		}
+	} else {
+		parts = append(parts, c)
+	}
+	left := int64(maxPageStream)
+	for _, v := range parts {
+		rd := v.Reader()
+		n, _ := io.Copy(io.Discard, io.LimitReader(rd, left+1))
+		_ = rd.Close()
+		if n > left {
+			return true
+		}
+		left -= n
+	}
+	return false
+}
 
 func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, error) {
 	res.Kind = Text
@@ -51,18 +82,24 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 			mu.Unlock()
 		}
 		for i := 1; i <= pages; i++ {
-			text, err := r.Page(i).GetPlainText(nil)
+			page := r.Page(i)
+			if pageTooBig(page) {
+				mu.Lock()
+				truncated = true
+				mu.Unlock()
+				continue
+			}
+			text, err := page.GetPlainText(nil)
 			if err != nil {
 				return
 			}
 			mu.Lock()
-			room := lim.MaxTextChars - runes
-			rs := []rune(text)
-			if len(rs) > room {
-				rs, truncated = rs[:room], true
+			cut, over := cutRunes(text, lim.MaxTextChars-runes)
+			if over {
+				truncated = true
 			}
-			sb.WriteString(string(rs))
-			runes += len(rs)
+			sb.WriteString(cut)
+			runes += utf8.RuneCountInString(cut)
 			full := runes >= lim.MaxTextChars
 			mu.Unlock()
 			if full {
