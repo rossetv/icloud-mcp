@@ -352,3 +352,13 @@ func TestScriptNeverLoopsOverAPropertyOfAFilteredReference(t *testing.T) {
 		t.Errorf("loop over an unread property list: %q", m)
 	}
 }
+
+func TestTrashIsFoundWhereverTheAccountKeepsIt(t *testing.T) {
+	// Gmail's trash is "[Gmail]/Bin", which no top-level name finds; the
+	// application's trash mailbox lists every account's own.
+	_, body, _ := strings.Cut(source, "on trashOf(m)")
+	body, _, _ = strings.Cut(body, "end trashOf")
+	if !strings.Contains(body, "mailboxes of trash mailbox") {
+		t.Error("trashOf does not look in the application's trash mailbox")
+	}
+}

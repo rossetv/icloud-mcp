@@ -196,8 +196,16 @@ on namedMailbox(acct, names)
 end namedMailbox
 
 -- The application's trash mailbox spans every account, so only the account's own will do.
+-- Its mailboxes are each account's trash, wherever the account keeps it (Gmail's is "[Gmail]/Bin").
 on trashOf(m)
-	tell application "Mail" to set acct to account of (mailbox of m)
+	tell application "Mail"
+		set acct to account of (mailbox of m)
+		set acctName to name of acct
+		set perAccount to mailboxes of trash mailbox
+		repeat with b in perAccount
+			if (name of (account of b)) is acctName then return contents of b
+		end repeat
+	end tell
 	set b to my namedMailbox(acct, {"Deleted Messages", "Trash", "Bin"})
 	if b is missing value then error "no trash mailbox" number 9005
 	return b
