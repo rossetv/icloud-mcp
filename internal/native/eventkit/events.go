@@ -3,7 +3,6 @@ package eventkit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -170,6 +169,17 @@ func checkAlarms(a []int) error {
 	return nil
 }
 
+// checkZone refuses a time zone name the system does not know; an empty one is allowed.
+func checkZone(name *string) error {
+	if name == nil || *name == "" {
+		return nil
+	}
+	if _, err := time.LoadLocation(*name); err != nil {
+		return Invalid("unknown time zone")
+	}
+	return nil
+}
+
 func occurrenceArg(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -283,6 +293,9 @@ func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 	if err := checkAlarms(in.Alarms); err != nil {
 		return Event{}, err
 	}
+	if err := checkZone(&in.TimeZone); err != nil {
+		return Event{}, err
+	}
 	rec, err := in.Recurrence.wire()
 	if err != nil {
 		return Event{}, err
@@ -324,7 +337,11 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *tim
 	if id == "" {
 		return Event{}, errField("event id")
 	}
-	if _, err := ParseSpan(string(span)); err != nil {
+	span, err := ParseSpan(string(span))
+	if err != nil {
+		return Event{}, err
+	}
+	if err := checkZone(p.TimeZone); err != nil {
 		return Event{}, err
 	}
 	if p.Title != nil && strings.TrimSpace(*p.Title) == "" {
@@ -361,8 +378,9 @@ func (s *Store) DeleteEvent(ctx context.Context, id string, occurrenceStart *tim
 	if id == "" {
 		return Event{}, errField("event id")
 	}
-	if _, err := ParseSpan(string(span)); err != nil {
-		return Event{}, fmt.Errorf("%w", err)
+	span, err := ParseSpan(string(span))
+	if err != nil {
+		return Event{}, err
 	}
 	return s.oneEvent(ctx, "deleteEvent", eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span})
 }

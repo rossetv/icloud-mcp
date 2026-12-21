@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -331,6 +333,8 @@ func TestBridgeConditionsAreSentinels(t *testing.T) {
 		"reminder not found":    ErrNotFound,
 		"calendar is read-only": ErrReadOnly,
 		"unknown calendar":      ErrNoCalendar,
+
+		"this event repeats; say which occurrence": ErrNeedsOccurrence,
 	} {
 		_, s := newFake(map[string]string{"calendars": `{"error":"` + msg + `"}`})
 		if _, err := s.Calendars(t.Context()); !errors.Is(err, want) {
@@ -371,5 +375,89 @@ func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
 		if err := op(); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestSpanAllReachesTheBridgeAsFuture(t *testing.T) {
+	f, s := newFake(map[string]string{"updateEvent": `{"result":{"id":"e"}}`, "deleteEvent": `{"result":{"id":"e"}}`})
+	occ := day(3, 8, 9)
+	if _, err := s.UpdateEvent(t.Context(), "e", &occ, EventPatch{Title: ptr("x")}, Span("all")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteEvent(t.Context(), "e", &occ, Span("all")); err != nil {
+		t.Fatal(err)
+	}
+	if f.args["updateEvent"]["span"] != "future" || f.args["deleteEvent"]["span"] != "future" {
+		t.Errorf("args = %v %v", f.args["updateEvent"], f.args["deleteEvent"])
+	}
+}
+
+func TestAnUnknownTimeZoneIsRefusedBeforeTheBridge(t *testing.T) {
+	f, s := newFake(nil)
+	_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{TimeZone: ptr("Mars/Olympus")}, ThisEvent)
+	var inv Invalid
+	if !errors.As(err, &inv) {
+		t.Errorf("update err = %v", err)
+	}
+	_, err = s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), TimeZone: "Mars/Olympus"})
+	if !errors.As(err, &inv) {
+		t.Errorf("create err = %v", err)
+	}
+	if len(f.ops) != 0 {
+		t.Errorf("bridge ran: %v", f.ops)
+	}
+	if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{TimeZone: ptr("")}, ThisEvent); err != nil {
+		t.Errorf("clearing the zone refused: %v", err)
+	}
+}
+
+func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
+	_, s := newFake(map[string]string{"updateEvent": `{"error":"the end is before the start"}`})
+	_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)
+	var inv Invalid
+	if !errors.As(err, &inv) || err.Error() != "the end is before the start" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestReminderFiltersGoToTheBridge(t *testing.T) {
+	f, s := newFake(map[string]string{"reminders": `{"result":[]}`})
+	from, to := day(3, 1, 0), day(3, 9, 0)
+	if _, err := s.Reminders(t.Context(), []string{"l"}, "", ptr(false), &from, &to, 0); err != nil {
+		t.Fatal(err)
+	}
+	a := f.args["reminders"]
+	if a["completed"] != false || a["dueFrom"] != "2026-03-01T00:00:00Z" || a["dueTo"] != "2026-03-09T00:00:00Z" {
+		t.Errorf("args = %v", a)
+	}
+	if _, err := s.Reminders(t.Context(), nil, "", nil, nil, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := f.args["reminders"]["completed"]; has {
+		t.Error("completed sent when not asked")
+	}
+}
+
+func TestCallsReachTheEventStoreOneAtATime(t *testing.T) {
+	var inside, overlap atomic.Int32
+	s := &Store{invoke: func(raw string) string {
+		if strings.Contains(raw, `"status"`) {
+			return allowed
+		}
+		if inside.Add(1) > 1 {
+			overlap.Add(1)
+		}
+		time.Sleep(10 * time.Millisecond)
+		inside.Add(-1)
+		return `{"result":[]}`
+	}}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = s.Calendars(t.Context()) }()
+	}
+	wg.Wait()
+	if overlap.Load() != 0 {
+		t.Fatal("two calls were inside the event store at once")
 	}
 }

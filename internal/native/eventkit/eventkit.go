@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,7 @@ func (e *PermissionError) MissingPermission() string { return e.Permission }
 // Store reads and writes calendars and reminders.
 type Store struct {
 	invoke func(request string) string
+	mu     sync.Mutex // one call in the event store at a time
 }
 
 // New returns a Store backed by the real EventKit store.
@@ -59,7 +61,13 @@ func (s *Store) call(ctx context.Context, op string, args, out any) error {
 		return err
 	}
 	done := make(chan string, 1)
-	go func() { done <- s.invoke(string(body)) }()
+	go func() {
+		if op != "status" { // status never blocks, and must not wait behind a permission prompt
+			s.mu.Lock()
+			defer s.mu.Unlock()
+		}
+		done <- s.invoke(string(body))
+	}()
 	var raw string
 	select {
 	case raw = <-done:
@@ -92,6 +100,9 @@ var (
 	ErrNotFound   = errors.New("not found")
 	ErrReadOnly   = errors.New("calendar is read-only")
 	ErrNoCalendar = errors.New("unknown calendar")
+	// ErrNeedsOccurrence means the event repeats, so changing or deleting just
+	// this one needs the start of the occurrence.
+	ErrNeedsOccurrence = errors.New("this event repeats; say which occurrence")
 )
 
 // bridgeError names an error the bridge reported; its texts are fixed in the bridge.
@@ -103,6 +114,12 @@ func bridgeError(msg string) error {
 		return ErrReadOnly
 	case "unknown calendar":
 		return ErrNoCalendar
+	case "this event repeats; say which occurrence":
+		return ErrNeedsOccurrence
+	case "the end is before the start", "the event has no start", "the event has no end", "the event has no calendar",
+		"the start is too far ahead", "the event is longer than its repeat", "the alarm is later than its repeat",
+		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range":
+		return Invalid(msg)
 	}
 	return errors.New(msg)
 }

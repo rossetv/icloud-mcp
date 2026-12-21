@@ -55,6 +55,14 @@ func (w wireReminder) reminder() (Reminder, error) {
 	return r, nil
 }
 
+// reminderQuery makes the bridge fetch only the reminders that can match.
+type reminderQuery struct {
+	ListIDs   []string `json:"listIds,omitempty"`
+	Completed *bool    `json:"completed,omitempty"`
+	DueFrom   *string  `json:"dueFrom,omitempty"`
+	DueTo     *string  `json:"dueTo,omitempty"`
+}
+
 type reminderArgs struct {
 	ID        string  `json:"id,omitempty"`
 	ListID    *string `json:"listId,omitempty"`
@@ -91,7 +99,7 @@ func (s *Store) Reminders(ctx context.Context, listIDs []string, text string, co
 		return nil, Invalid("the due range ends before it starts")
 	}
 	var ws []wireReminder
-	if err := s.do(ctx, permReminders, "reminders", map[string]any{"listIds": listIDs}, &ws); err != nil {
+	if err := s.do(ctx, permReminders, "reminders", reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false)}, &ws); err != nil {
 		return nil, err
 	}
 	var out []Reminder

@@ -3,6 +3,7 @@
 #include "bridge.h"
 
 static const NSTimeInterval kFetchTimeout = 30;
+static const NSUInteger kMaxReminders = 2000;
 
 static EKEventStore *store(void) {
 	static EKEventStore *s;
@@ -172,11 +173,18 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 	if (str(a[@"location"])) e.location = a[@"location"];
 	if (str(a[@"notes"])) e.notes = a[@"notes"];
 	if (str(a[@"url"])) e.URL = [a[@"url"] length] ? [NSURL URLWithString:a[@"url"]] : nil;
-	if (str(a[@"timeZone"])) e.timeZone = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;
+	if (str(a[@"timeZone"])) {
+		NSTimeZone *tz = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;
+		if ([a[@"timeZone"] length] && !tz) fail(@"unknown time zone");
+		e.timeZone = tz;
+	}
 	if (str(a[@"start"])) {
 		NSDate *d = parseTime(a[@"start"]);
 		if (!d) fail(@"bad start time");
+		NSDate *oldStart = e.startDate, *oldEnd = e.endDate;
 		e.startDate = d;
+		// Moving the start alone moves the whole event.
+		if (!str(a[@"end"]) && oldStart && oldEnd) e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
 	}
 	if (str(a[@"end"])) {
 		NSDate *d = parseTime(a[@"end"]);
@@ -214,9 +222,32 @@ static EKSpan spanOf(NSDictionary *a) {
 	return [str(a[@"span"]) isEqualToString:@"future"] ? EKSpanFutureEvents : EKSpanThisEvent;
 }
 
+// saveFailure says why EventKit refused, in fixed words that hold no content.
+static NSString *saveFailure(NSError *err, NSString *fallback) {
+	if ([err.domain isEqualToString:EKErrorDomain]) {
+		switch (err.code) {
+		case EKErrorCalendarReadOnly: return @"calendar is read-only";
+		case EKErrorDatesInverted: return @"the end is before the start";
+		case EKErrorNoStartDate: return @"the event has no start";
+		case EKErrorNoEndDate: return @"the event has no end";
+		case EKErrorNoCalendar: return @"the event has no calendar";
+		case EKErrorStartDateTooFarInFuture: return @"the start is too far ahead";
+		case EKErrorDurationGreaterThanRecurrence: return @"the event is longer than its repeat";
+		case EKErrorAlarmGreaterThanRecurrence: return @"the alarm is later than its repeat";
+		}
+	}
+	return fallback;
+}
+
 static void save(EKEvent *e, EKSpan span) {
 	NSError *err = nil;
-	if (![store() saveEvent:e span:span commit:YES error:&err]) fail(@"could not save the event");
+	if (![store() saveEvent:e span:span commit:YES error:&err]) fail(saveFailure(err, @"could not save the event"));
+}
+
+// A repeating event changed or deleted "this only" needs the occurrence, or the first one is hit.
+static void needOccurrence(EKEvent *e, NSDictionary *a) {
+	if (e.hasRecurrenceRules && spanOf(a) == EKSpanThisEvent && parseTime(str(a[@"occurrence"])) == nil)
+		fail(@"this event repeats; say which occurrence");
 }
 
 static NSDictionary *reminderDict(EKReminder *r) {
@@ -314,6 +345,7 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"updateEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
+		needOccurrence(e, a);
 		if (str(a[@"calendarId"])) {
 			EKCalendar *c = [store() calendarWithIdentifier:a[@"calendarId"]];
 			checkWritable(c);
@@ -326,19 +358,27 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"deleteEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
+		needOccurrence(e, a);
 		NSDictionary *d = eventDict(e);
 		NSError *err = nil;
-		if (![store() removeEvent:e span:spanOf(a) commit:YES error:&err]) fail(@"could not delete the event");
+		if (![store() removeEvent:e span:spanOf(a) commit:YES error:&err]) fail(saveFailure(err, @"could not delete the event"));
 		return d;
 	}
 	if ([op isEqualToString:@"reminders"]) {
-		NSPredicate *p = [store() predicateForRemindersInCalendars:calendarsFor(a[@"listIds"])];
+		NSArray *lists = calendarsFor(a[@"listIds"]);
+		NSPredicate *p;
+		if (![a[@"completed"] isKindOfClass:NSNumber.class]) p = [store() predicateForRemindersInCalendars:lists];
+		else if ([a[@"completed"] boolValue]) p = [store() predicateForCompletedRemindersWithCompletionDateStarting:nil ending:nil calendars:lists];
+		else p = [store() predicateForIncompleteRemindersWithDueDateStarting:parseTime(str(a[@"dueFrom"])) ending:parseTime(str(a[@"dueTo"])) calendars:lists];
 		dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 		__block NSArray *found = nil;
 		[store() fetchRemindersMatchingPredicate:p completion:^(NSArray *rs) { found = rs; dispatch_semaphore_signal(sem); }];
 		if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFetchTimeout * NSEC_PER_SEC))) != 0) fail(@"reminders took too long");
 		NSMutableArray *out = [NSMutableArray new];
-		for (EKReminder *r in found) [out addObject:reminderDict(r)];
+		for (EKReminder *r in found) {
+			if (out.count >= kMaxReminders) break;
+			[out addObject:reminderDict(r)];
+		}
 		return out;
 	}
 	if ([op isEqualToString:@"createReminder"]) {
