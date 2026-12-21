@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -562,6 +563,32 @@ func TestSearchMailboxIncludesLabelledMessages(t *testing.T) {
 				t.Errorf("got %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// dbOnlyCtx lets the database run but reports a cancelled context to everything else, as a call
+// whose time ran out just after its query. Done never closes, so nothing is interrupted.
+type dbOnlyCtx struct{ context.Context }
+
+func (dbOnlyCtx) Err() error {
+	if pc, _, _, ok := runtime.Caller(1); ok && strings.Contains(runtime.FuncForPC(pc).Name(), "/sqlite.") {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestNewSinceDoesNotMoveTheMarkerWhenTheCallEndsBeforeItReturns(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 2, subject: "a", date: noon.Add(-5 * time.Hour)})
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.open().NewSince(dbOnlyCtx{context.Background()}, markers, 5); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if pos, ok, _ := markers.Get("mail"); ok {
+		t.Errorf("the marker moved to %+v past mail that was not returned", pos)
 	}
 }
 

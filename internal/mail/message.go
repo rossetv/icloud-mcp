@@ -448,6 +448,10 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 	}
 	page.Items = items
 	if len(items) > 0 {
+		// A call cut short may not reach Claude, so the marker must not move past its results.
+		if err := ctx.Err(); err != nil {
+			return Page{}, err
+		}
 		last := items[len(items)-1]
 		if err := markers.Set(markerName, marker.Position{Time: last.Date, ID: last.ID}); err != nil {
 			return Page{}, err

@@ -3,10 +3,12 @@ package messages
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -300,6 +302,31 @@ func TestAttachmentRefusesPathsOutsideTheFence(t *testing.T) {
 	}
 	if _, err := s.Attachment(context.Background(), 99); err == nil {
 		t.Fatal("unknown id accepted")
+	}
+}
+
+// dbOnlyCtx lets the database run but reports a cancelled context to everything else, as a call
+// whose time ran out just after its query. Done never closes, so nothing is interrupted.
+type dbOnlyCtx struct{ context.Context }
+
+func (dbOnlyCtx) Err() error {
+	if pc, _, _, ok := runtime.Caller(1); ok && strings.Contains(runtime.FuncForPC(pc).Name(), "/sqlite.") {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestNewSinceDoesNotMoveTheMarkerWhenTheCallEndsBeforeItReturns(t *testing.T) {
+	s := open(t, newHome(t, 1_000_000_000, "", msg{id: 2, chat: 1, handle: 1, text: "a", at: base}))
+	mk, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.NewSince(dbOnlyCtx{context.Background()}, mk, 5); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if pos, ok, _ := mk.Get("messages"); ok {
+		t.Errorf("the marker moved to %+v past messages that were not returned", pos)
 	}
 }
 

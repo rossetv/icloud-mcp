@@ -41,6 +41,10 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 		return nil, false, err
 	}
 	if len(msgs) > 0 {
+		// A call cut short may not reach Claude, so the marker must not move past its results.
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		last := msgs[len(msgs)-1]
 		if err := markers.Set(markerName, marker.Position{Time: last.Date, ID: last.ID}); err != nil {
 			return nil, false, err
