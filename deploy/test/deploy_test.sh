@@ -64,6 +64,11 @@ while [ $# -gt 0 ]; do
 	url="$1"
 	shift
 done
+# $T/ctl/link-app: a link takes the app's place while it downloads.
+if [ -e "$T/ctl/link-app" ] && [ ! -L "$T/mac/Applications/iCloud MCP.app" ]; then
+	rm -rf "$T/mac/Applications/iCloud MCP.app"
+	ln -s "$T/target" "$T/mac/Applications/iCloud MCP.app"
+fi
 case "$url" in
 *.sigstore.json) echo '{}' >"$out" ;;
 *) cp "$(cat "$T/ctl/release")" "$out" ;;
@@ -564,6 +569,18 @@ run install.sh "${install_args[@]}"
 [ "$status" = 3 ] || fail "update fails before the app is set aside: exit $status, not 3: $out"
 [ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "update fails before the app is set aside: the old app was removed"
 called "^launchctl kickstart -k gui/4242/$label\$" || fail "update fails before the app is set aside: the old app was not started again"
+
+# --- a link at the app's path is refused after the old service stopped, and the rollback does not start anything through it.
+fresh
+old_app
+old_agent_plist
+mkdir -p "$T/target/Contents"
+touch "$T/ctl/link-app"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "link at the app path: exit $status, not 4: $out"
+[ ! -e "$app" ] && [ ! -L "$app" ] || fail "link at the app path: the link was left in place"
+called '^launchctl kickstart ' && fail "link at the app path: the service was started through the link"
+called "^launchctl bootstrap gui/4242 $agent\$" && fail "link at the app path: the agent was started through the link"
 
 # --- a failed first install takes away what it added, and says nothing changed (exit 1).
 fresh

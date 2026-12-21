@@ -291,8 +291,8 @@ rollback() {
 		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 		if [ -e "$aside/$app_name" ]; then
 			rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
-		elif [ "$placed" = 0 ] && [ -e "$app" ]; then
-			# The failure came before the new app went in: the old app and its plist are still in place.
+		elif [ "$placed" = 0 ] && [ -e "$app" ] && [ ! -L "$app" ]; then
+			# The failure came before the new app went in: the old app and its plist are still in place (a link at the path is not an app).
 			kept=1
 		else
 			# The old agent's plist may still be here, but its app is not: the new app must not run in its place.
