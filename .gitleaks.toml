@@ -26,6 +26,15 @@ regexes = [
   '''^GB33 ?BUKB ?2020 ?1555 ?5555 ?56$''',
 ]
 
+# The counting-up dummy token of the server's tests, in that one file.
+[[allowlists]]
+description = "dummy token in the server tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^(?:0123456789abcdef){2}$''']
+paths = ['''^internal/server/server_test\.go$''']
+
 [[rules]]
 id = "email-address"
 description = "email address that is not an example"
