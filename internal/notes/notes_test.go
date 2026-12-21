@@ -590,3 +590,7 @@ func TestReadSaysWhenTheTextWasCut(t *testing.T) {
 		t.Fatalf("a text of the limit is cut: %v %v", got.Truncated, err)
 	}
 }
+
+func TestTheBodySearchLooksAtTheLockBeforeReadingTheText(t *testing.T) {
+	inOrder(t, "findByBody", "password protected of n", "plaintext of n")
+}

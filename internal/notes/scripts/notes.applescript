@@ -131,7 +131,10 @@ on findByBody(q, folderID, cap, budget)
 				end if
 				if (count of out) ≥ cap then exit repeat
 				try
-					if (plaintext of n) contains q and trashed does not contain (id of n) then set end of out to my describeNote(n)
+					-- A locked note has no text to search, and reading it fails; that is not a skipped note.
+					if not (password protected of n) then
+						if (plaintext of n) contains q and trashed does not contain (id of n) then set end of out to my describeNote(n)
+					end if
 				on error
 					set skipped to skipped + 1
 				end try
