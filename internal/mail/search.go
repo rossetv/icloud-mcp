@@ -1,0 +1,305 @@
+package mail
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	defaultLimit = 25
+	maxLimit     = 100
+)
+
+// Summary is one message in a list.
+type Summary struct {
+	ID             int64
+	MailboxID      int64
+	Mailbox        string
+	From           string
+	To             []string
+	Subject        string
+	Date           time.Time
+	Unread         bool
+	Flagged        bool
+	HasAttachments bool
+	Snippet        string
+
+	mailboxURL string
+}
+
+// Page is one page of results.
+type Page struct {
+	Items      []Summary
+	NextCursor string // empty on the last page
+	Partial    bool   // the body scan did not cover every candidate
+	More       bool   // NewSince: the limit left messages for the next call
+}
+
+// Query filters a search; zero fields do not filter.
+type Query struct {
+	MailboxIDs []int64
+	From       string
+	To         string
+	Subject    string
+	Text       string
+	Since      time.Time
+	Before     time.Time
+	Unread     *bool
+	Flagged    *bool
+	Limit      int
+	Cursor     string
+}
+
+const summaryColumns = `SELECT m.ROWID, m.mailbox, mb.url, COALESCE(a.address,''), COALESCE(a.comment,''),
+	COALESCE(s.subject,''), COALESCE(m.date_received,0), COALESCE(m.read,0), COALESCE(m.flagged,0),
+	EXISTS(SELECT 1 FROM attachments t WHERE t.message_id = m.ROWID), COALESCE(sm.summary,'')
+FROM messages m
+JOIN mailboxes mb ON mb.ROWID = m.mailbox
+LEFT JOIN addresses a ON a.ROWID = m.sender
+LEFT JOIN subjects s ON s.ROWID = m.subject
+LEFT JOIN summaries sm ON sm.ROWID = m.summary
+`
+
+const (
+	// ?6: 0 ignore text, 1 require a metadata match, 2 require none.
+	searchSQL = summaryColumns + `WHERE COALESCE(m.deleted,0) = 0
+AND (?1 = '' OR instr(?1, ',' || m.mailbox || ',') > 0)
+AND (?2 = '' OR a.address LIKE ?2 ESCAPE '\' OR a.comment LIKE ?2 ESCAPE '\')
+AND (?3 = '' OR EXISTS(SELECT 1 FROM recipients r JOIN addresses ra ON ra.ROWID = r.address
+	WHERE r.message = m.ROWID AND (ra.address LIKE ?3 ESCAPE '\' OR ra.comment LIKE ?3 ESCAPE '\')))
+AND (?4 = '' OR s.subject LIKE ?4 ESCAPE '\')
+AND (?6 = 0 OR (CASE WHEN (s.subject LIKE ?5 ESCAPE '\' OR a.address LIKE ?5 ESCAPE '\'
+	OR a.comment LIKE ?5 ESCAPE '\' OR sm.summary LIKE ?5 ESCAPE '\'
+	OR EXISTS(SELECT 1 FROM recipients r JOIN addresses ra ON ra.ROWID = r.address
+		WHERE r.message = m.ROWID AND (ra.address LIKE ?5 ESCAPE '\' OR ra.comment LIKE ?5 ESCAPE '\')))
+	THEN 1 ELSE 2 END) = ?6)
+AND m.date_received >= ?7 AND m.date_received < ?8
+AND (?9 < 0 OR COALESCE(m.read,0) = ?9)
+AND (?10 < 0 OR COALESCE(m.flagged,0) = ?10)
+AND (m.date_received < ?11 OR (m.date_received = ?11 AND m.ROWID < ?12))
+ORDER BY m.date_received DESC, m.ROWID DESC LIMIT ?13`
+
+	recipientsSQL = `SELECT COALESCE(ra.address,''), COALESCE(ra.comment,'') FROM recipients r
+JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = ?1 ORDER BY r.type, r.position LIMIT ?2`
+)
+
+func likePattern(s string) string {
+	if s == "" {
+		return ""
+	}
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
+
+func clampLimit(n int) int {
+	switch {
+	case n <= 0:
+		return defaultLimit
+	case n > maxLimit:
+		return maxLimit
+	}
+	return n
+}
+
+type position struct{ date, id int64 }
+
+// newer reports whether a sorts newer than b (comes first).
+func (a position) newer(b position) bool {
+	return a.date > b.date || (a.date == b.date && a.id > b.id)
+}
+
+func (s Summary) pos() position { return position{s.Date.Unix(), s.ID} }
+
+func encodeCursor(p position) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%d", p.date, p.id)))
+}
+
+var errCursor = errors.New("invalid cursor")
+
+func decodeCursor(c string) (position, error) {
+	if c == "" {
+		return position{date: math.MaxInt64}, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return position{}, errCursor
+	}
+	d, i, ok := strings.Cut(string(b), ":")
+	if !ok {
+		return position{}, errCursor
+	}
+	var p position
+	if p.date, err = strconv.ParseInt(d, 10, 64); err != nil {
+		return position{}, errCursor
+	}
+	if p.id, err = strconv.ParseInt(i, 10, 64); err != nil {
+		return position{}, errCursor
+	}
+	return p, nil
+}
+
+// wantFlag maps a filter on a flag to the stored value to match, or -1 for any.
+func wantFlag(b *bool, invert bool) int {
+	if b == nil {
+		return -1
+	}
+	if *b != invert {
+		return 1
+	}
+	return 0
+}
+
+// Search lists messages newest first. With Text set it also looks inside the
+// bodies of the newest candidates the metadata did not match.
+func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
+	limit := clampLimit(q.Limit)
+	cur, err := decodeCursor(q.Cursor)
+	if err != nil {
+		return Page{}, err
+	}
+	before := int64(math.MaxInt64)
+	if !q.Before.IsZero() {
+		before = q.Before.Unix()
+	}
+	var since int64
+	if !q.Since.IsZero() {
+		since = q.Since.Unix()
+	}
+	boxes := idList(slices.Clone(q.MailboxIDs))
+	run := func(mode, n int) ([]Summary, error) {
+		return s.list(ctx, searchSQL, boxes, likePattern(q.From), likePattern(q.To), likePattern(q.Subject),
+			likePattern(q.Text), mode, since, before, wantFlag(q.Unread, true), wantFlag(q.Flagged, false),
+			cur.date, cur.id, n)
+	}
+	mode := 0
+	if q.Text != "" {
+		mode = 1
+	}
+	items, err := run(mode, limit+1)
+	if err != nil {
+		return Page{}, err
+	}
+	var page Page
+	var boundary *position
+	if q.Text != "" {
+		cands, err := run(2, s.maxScan+1)
+		if err != nil {
+			return Page{}, err
+		}
+		incomplete := len(cands) > s.maxScan
+		if incomplete {
+			cands = cands[:s.maxScan]
+		}
+		needle := strings.ToLower(q.Text)
+		scanned := 0
+		for _, c := range cands {
+			if ctx.Err() != nil {
+				incomplete = true
+				break
+			}
+			scanned++
+			if text, err := s.bodyText(c); err == nil && strings.Contains(strings.ToLower(text), needle) {
+				items = append(items, c)
+			}
+		}
+		if incomplete {
+			page.Partial = true
+			if scanned > 0 {
+				p := cands[scanned-1].pos()
+				boundary = &p
+			}
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].pos().newer(items[j].pos()) })
+		if boundary != nil {
+			items = slices.DeleteFunc(items, func(m Summary) bool { return boundary.newer(m.pos()) })
+		}
+	}
+	if len(items) > limit {
+		items = items[:limit]
+		p := items[limit-1].pos()
+		boundary = &p
+	}
+	if boundary != nil {
+		page.NextCursor = encodeCursor(*boundary)
+	}
+	page.Items = items
+	return page, nil
+}
+
+func (s *Store) list(ctx context.Context, sql string, args ...any) ([]Summary, error) {
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []Summary
+	for rows.Next() {
+		var m Summary
+		var addr, name string
+		var date, read, flagged, att int64
+		if err := rows.Scan(&m.ID, &m.MailboxID, &m.mailboxURL, &addr, &name, &m.Subject, &date, &read, &flagged, &att, &m.Snippet); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		_, m.Mailbox, _ = parseMailboxURL(m.mailboxURL)
+		m.From = formatAddr(name, addr)
+		m.Date = time.Unix(date, 0).UTC()
+		m.Unread, m.Flagged, m.HasAttachments = read == 0, flagged != 0, att != 0
+		m.Snippet = snippet(m.Snippet)
+		out = append(out, m)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].To, err = s.recipients(ctx, out[i].ID, 3); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) recipients(ctx context.Context, id int64, n int) ([]string, error) {
+	rows, err := s.db.Query(ctx, recipientsSQL, id, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var addr, name string
+		if err := rows.Scan(&addr, &name); err != nil {
+			return nil, err
+		}
+		out = append(out, formatAddr(name, addr))
+	}
+	return out, rows.Err()
+}
+
+func formatAddr(name, addr string) string {
+	switch {
+	case name == "":
+		return addr
+	case addr == "":
+		return name
+	}
+	return name + " <" + addr + ">"
+}
+
+func snippet(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > 200 {
+		return string([]rune(s)[:200])
+	}
+	return s
+}

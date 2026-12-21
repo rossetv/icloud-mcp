@@ -1,0 +1,489 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/attach"
+	"github.com/rossetv/icloud-mcp/internal/marker"
+)
+
+const acct = "11111111-2222-3333-4444-555555555555"
+
+var noon = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+
+type msg struct {
+	id             int64
+	box            int64
+	from, fromName string
+	to             []string
+	subject        string
+	summary        string
+	date           time.Time
+	read, flagged  bool
+	conv           int64
+	body           string // when set, an emlx file is written
+	raw            string // full rfc822 text instead of a generated one
+	partial        bool
+	att            bool
+}
+
+type fixture struct {
+	t     *testing.T
+	home  string
+	sql   strings.Builder
+	addrs map[string]int
+	subjs map[string]int
+}
+
+var boxes = []struct {
+	id  int64
+	url string
+}{
+	{1, "imap://" + acct + "/INBOX"},
+	{2, "imap://" + acct + "/Sent%20Messages"},
+	{3, "imap://" + acct + "/Drafts"},
+	{4, "imap://" + acct + "/Deleted%20Messages"},
+	{5, "imap://" + acct + "/Junk"},
+	{6, "imap://" + acct + "/Archive"},
+	{7, "imap://" + acct + "/Work/Projects%20X"},
+}
+
+func q(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+func newFixture(t *testing.T, conversationColumn bool) *fixture {
+	f := &fixture{t: t, home: t.TempDir(), addrs: map[string]int{}, subjs: map[string]int{}}
+	conv := ", conversation_id INTEGER"
+	if !conversationColumn {
+		conv = ""
+	}
+	f.sql.WriteString(`CREATE TABLE mailboxes(ROWID INTEGER PRIMARY KEY, url TEXT, total_count INTEGER, unread_count INTEGER);
+CREATE TABLE addresses(ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT);
+CREATE TABLE subjects(ROWID INTEGER PRIMARY KEY, subject TEXT);
+CREATE TABLE summaries(ROWID INTEGER PRIMARY KEY, summary TEXT);
+CREATE TABLE messages(ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER, summary INTEGER,
+	date_received INTEGER, mailbox INTEGER, read INTEGER, flagged INTEGER, deleted INTEGER` + conv + `);
+CREATE TABLE recipients(ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER, type INTEGER, position INTEGER);
+CREATE TABLE attachments(ROWID INTEGER PRIMARY KEY, message_id INTEGER, name TEXT);
+`)
+	for _, b := range boxes {
+		fmt.Fprintf(&f.sql, "INSERT INTO mailboxes VALUES(%d,%s,10,3);\n", b.id, q(b.url))
+	}
+	return f
+}
+
+func (f *fixture) addr(a, name string) int {
+	k := a + "|" + name
+	if id, ok := f.addrs[k]; ok {
+		return id
+	}
+	id := len(f.addrs) + 1
+	f.addrs[k] = id
+	fmt.Fprintf(&f.sql, "INSERT INTO addresses VALUES(%d,%s,%s);\n", id, q(a), q(name))
+	return id
+}
+
+func (f *fixture) add(m msg) {
+	if m.box == 0 {
+		m.box = 1
+	}
+	if m.from == "" {
+		m.from = "sender@example.com"
+	}
+	if m.date.IsZero() {
+		m.date = noon
+	}
+	sid, ok := f.subjs[m.subject]
+	if !ok {
+		sid = len(f.subjs) + 1
+		f.subjs[m.subject] = sid
+		fmt.Fprintf(&f.sql, "INSERT INTO subjects VALUES(%d,%s);\n", sid, q(m.subject))
+	}
+	fmt.Fprintf(&f.sql, "INSERT INTO summaries VALUES(%d,%s);\n", m.id, q(m.summary))
+	cols, val := "", ""
+	if strings.Contains(f.sql.String(), "conversation_id") {
+		cols, val = ",conversation_id", fmt.Sprintf(",%d", m.conv)
+	}
+	fmt.Fprintf(&f.sql, "INSERT INTO messages(ROWID,sender,subject,summary,date_received,mailbox,read,flagged,deleted%s) VALUES(%d,%d,%d,%d,%d,%d,%d,%d,0%s);\n",
+		cols, m.id, f.addr(m.from, m.fromName), sid, m.id, m.date.Unix(), m.box, b2i(m.read), b2i(m.flagged), val)
+	for i, to := range m.to {
+		fmt.Fprintf(&f.sql, "INSERT INTO recipients(message,address,type,position) VALUES(%d,%d,0,%d);\n", m.id, f.addr(to, ""), i)
+	}
+	if m.att {
+		fmt.Fprintf(&f.sql, "INSERT INTO attachments(message_id,name) VALUES(%d,'a.txt');\n", m.id)
+	}
+	if m.body == "" && m.raw == "" {
+		return
+	}
+	raw := m.raw
+	if raw == "" {
+		raw = fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: Tue, 10 Mar 2026 12:00:00 +0000\r\nContent-Type: text/plain\r\n\r\n%s\r\n",
+			m.from, strings.Join(m.to, ", "), strings.ReplaceAll(m.subject, "\n", " "), m.body)
+	}
+	var url string
+	for _, b := range boxes {
+		if b.id == m.box {
+			url = b.url
+		}
+	}
+	_, parts := mailboxParts(url)
+	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct)
+	for _, p := range parts {
+		dir = filepath.Join(dir, p+".mbox")
+	}
+	dir = filepath.Join(dir, "UUID", "Data", "1", "2")
+	name := fmt.Sprintf("%d.emlx", m.id)
+	if m.partial {
+		name = fmt.Sprintf("%d.partial.emlx", m.id)
+	}
+	f.write(filepath.Join(dir, "Messages", name), fmt.Sprintf("%d\n%s<?xml version=\"1.0\"?><plist/>\n", len(raw), raw))
+}
+
+func (f *fixture) write(path, content string) {
+	f.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) open() *Store {
+	f.t.Helper()
+	data := filepath.Join(f.home, "Library", "Mail", "V10", "MailData")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	// an older version must not be picked
+	if err := os.MkdirAll(filepath.Join(f.home, "Library", "Mail", "V9"), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	cmd := exec.Command("/usr/bin/sqlite3", filepath.Join(data, "Envelope Index"))
+	cmd.Stdin = strings.NewReader(f.sql.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		f.t.Fatalf("sqlite3: %v %s", err, out)
+	}
+	s, err := Open(f.home)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	s.now = func() time.Time { return noon }
+	f.t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func ids(items []Summary) []int64 {
+	var out []int64
+	for _, m := range items {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func ptr(b bool) *bool { return &b }
+
+func TestMailboxRoles(t *testing.T) {
+	s := newFixture(t, true).open()
+	got, err := s.Mailboxes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		name string
+		role Role
+	}{{"INBOX", RoleInbox}, {"Sent Messages", RoleSent}, {"Drafts", RoleDrafts}, {"Deleted Messages", RoleTrash},
+		{"Junk", RoleJunk}, {"Archive", RoleArchive}, {"Work/Projects X", RoleOther}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d mailboxes", len(got))
+	}
+	for i, w := range want {
+		if got[i].Name != w.name || got[i].Role != w.role || got[i].Account != acct || got[i].Unread != 3 || got[i].Total != 10 {
+			t.Errorf("mailbox %d = %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, from: "ann@example.com", fromName: "Ann Lee", to: []string{"bob@example.com"}, subject: "Lunch plans", summary: "noodles", date: noon.Add(-1 * time.Hour), read: true})
+	f.add(msg{id: 2, from: "carl@example.org", to: []string{"dee@example.org"}, subject: "Invoice", summary: "pay soon", date: noon.Add(-48 * time.Hour), flagged: true, att: true, box: 6})
+	f.add(msg{id: 3, from: "ann@example.com", to: []string{"bob@example.com"}, subject: "Re: Lunch plans", summary: "rice", date: noon.Add(-72 * time.Hour)})
+	s := f.open()
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		q    Query
+		want []int64
+	}{
+		{"all newest first", Query{}, []int64{1, 2, 3}},
+		{"from address", Query{From: "carl@"}, []int64{2}},
+		{"from display name", Query{From: "ann lee"}, []int64{1}},
+		{"to", Query{To: "dee@"}, []int64{2}},
+		{"subject", Query{Subject: "lunch"}, []int64{1, 3}},
+		{"text in summary", Query{Text: "noodles"}, []int64{1}},
+		{"text in recipient", Query{Text: "dee@example.org"}, []int64{2}},
+		{"text in sender", Query{Text: "carl"}, []int64{2}},
+		{"unread", Query{Unread: ptr(true)}, []int64{2, 3}},
+		{"read", Query{Unread: ptr(false)}, []int64{1}},
+		{"flagged", Query{Flagged: ptr(true)}, []int64{2}},
+		{"not flagged", Query{Flagged: ptr(false)}, []int64{1, 3}},
+		{"since", Query{Since: noon.Add(-50 * time.Hour)}, []int64{1, 2}},
+		{"before", Query{Before: noon.Add(-50 * time.Hour)}, []int64{3}},
+		{"mailbox", Query{MailboxIDs: []int64{6}}, []int64{2}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := s.Search(ctx, c.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ids(p.Items); !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+	p, _ := s.Search(ctx, Query{Subject: "invoice"})
+	m := p.Items[0]
+	if !m.HasAttachments || !m.Unread || !m.Flagged || m.Mailbox != "Archive" || m.From != "carl@example.org" ||
+		!slices.Equal(m.To, []string{"dee@example.org"}) || m.Snippet != "pay soon" || !m.Date.Equal(noon.Add(-48*time.Hour)) {
+		t.Errorf("summary = %+v", m)
+	}
+}
+
+func TestSearchEscapesLikeWildcards(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "100% sure"})
+	f.add(msg{id: 2, subject: "a_b"})
+	f.add(msg{id: 3, subject: "axb"})
+	f.add(msg{id: 4, subject: `back\slash`})
+	s := f.open()
+	for sub, want := range map[string][]int64{"%": {1}, "_": {2}, "a_b": {2}, `\`: {4}} {
+		p, err := s.Search(context.Background(), Query{Subject: sub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(p.Items); !slices.Equal(got, want) {
+			t.Errorf("subject %q: got %v, want %v", sub, got, want)
+		}
+	}
+}
+
+func TestSearchTreatsHostileTextAsData(t *testing.T) {
+	f := newFixture(t, true)
+	hostile := `x'); DROP TABLE messages;-- "quoted"`
+	f.add(msg{id: 1, subject: hostile, from: `o'brien@example.com`})
+	f.add(msg{id: 2, subject: "plain"})
+	s := f.open()
+	ctx := context.Background()
+	for _, qy := range []Query{{Subject: hostile}, {Text: hostile}, {From: "o'brien"}} {
+		p, err := s.Search(ctx, qy)
+		if err != nil || !slices.Equal(ids(p.Items), []int64{1}) {
+			t.Errorf("query %+v: %v %v", qy, ids(p.Items), err)
+		}
+	}
+	p, err := s.Search(ctx, Query{Subject: "' OR '1'='1"})
+	if err != nil || len(p.Items) != 0 {
+		t.Errorf("injection matched %v %v", ids(p.Items), err)
+	}
+	if p, _ := s.Search(ctx, Query{}); len(p.Items) != 2 {
+		t.Error("messages table damaged")
+	}
+}
+
+func TestSearchPages(t *testing.T) {
+	f := newFixture(t, true)
+	for i := int64(1); i <= 5; i++ {
+		d := noon.Add(-time.Duration(i/2) * time.Hour) // ties on date
+		f.add(msg{id: i, subject: "s", date: d})
+	}
+	s := f.open()
+	var got []int64
+	cursor := ""
+	for range 5 {
+		p, err := s.Search(context.Background(), Query{Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ids(p.Items)...)
+		if cursor = p.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if want := []int64{1, 3, 2, 5, 4}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if _, err := s.Search(context.Background(), Query{Cursor: "!!"}); err == nil {
+		t.Error("bad cursor accepted")
+	}
+}
+
+func TestSearchTextScansBodiesWithinCap(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "a", body: "the needle is here", date: noon.Add(-3 * time.Hour)})
+	f.add(msg{id: 2, subject: "b", body: "nothing", date: noon.Add(-2 * time.Hour)})
+	f.add(msg{id: 3, subject: "c", body: "nothing", date: noon.Add(-1 * time.Hour)})
+	f.add(msg{id: 4, subject: "needle in subject", date: noon})
+	s := f.open()
+	ctx := context.Background()
+
+	p, err := s.Search(ctx, Query{Text: "NEEDLE"})
+	if err != nil || p.Partial || !slices.Equal(ids(p.Items), []int64{4, 1}) {
+		t.Fatalf("full scan: %v partial=%v %v", ids(p.Items), p.Partial, err)
+	}
+
+	s.maxScan = 2
+	p, err = s.Search(ctx, Query{Text: "needle"})
+	if err != nil || !p.Partial || !slices.Equal(ids(p.Items), []int64{4}) || p.NextCursor == "" {
+		t.Fatalf("capped scan: %v partial=%v cursor=%q %v", ids(p.Items), p.Partial, p.NextCursor, err)
+	}
+	p, err = s.Search(ctx, Query{Text: "needle", Cursor: p.NextCursor})
+	if err != nil || !slices.Equal(ids(p.Items), []int64{1}) {
+		t.Fatalf("next page: %v %v", ids(p.Items), err)
+	}
+
+	s.maxScan = 200
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Search(dead, Query{Text: "needle"}); err == nil {
+		t.Error("cancelled search returned no error")
+	}
+}
+
+func TestMessageRead(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, from: "ann@example.com", to: []string{"bob@example.com"}, subject: "Hi", summary: "s", body: "Hello Bob.", read: true})
+	f.add(msg{id: 2, subject: "header only", to: []string{"x@example.com", "y@example.com"}})
+	s := f.open()
+	ctx := context.Background()
+	m, err := s.Message(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.BodyAvailable || !strings.Contains(m.Text, "Hello Bob.") || m.Subject != "Hi" || m.Unread || !slices.Equal(m.To, []string{"bob@example.com"}) {
+		t.Errorf("message = %+v", m)
+	}
+	h, err := s.Message(ctx, 2)
+	if err != nil || h.BodyAvailable || len(h.To) != 2 {
+		t.Errorf("header-only = %+v %v", h, err)
+	}
+	if _, err := s.Message(ctx, 99); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+	raw, err := s.Raw(ctx, 1)
+	if err != nil || !strings.HasPrefix(string(raw), "From: ann@example.com") {
+		t.Errorf("raw = %q %v", raw, err)
+	}
+}
+
+func TestThreadAcrossMailboxes(t *testing.T) {
+	for _, withConv := range []bool{true, false} {
+		t.Run(fmt.Sprintf("conversation column %v", withConv), func(t *testing.T) {
+			f := newFixture(t, withConv)
+			f.add(msg{id: 1, subject: "Plan", conv: 7, date: noon.Add(-3 * time.Hour)})
+			f.add(msg{id: 2, subject: "Plan", conv: 7, box: 2, date: noon.Add(-2 * time.Hour)}) // own reply in Sent
+			f.add(msg{id: 3, subject: "Other", conv: 8, date: noon.Add(-1 * time.Hour)})
+			f.add(msg{id: 4, subject: "Plan", conv: 7, date: noon})
+			s := f.open()
+			th, err := s.Thread(context.Background(), 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ids(th); !slices.Equal(got, []int64{1, 2, 4}) {
+				t.Errorf("thread = %v", got)
+			}
+			if _, err := s.Thread(context.Background(), 99); !errors.Is(err, ErrNotFound) {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
+
+const mixedHead = "From: a@example.com\r\nSubject: files\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee file.\r\n--b\r\n"
+
+func TestAttachments(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "full", raw: mixedHead +
+		"Content-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8gd29ybGQ=\r\n--b--\r\n"})
+	partialRaw := mixedHead + "Content-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\r\n--b--\r\n"
+	f.add(msg{id: 2, subject: "partial", partial: true, raw: partialRaw})
+	f.add(msg{id: 3, subject: "partial missing", partial: true, raw: partialRaw})
+	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data", "1", "2")
+	f.write(filepath.Join(dir, "Attachments", "2", "2", "note.txt"), "stored elsewhere")
+	s := f.open()
+	ctx := context.Background()
+
+	r, err := s.Attachment(ctx, 1, 0)
+	if err != nil || r.Kind != attach.Text || r.Text != "hello world" || r.Name != "note.txt" {
+		t.Errorf("full = %+v %v", r, err)
+	}
+	r, err = s.Attachment(ctx, 2, 0)
+	if err != nil || r.Text != "stored elsewhere" {
+		t.Errorf("partial = %+v %v", r, err)
+	}
+	r, err = s.Attachment(ctx, 3, 0)
+	if err != nil || r.Kind != attach.Other || r.Note != "not downloaded" || r.Name != "note.txt" || r.MIME != "text/plain" {
+		t.Errorf("not downloaded = %+v %v", r, err)
+	}
+	if _, err := s.Attachment(ctx, 1, 5); err == nil {
+		t.Error("bad index accepted")
+	}
+	for id, want := range map[int64]bool{1: true, 2: true, 3: false} {
+		m, err := s.Message(ctx, id)
+		if err != nil || len(m.Attachments) != 1 || m.Attachments[0].Available != want {
+			t.Errorf("message %d attachments = %+v %v", id, m.Attachments, err)
+		}
+	}
+}
+
+func TestNewSince(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "too old", date: noon.Add(-30 * time.Hour)})
+	f.add(msg{id: 2, subject: "a", date: noon.Add(-5 * time.Hour)})
+	f.add(msg{id: 3, subject: "sent", box: 2, date: noon.Add(-4 * time.Hour)})
+	f.add(msg{id: 4, subject: "draft", box: 3})
+	f.add(msg{id: 5, subject: "trash", box: 4})
+	f.add(msg{id: 6, subject: "junk", box: 5})
+	f.add(msg{id: 7, subject: "b", box: 6, date: noon.Add(-3 * time.Hour)})
+	f.add(msg{id: 8, subject: "c", box: 7, date: noon.Add(-2 * time.Hour)})
+	s := f.open()
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := s.NewSince(ctx, markers, 2)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2, 7}) || !p.More {
+		t.Fatalf("first = %v more=%v %v", ids(p.Items), p.More, err)
+	}
+	if pos, ok, _ := markers.Get("mail"); !ok || pos.ID != 7 {
+		t.Fatalf("marker = %+v", pos)
+	}
+	p, err = s.NewSince(ctx, markers, 2)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{8}) || p.More {
+		t.Fatalf("second = %v more=%v %v", ids(p.Items), p.More, err)
+	}
+	p, err = s.NewSince(ctx, markers, 2)
+	if err != nil || len(p.Items) != 0 {
+		t.Fatalf("third = %v %v", ids(p.Items), err)
+	}
+	if pos, _, _ := markers.Get("mail"); pos.ID != 8 {
+		t.Errorf("marker moved on an empty call: %+v", pos)
+	}
+}
