@@ -381,7 +381,7 @@ on saveAttachments(m, pDir)
 			if not (downloaded of a) then error "attachment not downloaded" number 9009
 			set i to i + 1
 			set n to my safeName(name of a)
-			if used contains n then set n to (i as text) & "-" & n
+			set n to my freeName(n, used, i)
 			set end of used to n
 			set p to pDir & "/" & n
 			save a in (POSIX file p)
@@ -390,6 +390,17 @@ on saveAttachments(m, pDir)
 	end tell
 	return out
 end saveAttachments
+
+-- A name no earlier file has; the comparison ignores case, as the disk does, and a renamed file is checked again.
+on freeName(n, used, i)
+	set base to n
+	set k to i
+	repeat while used contains n
+		set n to (k as text) & "-" & base
+		set k to k + 1
+	end repeat
+	return n
+end freeName
 
 on safeName(n)
 	set n to my replaceText(my replaceText(n, "/", "_"), ":", "_")

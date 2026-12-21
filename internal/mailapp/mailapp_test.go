@@ -477,3 +477,24 @@ func TestMoveFindsNestedMailboxesButArchiveTakesOnlyTheAccountsOwn(t *testing.T)
 		t.Error("archiving searches for a folder that happens to be called Archive")
 	}
 }
+
+func TestSavedAttachmentsNeverShareAName(t *testing.T) {
+	cases := []struct {
+		name string
+		used []any
+		i    int64
+		want string
+	}{
+		{"a.pdf", []any{}, 1, "a.pdf"},
+		{"a.pdf", []any{"a.pdf"}, 2, "2-a.pdf"},
+		{"a.pdf", []any{"a.pdf", "3-a.pdf"}, 3, "4-a.pdf"},
+		{"A.PDF", []any{"a.pdf"}, 2, "2-A.PDF"},
+		{"a.pdf", []any{"a.pdf", "2-A.pdf", "3-a.pdf"}, 2, "4-a.pdf"},
+	}
+	for _, c := range cases {
+		got, err := compiled.Call(context.Background(), "freeName", c.name, c.used, c.i)
+		if err != nil || got != c.want {
+			t.Errorf("%q after %v: got %v %v, want %q", c.name, c.used, got, err, c.want)
+		}
+	}
+}
