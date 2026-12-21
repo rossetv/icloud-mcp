@@ -143,3 +143,18 @@ func TestAttachmentCopiesASmallPartOutOfALargeMessage(t *testing.T) {
 		t.Errorf("part still points into the source: %q", data)
 	}
 }
+
+func TestEMLXAllocatesAboutTheMessageSizeOnce(t *testing.T) {
+	const size = 12 << 20
+	body := bytes.Repeat([]byte("x"), size)
+	in := append([]byte(fmt.Sprintf("%d\n", size+1)), body...)
+	var out []byte
+	var err error
+	got := allocated(func() { out, err = EMLX(bytes.NewReader(in), Limits{MaxMessageBytes: 30 << 20}) })
+	if err != nil || len(out) != size {
+		t.Fatalf("read %d bytes, %v", len(out), err)
+	}
+	if got > size+size/10 {
+		t.Errorf("allocated %d bytes for a %d byte message", got, size)
+	}
+}

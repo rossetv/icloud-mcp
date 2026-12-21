@@ -21,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
+
+	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 // Limits bound every resource a message can make the parser use. A zero field
@@ -129,7 +131,7 @@ type Message struct {
 // Parse parses a raw RFC 5322 message.
 func Parse(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
-	data, err := readUpTo(r, int64(lim.MaxMessageBytes), sizeHint(r))
+	data, err := readlimit.ReadUpTo(r, int64(lim.MaxMessageBytes), sizeHint(r))
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +160,7 @@ func parseBytes(data []byte, lim Limits) (*Message, error) {
 // that is ignored. A file shorter than its count yields what is there.
 func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 	lim = lim.withDefaults()
+	hint := sizeHint(r) // before the peek takes bytes off an in-memory reader
 	br := bufio.NewReaderSize(r, 64)
 	line, err := br.Peek(32)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
@@ -176,7 +179,7 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 		n = lim.MaxMessageBytes
 	}
 	// n is only what the file claims; the file's real size caps the buffer.
-	return readUpTo(br, int64(n)-1, min(int64(n), sizeHint(r)))
+	return readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
@@ -645,23 +648,6 @@ func invisible(r rune) bool {
 		return true
 	}
 	return false
-}
-
-// readUpTo reads r to its end, or to limit+1 bytes, into a buffer sized from
-// hint so a file of the hinted size is read without the buffer growing. A wrong
-// hint only costs growth: the read stays bounded by limit+1.
-func readUpTo(r io.Reader, limit, hint int64) ([]byte, error) {
-	lr := io.LimitReader(r, limit+1)
-	buf := make([]byte, min(max(hint, 0), limit)+1)
-	n, err := io.ReadFull(lr, buf)
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return buf[:n], nil
-	}
-	if err != nil {
-		return buf[:n], err
-	}
-	rest, err := io.ReadAll(lr)
-	return append(buf, rest...), err
 }
 
 // sizeHint is how many bytes r holds, where it says so: a file or an

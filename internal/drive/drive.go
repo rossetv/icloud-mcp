@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
+	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 const (
@@ -451,7 +451,7 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 		if err != nil || !fi.Mode().IsRegular() {
 			return nil, ErrNotFile
 		}
-		b, err := readUpTo(f, maxFileBytes, fi.Size())
+		b, err := readlimit.ReadUpTo(f, maxFileBytes, fi.Size())
 		if err == nil && len(b) > maxFileBytes {
 			err = ErrTooBig
 		}
@@ -768,21 +768,4 @@ func mapErr(err error) error {
 		return ErrBadPath
 	}
 	return err
-}
-
-// readUpTo reads r to its end, or to limit+1 bytes, into a buffer sized from
-// hint so a file of the hinted size is read without the buffer growing. A wrong
-// hint only costs growth: the read stays bounded by limit+1.
-func readUpTo(r io.Reader, limit, hint int64) ([]byte, error) {
-	lr := io.LimitReader(r, limit+1)
-	buf := make([]byte, min(max(hint, 0), limit)+1)
-	n, err := io.ReadFull(lr, buf)
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return buf[:n], nil
-	}
-	if err != nil {
-		return buf[:n], err
-	}
-	rest, err := io.ReadAll(lr)
-	return append(buf, rest...), err
 }
