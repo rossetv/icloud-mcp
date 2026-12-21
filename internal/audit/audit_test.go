@@ -180,3 +180,18 @@ func TestFileOfAnotherUserIsRefused(t *testing.T) {
 		t.Fatal("foreign owner accepted")
 	}
 }
+
+func TestTheSpanOfACallIsRecordedAndAbsentWhenNotGiven(t *testing.T) {
+	p := newFile(t, "")
+	l, err := openFlagged(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Record(Entry{Tool: "calendar_delete_event", Outcome: OutcomeOK, Span: "all"})
+	_ = l.Record(Entry{Tool: "calendar_update_event", Outcome: OutcomeOK})
+	_ = l.Close()
+	got := lines(t, p)
+	if !strings.Contains(got[0], `"span":"all"`) || strings.Contains(got[1], "span") {
+		t.Fatalf("lines %q", got)
+	}
+}

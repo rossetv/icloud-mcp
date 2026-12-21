@@ -214,6 +214,9 @@ func TestUpdateRecurringEventReachesTheChosenOccurrence(t *testing.T) {
 			if len(entries) != 1 || entries[0].Deleted || entries[0].ItemIDs[0] != "ev1" {
 				t.Errorf("audit %+v", entries)
 			}
+			if wantWord := map[bool]string{true: "all", false: ""}[tt.args["span"] == "all"]; entries[0].Span != wantWord {
+				t.Errorf("audit span %q, want %q", entries[0].Span, wantWord)
+			}
 		})
 	}
 }
@@ -246,7 +249,7 @@ func TestDeleteEventNamesWhatWasDeletedAndIsAuditedAsPermanent(t *testing.T) {
 	if f.gotSpan != eventkit.FutureEvents || f.gotOcc == nil {
 		t.Errorf("span %q occurrence %v", f.gotSpan, f.gotOcc)
 	}
-	if len(entries) != 1 || !entries[0].Deleted || !entries[0].Permanent || entries[0].ItemIDs[0] != "ev1" {
+	if len(entries) != 1 || !entries[0].Deleted || !entries[0].Permanent || entries[0].ItemIDs[0] != "ev1" || entries[0].Span != "all" {
 		t.Errorf("audit %+v", entries)
 	}
 }

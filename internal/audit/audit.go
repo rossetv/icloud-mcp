@@ -34,6 +34,8 @@ type Entry struct {
 	Recipients int
 	Deleted    bool
 	Permanent  bool
+	// Span is "this" or "all": how many occurrences of a repeating event the call touched.
+	Span string
 }
 
 type line struct {
@@ -44,6 +46,7 @@ type line struct {
 	Recipients int      `json:"recipients,omitempty"`
 	Deleted    bool     `json:"deleted,omitempty"`
 	Permanent  bool     `json:"permanent,omitempty"`
+	Span       string   `json:"span,omitempty"`
 }
 
 // Log is an append-only audit file.
@@ -120,6 +123,7 @@ func (l *Log) Record(e Entry) error {
 		Recipients: e.Recipients,
 		Deleted:    e.Deleted,
 		Permanent:  e.Permanent,
+		Span:       clean(e.Span),
 	})
 	if err != nil {
 		return err
