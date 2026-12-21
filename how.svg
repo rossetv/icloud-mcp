@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 855" width="830" height="855" role="img" aria-label="How a tool call travels from Claude through Cloudflare Access and a reverse proxy to the iCloud MCP app on the Mac, which checks it, runs one tool against Apple's data and apps, and writes an audit line for each change; a request without the gateway secret gets 403.">
+<style>
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.m{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.pg{fill:#ffffff}.bx{fill:#ffffff;stroke:#d1d9e0}.ct{fill:#f6f8fa;stroke:#d1d9e0}.nw{fill:#ddf4ff;stroke:#0969da}
+.tag{fill:#ffffff;stroke:#0969da}.t{fill:#1f2328}.q{fill:#59636e}.b{fill:#0969da}.f{fill:#cf222e}
+.ln{stroke:#6e7781;fill:none}.bs{stroke:#0969da;fill:none}.fs{stroke:#cf222e;fill:none}.fb{fill:#ffffff;stroke:#cf222e}
+.dot{fill:#0969da}.fdot{fill:#cf222e}.sep{stroke:#d1d9e0}
+@media (prefers-color-scheme:dark){
+.pg{fill:#0d1117}.bx{fill:#0d1117;stroke:#3d444d}.ct{fill:#151b23;stroke:#3d444d}.nw{fill:#121d2f;stroke:#4493f8}
+.tag{fill:#0d1117;stroke:#4493f8}.t{fill:#f0f6fc}.q{fill:#9198a1}.b{fill:#4493f8}.f{fill:#f85149}
+.ln{stroke:#7d8590}.bs{stroke:#4493f8}.fs{stroke:#f85149}.fb{fill:#0d1117;stroke:#f85149}
+.dot{fill:#4493f8}.fdot{fill:#f85149}.sep{stroke:#3d444d}}
+
+.s1,.s2,.sr,.hl,.mv{opacity:0}
+@keyframes d0{0%{opacity:1}32.22%{opacity:1}33.33%{opacity:0}100%{opacity:0}}.d0{animation:d0 18s linear infinite}
+@keyframes d1{0%{opacity:0}33.33%{opacity:0}34.44%{opacity:1}65.56%{opacity:1}66.67%{opacity:0}100%{opacity:0}}.d1{animation:d1 18s linear infinite}
+@keyframes d2{0%{opacity:0}66.67%{opacity:0}67.78%{opacity:1}98.89%{opacity:1}100%{opacity:0}100%{opacity:0}}.d2{animation:d2 18s linear infinite}
+@keyframes d3{0%{opacity:1}2.2199999999999998%{opacity:1}3.3299999999999996%{opacity:0}30%{opacity:0}31.110000000000003%{opacity:1}32.78%{opacity:1}33.89%{opacity:0}100%{opacity:0}}.d3{animation:d3 18s linear infinite}
+@keyframes d4{0%{opacity:0}5%{opacity:0}6.11%{opacity:1}6.11%{opacity:1}7.220000000000001%{opacity:0}100%{opacity:0}}.d4{animation:d4 18s linear infinite}
+@keyframes d5{0%{opacity:0}8.89%{opacity:0}10%{opacity:1}10%{opacity:1}11.11%{opacity:0}100%{opacity:0}}.d5{animation:d5 18s linear infinite}
+@keyframes m6{0%,1.67%{opacity:0;transform:translate(0px,0px)}1.78%{opacity:1;transform:translate(0px,0px)}5%{opacity:1;transform:translate(0px,54px)}5.11%,100%{opacity:0;transform:translate(0px,54px)}}.m6{animation:m6 18s linear infinite}
+@keyframes m7{0%,5.5600000000000005%{opacity:0;transform:translate(0px,0px)}5.67%{opacity:1;transform:translate(0px,0px)}8.89%{opacity:1;transform:translate(0px,54px)}9%,100%{opacity:0;transform:translate(0px,54px)}}.m7{animation:m7 18s linear infinite}
+@keyframes m8{0%,9.440000000000001%{opacity:0;transform:translate(0px,0px)}9.559999999999999%{opacity:1;transform:translate(0px,0px)}12.78%{opacity:1;transform:translate(0px,54px)}12.89%,100%{opacity:0;transform:translate(0px,54px)}}.m8{animation:m8 18s linear infinite}
+@keyframes d9{0%{opacity:0}12.78%{opacity:0}13.89%{opacity:1}16.11%{opacity:1}17.22%{opacity:0}100%{opacity:0}}.d9{animation:d9 18s linear infinite}
+@keyframes m10{0%,16.11%{opacity:0;transform:translate(0px,0px)}16.22%{opacity:1;transform:translate(0px,0px)}19.44%{opacity:1;transform:translate(0px,64px)}19.56%,100%{opacity:0;transform:translate(0px,64px)}}.m10{animation:m10 18s linear infinite}
+@keyframes d11{0%{opacity:0}19.44%{opacity:0}20.56%{opacity:1}22.22%{opacity:1}23.330000000000002%{opacity:0}100%{opacity:0}}.d11{animation:d11 18s linear infinite}
+@keyframes m12{0%,22.22%{opacity:0;transform:translate(0px,0px)}22.330000000000002%{opacity:1;transform:translate(0px,0px)}24.44%{opacity:1;transform:translate(0px,-64px)}24.56%,100%{opacity:0;transform:translate(0px,-64px)}}.m12{animation:m12 18s linear infinite}
+@keyframes m13{0%,24.44%{opacity:0;transform:translate(0px,0px)}24.56%{opacity:1;transform:translate(0px,0px)}26.669999999999998%{opacity:1;transform:translate(0px,-54px)}26.78%,100%{opacity:0;transform:translate(0px,-54px)}}.m13{animation:m13 18s linear infinite}
+@keyframes m14{0%,26.669999999999998%{opacity:0;transform:translate(0px,0px)}26.78%{opacity:1;transform:translate(0px,0px)}28.889999999999997%{opacity:1;transform:translate(0px,-54px)}29%,100%{opacity:0;transform:translate(0px,-54px)}}.m14{animation:m14 18s linear infinite}
+@keyframes m15{0%,28.889999999999997%{opacity:0;transform:translate(0px,0px)}29%{opacity:1;transform:translate(0px,0px)}31.110000000000003%{opacity:1;transform:translate(0px,-54px)}31.22%,100%{opacity:0;transform:translate(0px,-54px)}}.m15{animation:m15 18s linear infinite}
+@keyframes d16{0%{opacity:0}33.33%{opacity:0}34.44%{opacity:1}35.56%{opacity:1}36.67%{opacity:0}63.33%{opacity:0}64.44%{opacity:1}66.11%{opacity:1}67.22%{opacity:0}100%{opacity:0}}.d16{animation:d16 18s linear infinite}
+@keyframes d17{0%{opacity:0}38.33%{opacity:0}39.44%{opacity:1}39.44%{opacity:1}40.56%{opacity:0}100%{opacity:0}}.d17{animation:d17 18s linear infinite}
+@keyframes d18{0%{opacity:0}42.22%{opacity:0}43.33%{opacity:1}43.33%{opacity:1}44.44%{opacity:0}100%{opacity:0}}.d18{animation:d18 18s linear infinite}
+@keyframes m19{0%,35%{opacity:0;transform:translate(0px,0px)}35.11%{opacity:1;transform:translate(0px,0px)}38.33%{opacity:1;transform:translate(0px,54px)}38.44%,100%{opacity:0;transform:translate(0px,54px)}}.m19{animation:m19 18s linear infinite}
+@keyframes m20{0%,38.89%{opacity:0;transform:translate(0px,0px)}39%{opacity:1;transform:translate(0px,0px)}42.22%{opacity:1;transform:translate(0px,54px)}42.33%,100%{opacity:0;transform:translate(0px,54px)}}.m20{animation:m20 18s linear infinite}
+@keyframes m21{0%,42.78%{opacity:0;transform:translate(0px,0px)}42.89%{opacity:1;transform:translate(0px,0px)}46.11%{opacity:1;transform:translate(0px,54px)}46.22%,100%{opacity:0;transform:translate(0px,54px)}}.m21{animation:m21 18s linear infinite}
+@keyframes d22{0%{opacity:0}46.11%{opacity:0}47.22%{opacity:1}49.44%{opacity:1}50.56%{opacity:0}100%{opacity:0}}.d22{animation:d22 18s linear infinite}
+@keyframes m23{0%,49.44%{opacity:0;transform:translate(0px,0px)}49.56%{opacity:1;transform:translate(0px,0px)}52.779999999999994%{opacity:1;transform:translate(0px,64px)}52.89%,100%{opacity:0;transform:translate(0px,64px)}}.m23{animation:m23 18s linear infinite}
+@keyframes d24{0%{opacity:0}52.779999999999994%{opacity:0}53.89%{opacity:1}55.56%{opacity:1}56.67%{opacity:0}100%{opacity:0}}.d24{animation:d24 18s linear infinite}
+@keyframes m25{0%,55%{opacity:0;transform:translate(0px,0px)}55.11%{opacity:1;transform:translate(0px,0px)}57.779999999999994%{opacity:1;transform:translate(81px,0px)}57.89%,100%{opacity:0;transform:translate(81px,0px)}}.m25{animation:m25 18s linear infinite}
+@keyframes d26{0%{opacity:0}57.779999999999994%{opacity:0}58.89%{opacity:1}61.11%{opacity:1}62.220000000000006%{opacity:0}100%{opacity:0}}.d26{animation:d26 18s linear infinite}
+@keyframes m27{0%,55.56%{opacity:0;transform:translate(0px,0px)}55.67%{opacity:1;transform:translate(0px,0px)}57.779999999999994%{opacity:1;transform:translate(0px,-64px)}57.89%,100%{opacity:0;transform:translate(0px,-64px)}}.m27{animation:m27 18s linear infinite}
+@keyframes m28{0%,57.779999999999994%{opacity:0;transform:translate(0px,0px)}57.89%{opacity:1;transform:translate(0px,0px)}60%{opacity:1;transform:translate(0px,-54px)}60.11%,100%{opacity:0;transform:translate(0px,-54px)}}.m28{animation:m28 18s linear infinite}
+@keyframes m29{0%,60%{opacity:0;transform:translate(0px,0px)}60.11%{opacity:1;transform:translate(0px,0px)}62.220000000000006%{opacity:1;transform:translate(0px,-54px)}62.33%,100%{opacity:0;transform:translate(0px,-54px)}}.m29{animation:m29 18s linear infinite}
+@keyframes m30{0%,62.220000000000006%{opacity:0;transform:translate(0px,0px)}62.33%{opacity:1;transform:translate(0px,0px)}64.44%{opacity:1;transform:translate(0px,-54px)}64.56%,100%{opacity:0;transform:translate(0px,-54px)}}.m30{animation:m30 18s linear infinite}
+@keyframes d31{0%{opacity:0}67.78%{opacity:0}68.89%{opacity:1}70%{opacity:1}71.11%{opacity:0}100%{opacity:0}}.d31{animation:d31 18s linear infinite}
+@keyframes m32{0%,70%{opacity:0;transform:translate(0px,0px)}70.11%{opacity:1;transform:translate(0px,0px)}73.89%{opacity:1;transform:translate(81px,0px)}74%,100%{opacity:0;transform:translate(81px,0px)}}.m32{animation:m32 18s linear infinite}
+@keyframes d33{0%{opacity:0}73.89%{opacity:0}75%{opacity:1}79.44%{opacity:1}80.56%{opacity:0}100%{opacity:0}}.d33{animation:d33 18s linear infinite}
+@keyframes m34{0%,79.44%{opacity:0;transform:translate(0px,0px)}79.56%{opacity:1;transform:translate(0px,0px)}83.33%{opacity:1;transform:translate(-81px,0px)}83.44%,100%{opacity:0;transform:translate(-81px,0px)}}.m34{animation:m34 18s linear infinite}
+@keyframes d35{0%{opacity:0}83.33%{opacity:0}84.44%{opacity:1}87.78%{opacity:1}88.89%{opacity:0}100%{opacity:0}}.d35{animation:d35 18s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.s0{opacity:0}.sr{opacity:1}}</style>
+<rect x="0" y="0" width="830" height="855" rx="0" class="pg"/>
+<text x="16" y="32" class="t" font-size="18" font-weight="600" textLength="494.8" lengthAdjust="spacingAndGlyphs">How it works: from Claude to the Mac’s own data, and back</text>
+<g class="s0 d0"><text x="16" y="56" class="q" font-size="13" textLength="265.5" lengthAdjust="spacingAndGlyphs">Story 1 of 3 · Reading: Claude searches mail</text></g>
+<g class="s1 d1"><text x="16" y="56" class="q" font-size="13" textLength="270.8" lengthAdjust="spacingAndGlyphs">Story 2 of 3 · Changing: a note goes to Trash</text></g>
+<g class="s2 d2"><text x="16" y="56" class="q" font-size="13" textLength="250.1" lengthAdjust="spacingAndGlyphs">Story 3 of 3 · Refused: no gateway secret</text></g>
+<g class="sr"><text x="16" y="56" class="q" font-size="13" textLength="335.5" lengthAdjust="spacingAndGlyphs">Three stories: reading, changing, and a refused request</text></g>
+<rect x="277" y="78" width="276" height="76" rx="8" class="bx"/>
+<text x="291" y="104" class="t" font-size="14" font-weight="600" textLength="47.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="291" y="122" class="q" font-size="13" textLength="223.1" lengthAdjust="spacingAndGlyphs">web, desktop or phone app; calls the</text>
+<text x="291" y="140" class="q" font-size="13" textLength="105.3" lengthAdjust="spacingAndGlyphs">connector’s tools</text>
+<rect x="277" y="208" width="276" height="94" rx="8" class="bx"/>
+<text x="291" y="234" class="t" font-size="14" font-weight="600" textLength="122.2" lengthAdjust="spacingAndGlyphs">Cloudflare Access</text>
+<text x="291" y="252" class="q" font-size="13" textLength="125.3" lengthAdjust="spacingAndGlyphs">signs the owner in at</text>
+<text x="291" y="270" class="q" font-size="13" textLength="220.4" lengthAdjust="spacingAndGlyphs">icloud.example.com/mcp and adds a</text>
+<text x="291" y="288" class="q" font-size="13" textLength="77.7" lengthAdjust="spacingAndGlyphs">signed token</text>
+<rect x="277" y="356" width="276" height="76" rx="8" class="bx"/>
+<text x="291" y="382" class="t" font-size="14" font-weight="600" textLength="173.2" lengthAdjust="spacingAndGlyphs">Reverse proxy on the Mac</text>
+<text x="291" y="400" class="q" font-size="13" textLength="174.5" lengthAdjust="spacingAndGlyphs">adds the gateway secret and</text>
+<text x="291" y="418" class="q" font-size="13" textLength="123.1" lengthAdjust="spacingAndGlyphs">forwards to 127.0.0.1</text>
+<rect x="277" y="486" width="276" height="175" rx="8" class="nw"/>
+<text x="291" y="512" class="t" font-size="14" font-weight="600" textLength="107.3" lengthAdjust="spacingAndGlyphs">iCloud MCP app</text>
+<text x="291" y="530" class="q" font-size="13" textLength="214.8" lengthAdjust="spacingAndGlyphs">checks, in order: path, Host, Origin,</text>
+<text x="291" y="548" class="q" font-size="13" textLength="199.4" lengthAdjust="spacingAndGlyphs">gateway secret, method, content</text>
+<text x="291" y="566" class="q" font-size="13" textLength="204.9" lengthAdjust="spacingAndGlyphs">type, the sign-in token’s audience</text>
+<text x="291" y="584" class="q" font-size="13" textLength="211.8" lengthAdjust="spacingAndGlyphs">and email; then runs one listed tool</text>
+<line x1="291" y1="596" x2="539" y2="596" class="bs" stroke-opacity="0.45"/>
+<text x="291" y="615" class="q" font-size="12" textLength="206.1" lengthAdjust="spacingAndGlyphs">a signed app in App Sandbox, run as</text>
+<text x="291" y="632" class="q" font-size="12" textLength="211.8" lengthAdjust="spacingAndGlyphs">the logged-in user; macOS asks once</text>
+<text x="291" y="649" class="q" font-size="12" textLength="111.5" lengthAdjust="spacingAndGlyphs">for each permission</text>
+<line x1="441" y1="154" x2="441" y2="207" class="ln" stroke-width="1.5"/><polyline points="437.6,200.9 441,207 444.4,200.9" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="389" y1="208" x2="389" y2="155" class="ln" stroke-width="1.5"/><polyline points="392.4,161.1 389,155 385.6,161.1" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="451" y="185" class="q" font-size="12" textLength="96.2" lengthAdjust="spacingAndGlyphs">tool call (HTTPS)</text>
+<text x="379" y="185" class="q" font-size="12" text-anchor="end" textLength="38.1" lengthAdjust="spacingAndGlyphs">results</text>
+<line x1="441" y1="302" x2="441" y2="355" class="ln" stroke-width="1.5"/><polyline points="437.6,348.9 441,355 444.4,348.9" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="389" y1="356" x2="389" y2="303" class="ln" stroke-width="1.5"/><polyline points="392.4,309.1 389,303 385.6,309.1" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="451" y="333" class="q" font-size="12" textLength="83.5" lengthAdjust="spacingAndGlyphs">+ signed token</text>
+<text x="379" y="333" class="q" font-size="12" text-anchor="end" textLength="38.1" lengthAdjust="spacingAndGlyphs">results</text>
+<line x1="441" y1="432" x2="441" y2="485" class="ln" stroke-width="1.5"/><polyline points="437.6,478.9 441,485 444.4,478.9" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="389" y1="486" x2="389" y2="433" class="ln" stroke-width="1.5"/><polyline points="392.4,439.1 389,433 385.6,439.1" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="451" y="463" class="q" font-size="12" textLength="96.8" lengthAdjust="spacingAndGlyphs">+ gateway secret</text>
+<text x="379" y="463" class="q" font-size="12" text-anchor="end" textLength="38.1" lengthAdjust="spacingAndGlyphs">results</text>
+<rect x="634" y="509" width="180" height="94" rx="8" class="nw"/>
+<text x="648" y="535" class="t" font-size="14" font-weight="600" textLength="60.2" lengthAdjust="spacingAndGlyphs">Audit log</text>
+<text x="648" y="553" class="q" font-size="13" textLength="135.1" lengthAdjust="spacingAndGlyphs">one line per change or</text>
+<text x="648" y="571" class="q" font-size="13" textLength="135.3" lengthAdjust="spacingAndGlyphs">send, append-only, no</text>
+<text x="648" y="589" class="q" font-size="13" textLength="51.3" lengthAdjust="spacingAndGlyphs">mail text</text>
+<rect x="16" y="509" width="180" height="94" rx="8" class="bx" stroke-dasharray="5 4"/>
+<text x="30" y="535" class="t" font-size="14" font-weight="600" textLength="115.4" lengthAdjust="spacingAndGlyphs">Another program</text>
+<text x="30" y="553" class="q" font-size="13" textLength="114.0" lengthAdjust="spacingAndGlyphs">on the Mac, calling</text>
+<text x="30" y="571" class="q" font-size="13" textLength="99.5" lengthAdjust="spacingAndGlyphs">127.0.0.1 without</text>
+<text x="30" y="589" class="q" font-size="13" textLength="56.7" lengthAdjust="spacingAndGlyphs">the proxy</text>
+<line x1="553" y1="556" x2="633" y2="556" class="ln" stroke-width="1.5"/><polyline points="626.9,559.4 633,556 626.9,552.6" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="593.5" y="534" class="q" font-size="12" text-anchor="middle" textLength="44.2" lengthAdjust="spacingAndGlyphs">one line</text>
+<text x="593.5" y="548" class="q" font-size="12" text-anchor="middle" textLength="63.7" lengthAdjust="spacingAndGlyphs">per change</text>
+<line x1="196" y1="546" x2="276" y2="546" class="ln" stroke-width="1.5" stroke-dasharray="5 4"/><polyline points="269.9,549.4 276,546 269.9,542.6" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="277" y1="570" x2="197" y2="570" class="fs" stroke-width="1.5" stroke-dasharray="5 4"/><polyline points="203.1,566.6 197,570 203.1,573.4" class="fs" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="236.5" y="524" class="q" font-size="12" text-anchor="middle" textLength="64.5" lengthAdjust="spacingAndGlyphs">no gateway</text>
+<text x="236.5" y="538" class="q" font-size="12" text-anchor="middle" textLength="35.5" lengthAdjust="spacingAndGlyphs">secret</text>
+<text x="236.5" y="588" class="f" font-size="13" font-weight="600" text-anchor="middle" textLength="25.6" lengthAdjust="spacingAndGlyphs">403</text>
+<rect x="16" y="725" width="798" height="114" rx="10" class="ct"/>
+<text x="30" y="753" class="t" font-size="14" font-weight="600" textLength="231.7" lengthAdjust="spacingAndGlyphs">Apple’s data and apps, on the Mac</text>
+<rect x="30" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="40" y="796" class="t" font-size="13" textLength="70.9" lengthAdjust="spacingAndGlyphs">Mail store +</text>
+<text x="40" y="814" class="t" font-size="13" textLength="51.1" lengthAdjust="spacingAndGlyphs">Mail app</text>
+<rect x="160" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="170" y="796" class="t" font-size="13" textLength="73.6" lengthAdjust="spacingAndGlyphs">Calendars &amp;</text>
+<text x="170" y="814" class="t" font-size="13" textLength="64.2" lengthAdjust="spacingAndGlyphs">Reminders</text>
+<rect x="290" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="300" y="796" class="t" font-size="13" textLength="54.7" lengthAdjust="spacingAndGlyphs">Contacts</text>
+<rect x="420" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="430" y="796" class="t" font-size="13" textLength="62.2" lengthAdjust="spacingAndGlyphs">Notes app</text>
+<rect x="550" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="560" y="796" class="t" font-size="13" textLength="73.6" lengthAdjust="spacingAndGlyphs">iCloud Drive</text>
+<text x="560" y="814" class="t" font-size="13" textLength="35.3" lengthAdjust="spacingAndGlyphs">folder</text>
+<rect x="680" y="771" width="120" height="54" rx="6" class="bx"/>
+<text x="690" y="796" class="t" font-size="13" textLength="61.0" lengthAdjust="spacingAndGlyphs">Messages</text>
+<text x="690" y="814" class="t" font-size="13" textLength="79.5" lengthAdjust="spacingAndGlyphs">history + app</text>
+<line x1="441" y1="661" x2="441" y2="724" class="ln" stroke-width="1.5"/><polyline points="437.6,717.9 441,724 444.4,717.9" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="389" y1="725" x2="389" y2="662" class="ln" stroke-width="1.5"/><polyline points="392.4,668.1 389,662 385.6,668.1" class="ln" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="451" y="689" class="q" font-size="12" textLength="173.4" lengthAdjust="spacingAndGlyphs">reads locally; changes through</text>
+<text x="451" y="705" class="q" font-size="12" textLength="166.5" lengthAdjust="spacingAndGlyphs">Apple’s apps and frameworks</text>
+<text x="379" y="697" class="q" font-size="12" text-anchor="end" textLength="38.1" lengthAdjust="spacingAndGlyphs">results</text>
+<g class="hl d3"><rect x="277" y="78" width="276" height="76" rx="8" class="bs" stroke-width="2.5"/></g>
+<g class="hl d4"><rect x="277" y="208" width="276" height="94" rx="8" class="bs" stroke-width="2.5"/></g>
+<g class="hl d5"><rect x="277" y="356" width="276" height="76" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="441" cy="154" r="5" class="mv dot m6"/>
+<circle cx="441" cy="302" r="5" class="mv dot m7"/>
+<circle cx="441" cy="432" r="5" class="mv dot m8"/>
+<g class="hl d9"><rect x="277" y="486" width="276" height="175" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="441" cy="661" r="5" class="mv dot m10"/>
+<g class="hl d11"><rect x="30" y="771" width="120" height="54" rx="6" class="bs" stroke-width="2.5"/></g>
+<circle cx="389" cy="725" r="5" class="mv dot m12"/>
+<circle cx="389" cy="486" r="5" class="mv dot m13"/>
+<circle cx="389" cy="356" r="5" class="mv dot m14"/>
+<circle cx="389" cy="208" r="5" class="mv dot m15"/>
+<g class="hl d16"><rect x="277" y="78" width="276" height="76" rx="8" class="bs" stroke-width="2.5"/></g>
+<g class="hl d17"><rect x="277" y="208" width="276" height="94" rx="8" class="bs" stroke-width="2.5"/></g>
+<g class="hl d18"><rect x="277" y="356" width="276" height="76" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="441" cy="154" r="5" class="mv dot m19"/>
+<circle cx="441" cy="302" r="5" class="mv dot m20"/>
+<circle cx="441" cy="432" r="5" class="mv dot m21"/>
+<g class="hl d22"><rect x="277" y="486" width="276" height="175" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="441" cy="661" r="5" class="mv dot m23"/>
+<g class="hl d24"><rect x="420" y="771" width="120" height="54" rx="6" class="bs" stroke-width="2.5"/></g>
+<circle cx="553" cy="556" r="5" class="mv dot m25"/>
+<g class="hl d26"><rect x="634" y="509" width="180" height="94" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="389" cy="725" r="5" class="mv dot m27"/>
+<circle cx="389" cy="486" r="5" class="mv dot m28"/>
+<circle cx="389" cy="356" r="5" class="mv dot m29"/>
+<circle cx="389" cy="208" r="5" class="mv dot m30"/>
+<g class="hl d31"><rect x="16" y="509" width="180" height="94" rx="8" class="bs" stroke-width="2.5"/></g>
+<circle cx="196" cy="546" r="5" class="mv dot m32"/>
+<g class="hl d33"><rect x="277" y="486" width="276" height="175" rx="8" class="fs" stroke-width="2.5"/></g>
+<circle cx="277" cy="570" r="5" class="mv fdot m34"/>
+<g class="hl d35"><rect x="16" y="509" width="180" height="94" rx="8" class="fs" stroke-width="2.5"/></g>
+<rect x="500.8" y="477" width="38.2" height="18" rx="9" class="tag"/><text x="519.9" y="490" class="b" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="761.8" y="500" width="38.2" height="18" rx="9" class="tag"/><text x="780.9" y="513" class="b" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</svg>

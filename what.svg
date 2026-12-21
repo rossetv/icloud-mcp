@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 782" width="830" height="782" role="img" aria-label="A Claude chat that searches mail, sends a reply and moves a dentist appointment through the iCloud MCP connector, beside the connector's list of tools, with two error cards below.">
+<style>
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.m{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.pg{fill:#ffffff}.bx{fill:#ffffff;stroke:#d1d9e0}.ct{fill:#f6f8fa;stroke:#d1d9e0}.nw{fill:#ddf4ff;stroke:#0969da}
+.tag{fill:#ffffff;stroke:#0969da}.t{fill:#1f2328}.q{fill:#59636e}.b{fill:#0969da}.f{fill:#cf222e}
+.ln{stroke:#6e7781;fill:none}.bs{stroke:#0969da;fill:none}.fs{stroke:#cf222e;fill:none}.fb{fill:#ffffff;stroke:#cf222e}
+.dot{fill:#0969da}.fdot{fill:#cf222e}.sep{stroke:#d1d9e0}
+@media (prefers-color-scheme:dark){
+.pg{fill:#0d1117}.bx{fill:#0d1117;stroke:#3d444d}.ct{fill:#151b23;stroke:#3d444d}.nw{fill:#121d2f;stroke:#4493f8}
+.tag{fill:#0d1117;stroke:#4493f8}.t{fill:#f0f6fc}.q{fill:#9198a1}.b{fill:#4493f8}.f{fill:#f85149}
+.ln{stroke:#7d8590}.bs{stroke:#4493f8}.fs{stroke:#f85149}.fb{fill:#0d1117;stroke:#f85149}
+.dot{fill:#4493f8}.fdot{fill:#f85149}.sep{stroke:#3d444d}}
+
+.sb,.sr,.hl{opacity:0}
+@keyframes d0{0%{opacity:1}54.44%{opacity:1}56.11%{opacity:0}100%{opacity:0}}.d0{animation:d0 18s linear infinite}
+@keyframes d1{0%{opacity:0}55.56%{opacity:0}57.220000000000006%{opacity:1}97.78%{opacity:1}99.44%{opacity:0}100%{opacity:0}}.d1{animation:d1 18s linear infinite}
+@keyframes a2{0%,2.7800000000000002%{opacity:0;transform:translateY(6px)}5.279999999999999%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a2{animation:a2 18s linear infinite}
+@keyframes a3{0%,11.11%{opacity:0;transform:translateY(6px)}13.61%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a3{animation:a3 18s linear infinite}
+@keyframes a4{0%,17.78%{opacity:0;transform:translateY(6px)}20.28%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a4{animation:a4 18s linear infinite}
+@keyframes a5{0%,25.56%{opacity:0;transform:translateY(6px)}28.060000000000002%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a5{animation:a5 18s linear infinite}
+@keyframes a6{0%,31.110000000000003%{opacity:0;transform:translateY(6px)}33.61%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a6{animation:a6 18s linear infinite}
+@keyframes a7{0%,37.78%{opacity:0;transform:translateY(6px)}40.28%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a7{animation:a7 18s linear infinite}
+@keyframes a8{0%,44.44%{opacity:0;transform:translateY(6px)}46.94%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a8{animation:a8 18s linear infinite}
+@keyframes a9{0%,56.67%{opacity:0;transform:translateY(6px)}59.17%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a9{animation:a9 18s linear infinite}
+@keyframes a10{0%,60%{opacity:0;transform:translateY(6px)}62.5%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a10{animation:a10 18s linear infinite}
+@keyframes a11{0%,68.89%{opacity:0;transform:translateY(6px)}71.39%,95.5%{opacity:1;transform:translateY(0)}99%,100%{opacity:0;transform:translateY(0)}}.a11{animation:a11 18s linear infinite}
+@keyframes d12{0%{opacity:0}11.11%{opacity:0}12.78%{opacity:1}35.56%{opacity:1}37.22%{opacity:0}68.89%{opacity:0}70.56%{opacity:1}81.11%{opacity:1}82.78%{opacity:0}100%{opacity:0}}.d12{animation:d12 18s linear infinite}
+@keyframes d13{0%{opacity:0}37.78%{opacity:0}39.44%{opacity:1}47.78%{opacity:1}49.44%{opacity:0}100%{opacity:0}}.d13{animation:d13 18s linear infinite}
+@keyframes d14{0%{opacity:0}60%{opacity:0}61.67%{opacity:1}67.78%{opacity:1}69.44%{opacity:0}100%{opacity:0}}.d14{animation:d14 18s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.sa{opacity:0}.sr{opacity:1}}</style>
+<rect x="0" y="0" width="830" height="782" rx="0" class="pg"/>
+<text x="16" y="32" class="t" font-size="18" font-weight="600" textLength="399.4" lengthAdjust="spacingAndGlyphs">Claude uses your iCloud through one connector</text>
+<g class="sa d0"><text x="16" y="56" class="q" font-size="13" textLength="329.3" lengthAdjust="spacingAndGlyphs">Playing: the usual case, one request and four tool calls</text></g>
+<g class="sb d1"><text x="16" y="56" class="q" font-size="13" textLength="424.7" lengthAdjust="spacingAndGlyphs">Playing: when something goes wrong, the tool says what to do instead</text></g>
+<g class="sr"><text x="16" y="56" class="q" font-size="13" textLength="460.2" lengthAdjust="spacingAndGlyphs">Two states: the usual case, then what happens when something goes wrong</text></g>
+<rect x="16" y="74" width="474" height="518" rx="10" class="bx"/>
+<line x1="16" y1="114" x2="490" y2="114" class="sep"/>
+<text x="32" y="99" class="t" font-size="14" font-weight="600" textLength="47.2" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="474" y="99" class="q" font-size="12" text-anchor="end" textLength="130.5" lengthAdjust="spacingAndGlyphs">connector: iCloud MCP</text>
+<g class="a2"><rect x="117.4" y="130" width="356.6" height="76" rx="12" class="ct"/><text x="129.4" y="153" class="t" font-size="14" textLength="264.3" lengthAdjust="spacingAndGlyphs">Any mail from Anna about the Q4 report?</text><text x="129.4" y="173" class="t" font-size="14" textLength="299.3" lengthAdjust="spacingAndGlyphs">Reply that I'll send it Friday, and move my 3pm</text><text x="129.4" y="193" class="t" font-size="14" textLength="128.4" lengthAdjust="spacingAndGlyphs">dentist to Thursday.</text></g>
+<g class="a3"><rect x="32" y="216" width="442" height="56" rx="8" class="nw"/><text x="44" y="241" class="b m" font-size="13" font-weight="600" textLength="86.1" lengthAdjust="spacingAndGlyphs">mail_search</text><text x="462" y="241" class="q" font-size="12" text-anchor="end" textLength="28.3" lengthAdjust="spacingAndGlyphs">done</text><text x="44" y="259" class="q" font-size="13" textLength="184.2" lengthAdjust="spacingAndGlyphs">2 messages from Anna Ribeiro</text></g>
+<g class="a4"><rect x="32" y="280" width="442" height="56" rx="8" class="nw"/><text x="44" y="305" class="b m" font-size="13" font-weight="600" textLength="125.2" lengthAdjust="spacingAndGlyphs">mail_draft_reply</text><text x="462" y="305" class="q" font-size="12" text-anchor="end" textLength="28.3" lengthAdjust="spacingAndGlyphs">done</text><text x="44" y="323" class="q" font-size="13" textLength="220.3" lengthAdjust="spacingAndGlyphs">draft ready, asks you before sending</text></g>
+<g class="a5"><rect x="363.1" y="344" width="110.9" height="36" rx="12" class="ct"/><text x="375.1" y="367" class="t" font-size="14" textLength="78.2" lengthAdjust="spacingAndGlyphs">Yes, send it.</text></g>
+<g class="a6"><rect x="32" y="390" width="442" height="56" rx="8" class="nw"/><text x="44" y="415" class="b m" font-size="13" font-weight="600" textLength="117.4" lengthAdjust="spacingAndGlyphs">mail_send_draft</text><text x="462" y="415" class="q" font-size="12" text-anchor="end" textLength="28.3" lengthAdjust="spacingAndGlyphs">done</text><text x="44" y="433" class="q" font-size="13" textLength="122.2" lengthAdjust="spacingAndGlyphs">sent to Anna Ribeiro</text></g>
+<g class="a7"><rect x="32" y="454" width="442" height="56" rx="8" class="nw"/><text x="44" y="479" class="b m" font-size="13" font-weight="600" textLength="164.4" lengthAdjust="spacingAndGlyphs">calendar_update_event</text><text x="462" y="479" class="q" font-size="12" text-anchor="end" textLength="28.3" lengthAdjust="spacingAndGlyphs">done</text><text x="44" y="497" class="q" font-size="13" textLength="167.5" lengthAdjust="spacingAndGlyphs">Dentist moved to Thu 15:00</text></g>
+<g class="a8"><text x="32" y="534" class="q" font-size="12" font-weight="600" textLength="41.2" lengthAdjust="spacingAndGlyphs">Claude</text><text x="32" y="556" class="t" font-size="14" textLength="377.3" lengthAdjust="spacingAndGlyphs">Done. Anna's reply is sent and the dentist is now Thursday</text><text x="32" y="576" class="t" font-size="14" textLength="49.4" lengthAdjust="spacingAndGlyphs">at 3pm.</text></g>
+<g class="a9"><text x="16" y="614" class="t" font-size="14" font-weight="600" textLength="196.2" lengthAdjust="spacingAndGlyphs">When something goes wrong</text><text x="16" y="634" class="q" font-size="13" textLength="322.7" lengthAdjust="spacingAndGlyphs">The tool says what happened and what to do instead.</text></g>
+<g class="a10"><rect x="16" y="646" width="474" height="56" rx="8" class="fb"/><text x="28" y="671" class="f m" font-size="13" font-weight="600" textLength="78.3" lengthAdjust="spacingAndGlyphs">drive_read</text><text x="478" y="671" class="f" font-size="12" text-anchor="end" textLength="27.6" lengthAdjust="spacingAndGlyphs">error</text><text x="28" y="689" class="q" font-size="13" textLength="403.7" lengthAdjust="spacingAndGlyphs">that file is not downloaded yet; it is being fetched, try again shortly</text></g>
+<g class="a11"><rect x="16" y="710" width="474" height="56" rx="8" class="fb"/><text x="28" y="735" class="f m" font-size="13" font-weight="600" textLength="70.4" lengthAdjust="spacingAndGlyphs">mail_move</text><text x="478" y="735" class="f" font-size="12" text-anchor="end" textLength="27.6" lengthAdjust="spacingAndGlyphs">error</text><text x="28" y="753" class="q" font-size="13" textLength="384.7" lengthAdjust="spacingAndGlyphs">mail_move does not file into the Trash; use mail_move_to_trash</text></g>
+<rect x="506" y="74" width="308" height="692" rx="10" class="nw"/>
+<rect x="761.8" y="65" width="38.2" height="18" rx="9" class="tag"/><text x="780.9" y="78" class="b" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<text x="518" y="104" class="t" font-size="14" font-weight="600" textLength="192.2" lengthAdjust="spacingAndGlyphs">iCloud MCP — the connector</text>
+<text x="518" y="124" class="q" font-size="12" textLength="242.4" lengthAdjust="spacingAndGlyphs">One connector in Claude; each area has its</text>
+<text x="518" y="141" class="q" font-size="12" textLength="125.5" lengthAdjust="spacingAndGlyphs">own short list of tools.</text>
+<rect x="518" y="154" width="284" height="70" rx="6" class="bx"/>
+<g class="hl d12"><rect x="518" y="154" width="284" height="70" rx="6" class="bs" stroke-width="2"/></g>
+<text x="530" y="177" class="t" font-size="13" font-weight="600" textLength="26.1" lengthAdjust="spacingAndGlyphs">Mail</text>
+<text x="530" y="194" class="q" font-size="13" textLength="152.2" lengthAdjust="spacingAndGlyphs">search, read, reply, send,</text>
+<text x="530" y="212" class="q" font-size="13" textLength="122.9" lengthAdjust="spacingAndGlyphs">move, move to trash</text>
+<rect x="518" y="242.3" width="284" height="52" rx="6" class="bx"/>
+<g class="hl d13"><rect x="518" y="242.3" width="284" height="52" rx="6" class="bs" stroke-width="2"/></g>
+<text x="530" y="265.3" class="t" font-size="13" font-weight="600" textLength="63.9" lengthAdjust="spacingAndGlyphs">Calendars</text>
+<text x="530" y="282.3" class="q" font-size="13" textLength="200.5" lengthAdjust="spacingAndGlyphs">find, create, update, delete event</text>
+<rect x="518" y="312.6" width="284" height="52" rx="6" class="bx"/>
+<text x="530" y="335.6" class="t" font-size="13" font-weight="600" textLength="67.5" lengthAdjust="spacingAndGlyphs">Reminders</text>
+<text x="530" y="352.6" class="q" font-size="13" textLength="227.2" lengthAdjust="spacingAndGlyphs">find, create, update, complete, delete</text>
+<rect x="518" y="382.9" width="284" height="52" rx="6" class="bx"/>
+<text x="530" y="405.9" class="t" font-size="13" font-weight="600" textLength="57.3" lengthAdjust="spacingAndGlyphs">Contacts</text>
+<text x="530" y="422.9" class="q" font-size="13" textLength="215.4" lengthAdjust="spacingAndGlyphs">search, read, create, update, delete</text>
+<rect x="518" y="453.1" width="284" height="70" rx="6" class="bx"/>
+<text x="530" y="476.1" class="t" font-size="13" font-weight="600" textLength="37.4" lengthAdjust="spacingAndGlyphs">Notes</text>
+<text x="530" y="493.1" class="q" font-size="13" textLength="107.0" lengthAdjust="spacingAndGlyphs">find, read, create,</text>
+<text x="530" y="511.1" class="q" font-size="13" textLength="134.8" lengthAdjust="spacingAndGlyphs">change, move to trash</text>
+<rect x="518" y="541.4" width="284" height="52" rx="6" class="bx"/>
+<g class="hl d14"><rect x="518" y="541.4" width="284" height="52" rx="6" class="bs" stroke-width="2"/></g>
+<text x="530" y="564.4" class="t" font-size="13" font-weight="600" textLength="76.9" lengthAdjust="spacingAndGlyphs">iCloud Drive</text>
+<text x="530" y="581.4" class="q" font-size="13" textLength="179.6" lengthAdjust="spacingAndGlyphs">list, read, write, move to trash</text>
+<rect x="518" y="611.7" width="284" height="52" rx="6" class="bx"/>
+<text x="530" y="634.7" class="t" font-size="13" font-weight="600" textLength="63.5" lengthAdjust="spacingAndGlyphs">Messages</text>
+<text x="530" y="651.7" class="q" font-size="13" textLength="111.9" lengthAdjust="spacingAndGlyphs">search, read, send</text>
+<text x="518" y="698" class="q" font-size="12" textLength="232.9" lengthAdjust="spacingAndGlyphs">Mail, notes and Drive files only ever go to</text>
+<text x="518" y="715" class="q" font-size="12" textLength="217.6" lengthAdjust="spacingAndGlyphs">Trash. Calendar events, reminders and</text>
+<text x="518" y="732" class="q" font-size="12" textLength="215.7" lengthAdjust="spacingAndGlyphs">contacts can be deleted for good, and</text>
+<text x="518" y="749" class="q" font-size="12" textLength="167.9" lengthAdjust="spacingAndGlyphs">Claude is told to confirm first.</text>
+</svg>
