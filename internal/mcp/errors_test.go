@@ -213,4 +213,3 @@ func TestATimedOutScriptCallMentionsThePermissionPrompt(t *testing.T) {
 		t.Errorf("a call that drives no app mentions permission: %q", got)
 	}
 }
-}
