@@ -3,11 +3,13 @@ package mailapp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
@@ -35,6 +37,7 @@ type call struct {
 }
 
 type fake struct {
+	mu    sync.Mutex
 	calls []call
 	ret   any
 	err   error
@@ -43,11 +46,26 @@ type fake struct {
 }
 
 func (f *fake) Call(_ context.Context, h string, args ...any) (any, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, call{h, args})
+	f.mu.Unlock()
 	if f.during != nil {
 		f.during(h)
 	}
 	return f.ret, f.err
+}
+
+// made returns the calls so far, leaving out the settle that cleanup makes in the background.
+func (f *fake) made() []call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []call
+	for _, c := range f.calls {
+		if c.handler != "settle" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 var hostile = []string{
@@ -80,7 +98,7 @@ func TestComposeSendsHostileTextOnlyAsArguments(t *testing.T) {
 	if err != nil || got.ID != 7 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	c := f.calls[0]
+	c := f.made()[0]
 	if c.handler != "composeMessage" || len(c.args) != 8 {
 		t.Fatalf("call %+v", c)
 	}
@@ -105,7 +123,7 @@ func TestComposeValidatesAddresses(t *testing.T) {
 		if _, err := New(f).Compose(context.Background(), d); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-		if len(f.calls) != 0 {
+		if len(f.made()) != 0 {
 			t.Errorf("%s: reached Mail", name)
 		}
 	}
@@ -121,7 +139,7 @@ func TestComposeDraftWithoutRecipientsIsAllowed(t *testing.T) {
 func TestComposePassesBareAddresses(t *testing.T) {
 	f := &fake{ret: row(1)}
 	_, _ = New(f).Compose(context.Background(), Draft{From: "Me <me@example.com>", To: []string{"Bob <bob@example.org>"}})
-	c := f.calls[0]
+	c := f.made()[0]
 	if c.args[0] != "me@example.com" || !reflect.DeepEqual(c.args[1], []string{"bob@example.org"}) {
 		t.Errorf("%+v", c.args)
 	}
@@ -137,7 +155,7 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true}); err != nil {
 		t.Fatal(err)
 	}
-	r, fw := f.calls[0], f.calls[1]
+	r, fw := f.made()[0], f.made()[1]
 	if r.handler != "replyTo" || r.args[0] != int64(42) || r.args[1] != hostile[0] || r.args[2] != hostile[1] || r.args[3] != true {
 		t.Errorf("reply %+v", r)
 	}
@@ -152,8 +170,8 @@ func TestReplyAndForwardArguments(t *testing.T) {
 
 func TestForwardSendNeedsRecipient(t *testing.T) {
 	f := &fake{ret: row(1)}
-	if _, err := New(f).Forward(context.Background(), Ref{ID: 1}, ForwardOpts{Send: true}); err == nil || len(f.calls) != 0 {
-		t.Errorf("err=%v calls=%d", err, len(f.calls))
+	if _, err := New(f).Forward(context.Background(), Ref{ID: 1}, ForwardOpts{Send: true}); err == nil || len(f.made()) != 0 {
+		t.Errorf("err=%v calls=%d", err, len(f.made()))
 	}
 }
 
@@ -201,7 +219,7 @@ func TestPermissionErrorPassesThrough(t *testing.T) {
 
 func TestMoveNeedsAMailbox(t *testing.T) {
 	f := &fake{}
-	if _, err := New(f).Move(context.Background(), Ref{ID: 1}, ""); !errors.Is(err, ErrNoMailbox) || len(f.calls) != 0 {
+	if _, err := New(f).Move(context.Background(), Ref{ID: 1}, ""); !errors.Is(err, ErrNoMailbox) || len(f.made()) != 0 {
 		t.Errorf("err=%v", err)
 	}
 }
@@ -269,9 +287,13 @@ func TestSendCutShortReportsAnUnknownOutcome(t *testing.T) {
 		if err := send(New(f), ctx); !errors.Is(err, ErrSendUnknown) {
 			t.Errorf("%s, context ended mid-call: %v", name, err)
 		}
+		busy := &fake{err: fmt.Errorf("%w: %w", osa.ErrNotStarted, context.DeadlineExceeded)}
+		if err := send(New(busy), context.Background()); !errors.Is(err, ErrNotSent) || errors.Is(err, ErrSendUnknown) {
+			t.Errorf("%s, Mail busy: %v", name, err)
+		}
 		f = &fake{}
-		if err := send(New(f), ctx); !errors.Is(err, context.Canceled) || len(f.calls) != 0 {
-			t.Errorf("%s, context ended before the call: %v, %d calls", name, err, len(f.calls))
+		if err := send(New(f), ctx); !errors.Is(err, context.Canceled) || len(f.made()) != 0 {
+			t.Errorf("%s, context ended before the call: %v, %d calls", name, err, len(f.made()))
 		}
 	}
 }

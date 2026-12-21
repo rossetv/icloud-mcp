@@ -100,6 +100,8 @@ var (
 	ErrNotErased  = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
 	ErrNoTrash    = errors.New("this account has no trash mailbox")
 	ErrNoMsgID    = errors.New("this message has no Message-ID, so it cannot be erased safely")
+	// ErrNotSent means the send never began, so nothing was sent.
+	ErrNotSent = errors.New("not sent: Mail was busy; try again")
 	// ErrSendUnknown means the call ended before Mail answered, after the send may have begun.
 	ErrSendUnknown = errors.New("outcome unknown: the mail may have been sent")
 )
@@ -127,13 +129,17 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 }
 
 // send makes a call that may send mail. A call cut short by its context or by
-// an Apple-event timeout may still have sent it, so that is not reported as a failure.
+// an Apple-event timeout may still have sent it, so that is not reported as a
+// failure; one that never started sent nothing.
 func (m *Mailer) send(ctx context.Context, handler string, args ...any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	v, err := m.call(ctx, handler, args...)
 	var oe *osa.Error
+	if errors.Is(err, osa.ErrNotStarted) {
+		return nil, ErrNotSent
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &oe) && oe.Kind == osa.KindTimeout {
 		return nil, ErrSendUnknown
