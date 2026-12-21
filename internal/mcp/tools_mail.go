@@ -111,8 +111,21 @@ func mailMapErr(err error) error {
 		return Problem("this account has no Archive mailbox")
 	case errors.Is(err, mailapp.ErrNotFound), errors.Is(err, mail.ErrNotFound):
 		return Problem("message not found: it may have been moved or deleted; search again")
+	case mailSafeTexts[err.Error()]:
+		return Problem(err.Error())
 	}
 	return err
+}
+
+// mailSafeTexts are errors of the mail packages whose text holds no mail content.
+var mailSafeTexts = map[string]bool{
+	"message is not downloaded":   true,
+	"no such attachment":          true,
+	"invalid cursor":              true,
+	"not a valid email address":   true,
+	"no recipient":                true,
+	"unreadable account list":     true,
+	"unreadable result from Mail": true,
 }
 
 func mailRef(id int64) (mailapp.Ref, error) {
@@ -313,6 +326,16 @@ func (m *mailTools) thread(ctx context.Context, in mailIdIn) (mailThreadOut, err
 	return mailThreadOut{Messages: mailSummaries(items)}, nil
 }
 
+// mailTargetIn names one message a destructive tool acts on.
+type mailTargetIn struct {
+	ID int64 `json:"id" jsonschema:"message id from a search"`
+}
+
+func (i mailTargetIn) AuditTargets() []string { return mailIds(i.ID) }
+
+func (i mailReplyIn) AuditTargets() []string   { return mailIds(i.ID) }
+func (i mailForwardIn) AuditTargets() []string { return mailIds(i.ID) }
+
 type mailOpenAttachmentIn struct {
 	ID    int64 `json:"id" jsonschema:"message id"`
 	Index int   `json:"index" jsonschema:"attachment index from mail_read"`
@@ -419,7 +442,7 @@ func (m *mailTools) stage(ctx context.Context, f mailFilesIn) (paths []string, c
 		room -= len(data)
 		p, done, err := mailapp.Stage(m.stageDir, name, data)
 		if err != nil {
-			return errors.New("could not prepare the attachment")
+			return Problem("could not prepare the attachment")
 		}
 		undo = append(undo, done)
 		paths = append(paths, p)
@@ -716,7 +739,7 @@ func (m *mailTools) sendForward(ctx context.Context, in mailForwardIn) (mailSent
 	return mailSent(a, n), nil
 }
 
-func (m *mailTools) sendDraft(ctx context.Context, in mailIdIn) (mailSentOut, error) {
+func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut, error) {
 	r, err := mailRef(in.ID)
 	if err != nil {
 		return mailSentOut{}, err
@@ -821,7 +844,7 @@ func (o mailRemovedOut) Audit() audit.Entry {
 	return audit.Entry{ItemIDs: mailIds(o.ID), Deleted: o.Deleted, Permanent: o.Permanent}
 }
 
-func (m *mailTools) delete(ctx context.Context, in mailIdIn) (mailRemovedOut, error) {
+func (m *mailTools) delete(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
 	r, err := mailRef(in.ID)
 	if err != nil {
 		return mailRemovedOut{}, err
@@ -834,7 +857,7 @@ func (m *mailTools) delete(ctx context.Context, in mailIdIn) (mailRemovedOut, er
 		Note: "moved to " + a.Mailbox + "; it can be moved back, and it has a new id there"}, nil
 }
 
-func (m *mailTools) erase(ctx context.Context, in mailIdIn) (mailRemovedOut, error) {
+func (m *mailTools) erase(ctx context.Context, in mailTargetIn) (mailRemovedOut, error) {
 	r, err := mailRef(in.ID)
 	if err != nil {
 		return mailRemovedOut{}, err

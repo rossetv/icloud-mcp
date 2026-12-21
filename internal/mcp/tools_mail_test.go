@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -514,7 +515,7 @@ func TestMailDeleteAndEraseErrorsAreSaidInPlainWords(t *testing.T) {
 		if !res.IsError || !strings.Contains(res.text(), want) {
 			t.Errorf("%v: got %q, want it to say %q", err, res.text(), want)
 		}
-		if e := r.lastAudit(t); e.Deleted || e.Outcome != audit.OutcomeRefused && e.Outcome != audit.OutcomeError {
+		if e := r.lastAudit(t); e.Deleted || !slices.Equal(e.ItemIDs, []string{"1"}) || e.Outcome != audit.OutcomeRefused && e.Outcome != audit.OutcomeError {
 			t.Errorf("%v: failed erase audited as %+v", err, e)
 		}
 	}
@@ -700,3 +701,47 @@ type mailPermErr string
 
 func (p mailPermErr) Error() string             { return "denied" }
 func (p mailPermErr) MissingPermission() string { return string(p) }
+
+type mailNoRunner struct{}
+
+func (mailNoRunner) Call(context.Context, string, ...any) (any, error) {
+	return nil, errors.New("the script must not run")
+}
+
+func TestMailPackageErrorsWithPlainTextReachClaudeAsTheyAre(t *testing.T) {
+	r := newMailRig(t)
+	r.store.err = errors.New("message is not downloaded")
+	if res := r.call(t, "mail_open_attachment", map[string]any{"id": 1, "index": 0}); res.text() != "message is not downloaded" {
+		t.Errorf("store: got %q", res.text())
+	}
+
+	app := mailapp.New(mailNoRunner{})
+	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(r.store, app, r.markers, r.stage)))
+	res := callTool(t, h, "mail_send_new", map[string]any{"to": []string{"not an address"}})
+	if !res.IsError || res.text() != "not a valid email address" {
+		t.Errorf("address: got %q", res.text())
+	}
+	res = callTool(t, h, "mail_send_new", map[string]any{"subject": "x"})
+	if !res.IsError || res.text() != "no recipient" {
+		t.Errorf("no recipient: got %q", res.text())
+	}
+}
+
+func TestMailFailedDestructiveCallsStillRecordTheirTarget(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
+	r.app.err = mailapp.ErrSendUnknown
+	for tool, args := range map[string]map[string]any{
+		"mail_send_draft":   {"id": 5},
+		"mail_send_reply":   {"id": 5, "body": "x"},
+		"mail_send_forward": {"id": 5, "to": []string{"a@example.org"}},
+		"mail_delete":       {"id": 5},
+	} {
+		if res := r.call(t, tool, args); !res.IsError {
+			t.Fatalf("%s: no error", tool)
+		}
+		if e := r.lastAudit(t); e.Tool != tool || !slices.Equal(e.ItemIDs, []string{"5"}) {
+			t.Errorf("%s: audit %+v", tool, e)
+		}
+	}
+}
