@@ -267,8 +267,16 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
 }
 
-func (c *Client) get(ctx context.Context, handler string, args ...any) (map[string]any, error) {
+func (c *Client) call(ctx context.Context, handler string, args ...any) (any, error) {
 	v, err := c.r.Call(ctx, handler, args...)
+	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, osa.ErrNotStarted) {
+		return nil, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Notes"}, err)
+	}
+	return v, err
+}
+
+func (c *Client) get(ctx context.Context, handler string, args ...any) (map[string]any, error) {
+	v, err := c.call(ctx, handler, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +288,7 @@ func (c *Client) get(ctx context.Context, handler string, args ...any) (map[stri
 }
 
 func (c *Client) list(ctx context.Context, handler string, args ...any) ([]map[string]any, error) {
-	v, err := c.r.Call(ctx, handler, args...)
+	v, err := c.call(ctx, handler, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/marker"
 	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
 
 // MessageStore is the Messages history as the message tools use it; *messages.Store is one.
@@ -267,7 +270,7 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 				return messageSentOut{}, Problem("the message is too long")
 			}
 			sent, err := snd.SendText(ctx, target(in.To, in.Chat), in.Text)
-			return toMessageSentOut(sent, ""), err
+			return toMessageSentOut(sent, ""), messagesTimeout(err)
 		})
 
 		Destructive(ts, Tool{
@@ -297,9 +300,17 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			} else {
 				cleanup()
 			}
-			return toMessageSentOut(sent, in.Name), err
+			return toMessageSentOut(sent, in.Name), messagesTimeout(err)
 		})
 	}
+}
+
+// messagesTimeout marks a send whose time ran out as one that waited for the Messages app.
+func messagesTimeout(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, osa.ErrNotStarted) {
+		return fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Messages"}, err)
+	}
+	return err
 }
 
 func target(to, chat string) messages.Target { return messages.Target{Handle: to, Chat: chat} }

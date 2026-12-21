@@ -109,6 +109,9 @@ var (
 )
 
 func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, error) {
+	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, osa.ErrNotStarted) {
+		return nil, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Mail"}, err)
+	}
 	v, err := m.run.Call(ctx, handler, args...)
 	var oe *osa.Error
 	if errors.As(err, &oe) && oe.Kind == osa.KindScript {

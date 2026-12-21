@@ -328,3 +328,16 @@ func TestFindWithoutTextRefusesMismatchedLists(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
+	late := func([]any) (any, error) { return nil, context.DeadlineExceeded }
+	c := New(&fake{reply: map[string]func([]any) (any, error){"listFolders": late, "readNote": late}})
+	_, list := c.Folders(context.Background())
+	_, get := c.Read(context.Background(), "n1")
+	for name, err := range map[string]error{"list": list, "get": get} {
+		var oe *osa.Error
+		if !errors.As(err, &oe) || oe.Kind != osa.KindTimeout || oe.App != "Notes" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

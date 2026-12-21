@@ -367,3 +367,16 @@ func TestMessagesSendFileRefusesBadFilesBeforeStaging(t *testing.T) {
 		t.Errorf("stage failure %+v", r)
 	}
 }
+
+func TestATimedOutSendMentionsThePermissionPrompt(t *testing.T) {
+	rig := newMessagesRig(t)
+	rig.sender.err = context.DeadlineExceeded
+	for tool, args := range map[string]map[string]any{
+		"messages_send_text": {"to": "a@example.com", "text": "hi"},
+		"messages_send_file": {"to": "a@example.com", "name": "a.txt", "base64": "YQ=="},
+	} {
+		if r := rig.call(tool, args); !r.IsError || !strings.Contains(r.text(), "waiting for permission on the Mac") {
+			t.Errorf("%s: got %q", tool, r.text())
+		}
+	}
+}

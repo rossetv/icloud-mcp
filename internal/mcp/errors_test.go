@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -198,4 +200,17 @@ func TestAMissingScriptItemReachesClaudeAsNotFound(t *testing.T) {
 			t.Errorf("%d: got %q", num, got)
 		}
 	}
+
+func TestATimedOutScriptCallMentionsThePermissionPrompt(t *testing.T) {
+	err := errors.Join(context.DeadlineExceeded, fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Notes"}, context.DeadlineExceeded))
+	for _, changes := range []bool{false, true} {
+		got := message(err, changes)
+		if !strings.Contains(got, "waiting for permission on the Mac") || changes != strings.Contains(got, "check whether it was done") {
+			t.Errorf("changes=%v: got %q", changes, got)
+		}
+	}
+	if got := message(context.DeadlineExceeded, false); strings.Contains(got, "permission") {
+		t.Errorf("a call that drives no app mentions permission: %q", got)
+	}
+}
 }

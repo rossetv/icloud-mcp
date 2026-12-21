@@ -90,9 +90,13 @@ func message(err error, changes bool) string {
 	switch {
 	case errors.Is(err, osa.ErrNotStarted):
 		return "nothing was done; try again"
-	case (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &oe) && oe.Kind == osa.KindTimeout) && changes:
+	case errors.As(err, &oe) && oe.Kind == osa.KindTimeout && changes:
+		return "timed out; macOS may be waiting for permission on the Mac; check whether it was done before trying again"
+	case errors.As(err, &oe) && oe.Kind == osa.KindTimeout:
+		return "timed out; macOS may be waiting for permission on the Mac; try again"
+	case errors.Is(err, context.DeadlineExceeded) && changes:
 		return "timed out; check whether it was done before trying again"
-	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &oe) && oe.Kind == osa.KindTimeout:
+	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out; try again"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
