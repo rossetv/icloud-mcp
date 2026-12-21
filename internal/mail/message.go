@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -19,6 +20,9 @@ const (
 	markerName  = "mail"
 	maxThread   = 50
 	newSinceAge = 24 * time.Hour
+	// newSinceSkew lets a message that arrived a little before the marker's
+	// message, but got a higher row id, still count as new.
+	newSinceSkew = time.Hour
 )
 
 // AttachmentInfo describes one attachment of a message.
@@ -346,7 +350,11 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	if err != nil {
 		return nil, mime.Part{}, ErrNotDownloaded
 	}
-	msg, err := parseEMLX(path)
+	raw, err := readEMLX(path)
+	if err != nil {
+		return nil, mime.Part{}, err
+	}
+	msg, err := mime.Parse(bytes.NewReader(raw), mime.Limits{})
 	if err != nil {
 		return nil, mime.Part{}, err
 	}
@@ -363,10 +371,6 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 		}
 	}
 	if data == nil {
-		raw, err := readEMLX(path)
-		if err != nil {
-			return nil, mime.Part{}, err
-		}
 		data, _, err = mime.Attachment(raw, part.Index, mime.Limits{})
 		if errors.Is(err, mime.ErrMissing) {
 			data = nil
@@ -435,6 +439,11 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 	var after, since int64
 	if ok {
 		after = pos.ID
+		// Mail gives a moved message a new row id but keeps its date, so an old
+		// message that was only moved is not new.
+		if !pos.Time.IsZero() {
+			since = pos.Time.Add(-newSinceSkew).Unix()
+		}
 	} else {
 		since = s.now().Add(-newSinceAge).Unix()
 	}
