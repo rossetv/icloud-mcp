@@ -1,0 +1,19 @@
+From: =?UTF-8?Q?Ren=C3=A9e_Example?= <renee@example.com>
+To: Bob <bob@example.org>, carol@example.org
+Subject: =?ISO-8859-1?Q?Caf=E9_menu?=
+Date: Mon, 14 Dec 2026 09:30:00 +0000
+Message-ID: <a1@example.com>
+In-Reply-To: <z0@example.org>
+References: <z0@example.org> <z1@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+Hello plain world
+--alt
+Content-Type: text/html; charset=utf-8
+
+<p>Hello <b>html</b> world</p>
+--alt--

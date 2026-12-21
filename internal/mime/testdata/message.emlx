@@ -1,0 +1,11 @@
+183
+From: Eve <eve@example.com>
+To: you@example.org
+Subject: Lunch?
+Date: Tue, 15 Dec 2026 12:00:00 +0000
+Content-Type: text/plain; charset=utf-8
+
+Shall we meet at noon?
+Bring the notes.
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>flags</key><integer>8590195713</integer></dict></plist>

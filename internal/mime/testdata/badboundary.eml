@@ -1,0 +1,5 @@
+From: x@example.com
+Subject: bad boundary
+Content-Type: multipart/mixed; boundary="nope"
+
+Just some text with no boundary lines.

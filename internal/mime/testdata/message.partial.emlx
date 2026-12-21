@@ -1,0 +1,17 @@
+279
+From: Eve <eve@example.com>
+Subject: With file
+Content-Type: multipart/mixed; boundary="p"
+
+--p
+Content-Type: text/plain
+
+See the file.
+--p
+Content-Type: application/pdf; name="doc.pdf"
+Content-Disposition: attachment; filename="doc.pdf"
+Content-Transfer-Encoding: base64
+
+--p--
+<?xml version="1.0"?>
+<plist version="1.0"><dict/></plist>
