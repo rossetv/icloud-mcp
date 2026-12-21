@@ -374,6 +374,9 @@ called "^launchctl kickstart -k gui/4242/$label\$" || fail "rotate-audit: servic
 new_flag="$(grep -nE "^chflags -h sappnd $log_dir/audit\\.log\$" "$T/calls" | tail -1 | cut -d: -f1)"
 kick_at="$(grep -nE '^launchctl kickstart' "$T/calls" | tail -1 | cut -d: -f1)"
 [ -n "$new_flag" ] && [ "$new_flag" -lt "$kick_at" ] || fail "rotate-audit: service restarted before the new log was append-only"
+chown_at="$(grep -nE "^chown root:wheel $log_dir/audit\\.log\$" "$T/calls" | head -1 | cut -d: -f1)"
+clear_at="$(grep -nE "^chflags -h nosappnd $log_dir/audit\\.log\$" "$T/calls" | head -1 | cut -d: -f1)"
+[ -n "$chown_at" ] && [ -n "$clear_at" ] && [ "$chown_at" -lt "$clear_at" ] || fail "rotate-audit: log not root's before its append-only flag is cleared"
 fresh
 mkdir -p "$log_dir" "$T/target"
 echo keep >"$T/target/file"

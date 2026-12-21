@@ -205,12 +205,15 @@ rotate_audit() {
 	[ -z "$version$sha256$identity$keychain" ] || usage
 	check_label
 	resolve_user
-	need_root chflags launchctl
+	need_root chown chflags launchctl
 	root_only_dir "$log_dir"
 	[ -f "$audit" ] && [ ! -L "$audit" ] || die "$audit is not a file"
 	local old
 	old="$log_dir/audit-$(date -u +%Y%m%dT%H%M%SZ).log"
 	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
+	# The service user owns the live log, so it must not own the file once the flag is off.
+	chown root:wheel "$audit"
+	chmod 0600 "$audit"
 	chflags -h nosappnd "$audit"
 	mv "$audit" "$old"
 	chflags -h sappnd "$old"
