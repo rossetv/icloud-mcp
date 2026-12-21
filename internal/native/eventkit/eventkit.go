@@ -117,7 +117,7 @@ func (s *Store) Status() (events, reminders AuthStatus) {
 }
 
 // RequestAccess asks macOS for full access to calendars and reminders. It can
-// show a permission prompt, so only the request-access mode calls it.
+// show a permission prompt, so only serve calls it, at start, for undecided access.
 func (s *Store) RequestAccess(ctx context.Context) error {
 	var granted struct{ Events, Reminders bool }
 	if err := s.call(ctx, "requestAccess", nil, &granted); err != nil {
