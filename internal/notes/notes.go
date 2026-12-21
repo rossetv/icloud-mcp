@@ -1,0 +1,292 @@
+// Package notes reads and changes Apple Notes through the Notes app's scripting.
+package notes
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"html"
+	"strings"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/mime"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+)
+
+//go:embed scripts/notes.applescript
+var source string
+
+// Source is the embedded script, for the caller to compile once with osa.Compile("Notes", Source).
+func Source() string { return source }
+
+// Runner runs a handler of the compiled script; *osa.Script satisfies it.
+type Runner interface {
+	Call(ctx context.Context, handler string, args ...any) (any, error)
+}
+
+var _ Runner = (*osa.Script)(nil)
+
+const (
+	defaultLimit = 20
+	snippetLen   = 200
+	bodyBudget   = 20 * time.Second
+	maxTextLen   = 200_000
+)
+
+var (
+	ErrLocked = errors.New("This note is locked; it can't be read.") //nolint:staticcheck // shown to the user as a sentence
+	errRich   = errors.New("this note has attachments, checklists, tables or drawings that a change would lose")
+	errShape  = errors.New("unexpected answer from Notes")
+)
+
+// Client talks to Notes through a Runner.
+type Client struct{ r Runner }
+
+// New returns a Client over r.
+func New(r Runner) *Client { return &Client{r: r} }
+
+type Folder struct {
+	ID, Name, Account string
+	Notes             int
+}
+
+type Note struct {
+	ID, Name, Folder string
+	Modified         time.Time
+	Locked           bool
+	Snippet          string
+}
+
+// Found is the result of Find; Partial means the body search did not finish.
+type Found struct {
+	Notes   []Note
+	Partial bool
+}
+
+type Content struct {
+	Note
+	Text        string
+	Attachments []string
+}
+
+// Deleted names the note that went to Recently Deleted; Folder is empty for a locked note.
+type Deleted struct{ Name, Folder string }
+
+func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
+	rows, err := c.list(ctx, "listFolders")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Folder, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, Folder{ID: str(m, "fid"), Name: str(m, "fname"), Account: str(m, "acct"), Notes: int(num(m, "total"))})
+	}
+	return out, nil
+}
+
+// Find matches note names first, then bodies within a time budget.
+func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Found, error) {
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	rows, err := c.list(ctx, "findByName", text, folderID, limit)
+	if err != nil {
+		return Found{}, err
+	}
+	res := Found{Notes: toNotes(rows)}
+	if len(res.Notes) >= limit {
+		return res, nil
+	}
+	bctx, cancel := context.WithTimeout(ctx, bodyBudget)
+	defer cancel()
+	rows, err = c.list(bctx, "findByBody", text, folderID, limit)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		res.Partial = true
+	case err != nil:
+		return Found{}, err
+	default:
+		seen := map[string]bool{}
+		for _, n := range res.Notes {
+			seen[n.ID] = true
+		}
+		for _, n := range toNotes(rows) {
+			if !seen[n.ID] && len(res.Notes) < limit {
+				res.Notes = append(res.Notes, n)
+			}
+		}
+		res.Partial = len(rows) >= limit
+	}
+	return res, nil
+}
+
+func (c *Client) Read(ctx context.Context, id string) (Content, error) {
+	m, err := c.get(ctx, "readNote", id)
+	if err != nil {
+		return Content{}, err
+	}
+	if boolean(m, "islocked") {
+		return Content{}, ErrLocked
+	}
+	n := toNote(m)
+	return Content{Note: n, Text: mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), Attachments: strs(m, "files")}, nil
+}
+
+// Create makes a note whose first line is title and whose body is plain text.
+func (c *Client) Create(ctx context.Context, folderID, title, body string) (Note, error) {
+	m, err := c.get(ctx, "createNote", folderID, textToHTML(title, body))
+	if err != nil {
+		return Note{}, err
+	}
+	return toNote(m), nil
+}
+
+// Update rewrites a note's title and/or body; a nil argument keeps that part.
+func (c *Client) Update(ctx context.Context, id string, title, body *string) (Note, error) {
+	m, err := c.get(ctx, "readNote", id)
+	if err != nil {
+		return Note{}, err
+	}
+	if boolean(m, "islocked") {
+		return Note{}, ErrLocked
+	}
+	if isRich(str(m, "body"), len(strs(m, "files"))) {
+		return Note{}, errRich
+	}
+	curTitle, curBody, _ := strings.Cut(mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), "\n")
+	if title == nil {
+		title = &curTitle
+	}
+	if body == nil {
+		curBody = strings.TrimLeft(curBody, "\n")
+		body = &curBody
+	}
+	m, err = c.get(ctx, "updateNote", id, textToHTML(*title, *body))
+	if err != nil {
+		return Note{}, err
+	}
+	return toNote(m), nil
+}
+
+func (c *Client) Delete(ctx context.Context, id string) (Deleted, error) {
+	m, err := c.get(ctx, "deleteNote", id)
+	if err != nil {
+		return Deleted{}, err
+	}
+	return Deleted{Name: str(m, "nname"), Folder: str(m, "fname")}, nil
+}
+
+var richMarkers = []string{"<object", "<img", "<table", "<canvas", "data-checked", "checklist"}
+
+func isRich(htmlBody string, attachments int) bool {
+	if attachments > 0 {
+		return true
+	}
+	l := strings.ToLower(htmlBody)
+	for _, m := range richMarkers {
+		if strings.Contains(l, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// textToHTML escapes plain text: the title becomes a heading, blank lines split paragraphs.
+func textToHTML(title, body string) string {
+	var b strings.Builder
+	b.WriteString("<div><h1>" + html.EscapeString(oneLine(title)) + "</h1></div>")
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	for _, p := range strings.Split(strings.TrimSpace(body), "\n\n") {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		lines := strings.Split(strings.Trim(p, "\n"), "\n")
+		for i, l := range lines {
+			lines[i] = html.EscapeString(l)
+		}
+		b.WriteString("<div>" + strings.Join(lines, "<br>") + "</div>")
+	}
+	return b.String()
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
+}
+
+func (c *Client) get(ctx context.Context, handler string, args ...any) (map[string]any, error) {
+	v, err := c.r.Call(ctx, handler, args...)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", handler, errShape)
+	}
+	return m, nil
+}
+
+func (c *Client) list(ctx context.Context, handler string, args ...any) ([]map[string]any, error) {
+	v, err := c.r.Call(ctx, handler, args...)
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, nil
+	}
+	l, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", handler, errShape)
+	}
+	out := make([]map[string]any, 0, len(l))
+	for _, e := range l {
+		m, ok := e.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: %w", handler, errShape)
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func toNotes(rows []map[string]any) []Note {
+	out := make([]Note, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, toNote(m))
+	}
+	return out
+}
+
+func toNote(m map[string]any) Note {
+	n := Note{ID: str(m, "nid"), Name: str(m, "nname"), Folder: str(m, "fname"), Locked: boolean(m, "islocked")}
+	n.Modified, _ = m["mtime"].(time.Time)
+	if !n.Locked {
+		n.Snippet = snippet(str(m, "snippet"))
+	}
+	return n
+}
+
+func snippet(s string) string {
+	r := []rune(s)
+	if len(r) > snippetLen {
+		r = r[:snippetLen]
+	}
+	return string(r)
+}
+
+func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func boolean(m map[string]any, k string) bool { b, _ := m[k].(bool); return b }
+
+func num(m map[string]any, k string) int64 { n, _ := m[k].(int64); return n }
+
+func strs(m map[string]any, k string) []string {
+	l, _ := m[k].([]any)
+	var out []string
+	for _, e := range l {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}

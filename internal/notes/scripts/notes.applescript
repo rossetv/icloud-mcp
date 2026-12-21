@@ -1,0 +1,111 @@
+on listFolders()
+	with timeout of 60 seconds
+		tell application "Notes"
+			set out to {}
+			repeat with f in folders
+				set end of out to {fid:(id of f), fname:(name of f), acct:(name of (container of f)), total:(count of notes of f)}
+			end repeat
+			return out
+		end tell
+	end timeout
+end listFolders
+
+on describeNote(n)
+	tell application "Notes"
+		set locked to password protected of n
+		set snip to ""
+		if not locked then
+			set p to plaintext of n
+			if (count of p) > 200 then set p to text 1 thru 200 of p
+			set snip to p
+		end if
+		return {nid:(id of n), nname:(name of n), fname:(name of (container of n)), mtime:(modification date of n), islocked:locked, snippet:snip}
+	end tell
+end describeNote
+
+on findByName(q, folderID, cap)
+	with timeout of 120 seconds
+		tell application "Notes"
+			if folderID is "" then
+				set hits to notes whose name contains q
+			else
+				set hits to notes of (first folder whose id is folderID) whose name contains q
+			end if
+			set out to {}
+			repeat with n in hits
+				if (count of out) ≥ cap then exit repeat
+				set end of out to my describeNote(n)
+			end repeat
+			return out
+		end tell
+	end timeout
+end findByName
+
+on findByBody(q, folderID, cap)
+	with timeout of 120 seconds
+		tell application "Notes"
+			if folderID is "" then
+				set hits to notes whose plaintext contains q
+			else
+				set hits to notes of (first folder whose id is folderID) whose plaintext contains q
+			end if
+			set out to {}
+			repeat with n in hits
+				if (count of out) ≥ cap then exit repeat
+				set end of out to my describeNote(n)
+			end repeat
+			return out
+		end tell
+	end timeout
+end findByBody
+
+on readNote(nid)
+	with timeout of 60 seconds
+		tell application "Notes"
+			set n to first note whose id is nid
+			set locked to password protected of n
+			set html to ""
+			set names to {}
+			if not locked then
+				set html to body of n
+				repeat with a in attachments of n
+					set end of names to (name of a)
+				end repeat
+			end if
+			return {nid:(id of n), nname:(name of n), fname:(name of (container of n)), mtime:(modification date of n), islocked:locked, body:html, files:names}
+		end tell
+	end timeout
+end readNote
+
+on createNote(folderID, html)
+	with timeout of 60 seconds
+		tell application "Notes"
+			set n to make new note at (first folder whose id is folderID) with properties {body:html}
+			return {nid:(id of n), nname:(name of n), fname:(name of (container of n))}
+		end tell
+	end timeout
+end createNote
+
+on updateNote(nid, html)
+	with timeout of 60 seconds
+		tell application "Notes"
+			set n to first note whose id is nid
+			set body of n to html
+			return {nid:(id of n), nname:(name of n), fname:(name of (container of n))}
+		end tell
+	end timeout
+end updateNote
+
+on deleteNote(nid)
+	with timeout of 60 seconds
+		tell application "Notes"
+			set n to first note whose id is nid
+			set locked to password protected of n
+			set theName to name of n
+			set theFolder to ""
+			if not locked then set theFolder to name of (container of n)
+			delete n
+			return {nname:theName, fname:theFolder}
+		end tell
+	end timeout
+end deleteNote
