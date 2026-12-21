@@ -278,25 +278,26 @@ on finish(m, pSend)
 			if not (send m) then error "send failed" number 9004
 			return {0, subj, "", ""}
 		end if
+		set known to id of (messages of drafts mailbox whose subject is subj)
 		save m
 	end tell
-	return my savedDraft(subj)
+	return my savedDraft(subj, known)
 end finish
 
-on savedDraft(pSubject)
-	tell application "Mail"
-		delay 1
-		set best to missing value
-		set bestId to 0
-		repeat with x in (messages of drafts mailbox whose subject is pSubject)
-			if (id of x) > bestId then
-				set bestId to id of x
-				set best to contents of x
-			end if
-		end repeat
-	end tell
-	if best is missing value then return {0, pSubject, "", ""}
-	return my describe(best)
+-- The saved draft is the one new id with its subject; with none or several, its id is unknown.
+on savedDraft(pSubject, pKnown)
+	repeat 20 times
+		delay 0.5
+		set fresh to {}
+		tell application "Mail"
+			repeat with x in (messages of drafts mailbox whose subject is pSubject)
+				if pKnown does not contain (id of x) then set end of fresh to (contents of x)
+			end repeat
+		end tell
+		if (count of fresh) is 1 then return my describe(item 1 of fresh)
+		if (count of fresh) > 1 then exit repeat
+	end repeat
+	return {0, pSubject, "", ""}
 end savedDraft
 
 on saveAttachments(m, pDir)
