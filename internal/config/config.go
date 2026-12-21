@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -96,17 +94,9 @@ func Load(path string) (Config, error) {
 }
 
 func load(path string, fc fileCheck) (Config, error) {
-	if err := fc.check(path, configForbidden); err != nil {
-		return Config{}, fmt.Errorf("config file: %w", err)
-	}
-	f, err := os.Open(path)
+	data, err := fc.readChecked(path, configForbidden, maxConfigBytes)
 	if err != nil {
-		return Config{}, errors.New("config file: cannot be read")
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
-	if err != nil || len(data) > maxConfigBytes {
-		return Config{}, errors.New("config file: cannot be read or is too large")
+		return Config{}, fmt.Errorf("config file: %w", err)
 	}
 
 	var cfg Config

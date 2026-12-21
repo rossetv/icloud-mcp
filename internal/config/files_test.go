@@ -22,33 +22,23 @@ func (f fakeInfo) ModTime() time.Time { return time.Time{} }
 func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
 func (f fakeInfo) Sys() any           { return &syscall.Stat_t{Uid: f.uid} }
 
-func fakeCheck(lstat, stat fakeInfo) fileCheck {
-	return fileCheck{
-		lstat: func(string) (fs.FileInfo, error) { return lstat, nil },
-		stat:  func(string) (fs.FileInfo, error) { return stat, nil },
-		uid:   501,
-	}
-}
-
 func TestFileCheckSecret(t *testing.T) {
 	cases := []struct {
-		name  string
-		lstat fakeInfo
-		stat  fakeInfo
-		want  string // empty means accepted
+		name string
+		info fakeInfo
+		want string // empty means accepted
 	}{
-		{"owner 0600", fakeInfo{0o600, 501}, fakeInfo{0o600, 501}, ""},
-		{"root 0640", fakeInfo{0o640, 0}, fakeInfo{0o640, 0}, ""},
-		{"symlink", fakeInfo{fs.ModeSymlink | 0o777, 501}, fakeInfo{0o600, 501}, "symbolic link"},
-		{"directory", fakeInfo{fs.ModeDir | 0o700, 501}, fakeInfo{fs.ModeDir | 0o700, 501}, "regular"},
-		{"other user", fakeInfo{0o600, 502}, fakeInfo{0o600, 502}, "owned by"},
-		{"group write", fakeInfo{0o620, 501}, fakeInfo{0o620, 501}, "too open"},
-		{"other read", fakeInfo{0o604, 501}, fakeInfo{0o604, 501}, "too open"},
-		{"other write", fakeInfo{0o602, 501}, fakeInfo{0o602, 501}, "too open"},
+		{"owner 0600", fakeInfo{0o600, 501}, ""},
+		{"root 0640", fakeInfo{0o640, 0}, ""},
+		{"directory", fakeInfo{fs.ModeDir | 0o700, 501}, "regular"},
+		{"other user", fakeInfo{0o600, 502}, "owned by"},
+		{"group write", fakeInfo{0o620, 501}, "too open"},
+		{"other read", fakeInfo{0o604, 501}, "too open"},
+		{"other write", fakeInfo{0o602, 501}, "too open"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := fakeCheck(tc.lstat, tc.stat).check("/x", secretForbidden)
+			err := fileCheck{uid: 501}.checkInfo(tc.info, secretForbidden)
 			if tc.want == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -60,13 +50,12 @@ func TestFileCheckSecret(t *testing.T) {
 }
 
 func TestFileCheckConfigAllowsGroupReadButNotWrite(t *testing.T) {
-	ok := fakeInfo{0o644, 501}
-	if err := fakeCheck(ok, ok).check("/x", configForbidden); err != nil {
+	c := fileCheck{uid: 501}
+	if err := c.checkInfo(fakeInfo{0o644, 501}, configForbidden); err != nil {
 		t.Fatalf("0644 refused: %v", err)
 	}
 	for _, m := range []fs.FileMode{0o664, 0o646} {
-		i := fakeInfo{m, 501}
-		if err := fakeCheck(i, i).check("/x", configForbidden); err == nil {
+		if err := c.checkInfo(fakeInfo{m, 501}, configForbidden); err == nil {
 			t.Fatalf("mode %o accepted", m)
 		}
 	}
@@ -74,7 +63,7 @@ func TestFileCheckConfigAllowsGroupReadButNotWrite(t *testing.T) {
 
 func TestFileCheckMissingFile(t *testing.T) {
 	c := realFileCheck()
-	if err := c.check(filepath.Join(t.TempDir(), "nope"), secretForbidden); err == nil {
+	if _, err := c.readChecked(filepath.Join(t.TempDir(), "nope"), secretForbidden, 10); err == nil {
 		t.Fatal("missing file accepted")
 	}
 }
@@ -89,12 +78,12 @@ func TestFileCheckRealSymlinkRefused(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := realFileCheck().check(link, secretForbidden); err == nil {
+	if _, err := realFileCheck().readChecked(link, secretForbidden, 10); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatal("symlink accepted")
 	}
 }
 
-func TestReadSecretTrimsOneNewlineAndChecksLength(t *testing.T) {
+func TestReadSecretTrimsOneLineEndingAndChecksLength(t *testing.T) {
 	dir := t.TempDir()
 	write := func(content string) string {
 		p := filepath.Join(dir, "s")
@@ -104,11 +93,28 @@ func TestReadSecretTrimsOneNewlineAndChecksLength(t *testing.T) {
 		return p
 	}
 	long := strings.Repeat("a", 32)
-	s, err := realFileCheck().readSecret(write(long+"\n\n"), 32)
-	if err != nil || s.Reveal() != long+"\n" {
-		t.Fatalf("got %q, %v; want exactly one newline trimmed", s.Reveal(), err)
+	for _, tc := range []struct{ in, want string }{
+		{long + "\n\n", long + "\n"},
+		{long + "\r\n", long},
+		{long + "\n", long},
+		{long + " \t\n", long + " \t"},
+	} {
+		s, err := realFileCheck().readSecret(write(tc.in), 32)
+		if err != nil || s.Reveal() != tc.want {
+			t.Fatalf("%q: got %q, %v; want %q", tc.in, s.Reveal(), err, tc.want)
+		}
 	}
-	if _, err := realFileCheck().readSecret(write(long[:31]+"\n"), 32); err == nil {
+	if _, err := realFileCheck().readSecret(write(long[:31]+"\r\n"), 32); err == nil {
 		t.Fatal("short secret accepted")
+	}
+}
+
+func TestReadCheckedRefusesTooLarge(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "big")
+	if err := os.WriteFile(p, []byte(strings.Repeat("a", maxSecretBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realFileCheck().readSecret(p, 1); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("got %v, want too large", err)
 	}
 }
