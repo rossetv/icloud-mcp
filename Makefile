@@ -1,4 +1,4 @@
-.PHONY: check secrets test build hooks
+.PHONY: check secrets test build bundle hooks
 
 # Everything the CI jobs run: secrets, formatting, vet, lint and tests.
 check: secrets
@@ -16,6 +16,10 @@ test:
 # cgo is needed for the Apple frameworks, so this builds on a Mac.
 build:
 	CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$$(git describe --tags --always --dirty 2>/dev/null || echo dev)" -o bin/icloud-mcp ./cmd/icloud-mcp
+
+# The app bundle for this Mac, signed ad hoc for a local run.
+bundle:
+	packaging/bundle.sh "$$(go env GOARCH)" bin --adhoc
 
 # Installs the pre-push hook in this clone, unless a hook of that name is already there.
 hooks:

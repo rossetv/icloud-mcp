@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.rossetv.icloud-mcp</string>
+	<key>CFBundleName</key>
+	<string>iCloud MCP</string>
+	<key>CFBundleDisplayName</key>
+	<string>iCloud MCP</string>
+	<key>CFBundleExecutable</key>
+	<string>icloud-mcp</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>iCloud MCP lets Claude read and change your calendar events when you ask it to.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>iCloud MCP lets Claude read and change your reminders when you ask it to.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>iCloud MCP lets Claude look up and change your contacts when you ask it to.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>iCloud MCP drives Mail, Notes and Messages so Claude can draft and send mail, write notes and send messages when you ask it to.</string>
+</dict>
+</plist>
