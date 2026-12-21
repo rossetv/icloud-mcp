@@ -97,7 +97,7 @@ type Drive struct {
 
 // New opens iCloud Drive under home. Desktop and Documents are separate roots
 // only when iCloud Drive's entries of those names link exactly to the home folders;
-// that is looked at on each call until found, so turning the sync on needs no restart.
+// that link is read on every call, so turning the sync on or off needs no restart.
 func New(home string) (*Drive, error) {
 	base := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
 	drive, err := os.OpenRoot(base)
@@ -121,11 +121,19 @@ func (d *Drive) syncedRoot(name string) (*os.Root, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if r, ok := d.synced[name]; ok {
-		return r, nil
-	}
 	want := filepath.Join(d.home, name)
-	if dest, err := os.Readlink(filepath.Join(d.base, name)); err != nil || dest != want {
+	linked := false
+	if dest, err := os.Readlink(filepath.Join(d.base, name)); err == nil && dest == want {
+		linked = true
+	}
+	if r, ok := d.synced[name]; ok {
+		if linked {
+			return r, nil
+		}
+		// Not closed: a call in flight may still hold it, and Go closes an unreachable root itself.
+		delete(d.synced, name)
+	}
+	if !linked {
 		return nil, nil
 	}
 	r, err := os.OpenRoot(want)
@@ -268,36 +276,48 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	}
 	dir, err := openFolder(t.root, t.rel)
 	if err != nil {
+		if errors.Is(err, syscall.ENOTDIR) {
+			return Page{}, ErrNotAFolder
+		}
 		return Page{}, mapErr(err)
 	}
 	defer func() { _ = dir.Close() }()
-	ents, err := dir.ReadDir(-1)
+	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		if fi, serr := dir.Stat(); serr == nil && !fi.IsDir() {
 			return Page{}, ErrNotAFolder
 		}
 		return Page{}, mapErr(err)
 	}
-	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
+	sort.Strings(names)
 	limit = clamp(limit)
 	var page Page
 	seen := 0
-	for _, de := range ents {
+	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return Page{}, err
 		}
-		rel, ct := path.Join(t.rel, de.Name()), t
+		rel, ct := path.Join(t.rel, name), t
+		fi, err := t.root.Lstat(rel)
+		if err != nil {
+			continue
+		}
 		var denied error
-		if de.Type()&fs.ModeSymlink != 0 {
+		if fi.Mode()&fs.ModeSymlink != 0 {
 			if t.prefix != "" || t.rel != "." {
 				continue
 			}
-			r, rerr := d.syncedRoot(de.Name())
+			r, rerr := d.syncedRoot(name)
 			if r == nil && rerr == nil {
 				continue
 			}
 			denied = rerr
-			rel, ct = ".", target{root: r, prefix: de.Name()}
+			rel, ct = ".", target{root: r, prefix: name}
+			if r != nil {
+				if fi, err = r.Stat("."); err != nil {
+					continue
+				}
+			}
 		}
 		seen++
 		if seen <= offset {
@@ -308,20 +328,11 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 			break
 		}
 		if denied != nil {
-			page.Entries = append(page.Entries, Entry{Name: de.Name(), Path: de.Name(), Folder: true, Unavailable: unavailable(denied)})
-			continue
-		}
-		var fi fs.FileInfo
-		if rel == "." {
-			fi, err = ct.root.Stat(".")
-		} else {
-			fi, err = ct.root.Lstat(rel)
-		}
-		if err != nil {
+			page.Entries = append(page.Entries, Entry{Name: name, Path: name, Folder: true, Unavailable: unavailable(denied)})
 			continue
 		}
 		e := d.entry(ct, rel, fi)
-		e.Name = de.Name()
+		e.Name = name
 		page.Entries = append(page.Entries, e)
 	}
 	return page, nil
@@ -352,11 +363,13 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 	}
 	limit = clamp(limit)
 	visited := 0
+	stopped := false
+	stop := errors.New("stop")
 	for k, st := range starts {
-		stop := errors.New("stop")
 		err := fs.WalkDir(st.root.FS(), st.rel, func(rel string, de fs.DirEntry, err error) error {
 			if cerr := ctx.Err(); cerr != nil {
 				out.Partial = true
+				stopped = true
 				return stop
 			}
 			if err != nil {
@@ -372,11 +385,13 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 			}
 			if visited++; visited > maxVisited {
 				out.Partial = true
+				stopped = true
 				return stop
 			}
 			if rel != "." && strings.Contains(fold(de.Name()), needle) {
 				if len(out.Entries) == limit {
 					out.Partial = true
+					stopped = true
 					return stop
 				}
 				if fi, err := de.Info(); err == nil {
@@ -388,7 +403,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 		if err != nil && !errors.Is(err, stop) {
 			return Found{}, err
 		}
-		if out.Partial {
+		if stopped {
 			break
 		}
 	}
@@ -561,13 +576,13 @@ func removeStaleTemps(r *os.Root, dir string) {
 		return
 	}
 	defer func() { _ = f.Close() }()
-	ents, _ := f.ReadDir(-1)
-	for _, de := range ents {
-		if !de.Type().IsRegular() || !tempName.MatchString(de.Name()) {
+	names, _ := f.Readdirnames(-1)
+	for _, name := range names {
+		if !tempName.MatchString(name) {
 			continue
 		}
-		if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > staleTemp {
-			_ = r.Remove(path.Join(dir, de.Name()))
+		if fi, err := r.Lstat(path.Join(dir, name)); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTemp {
+			_ = r.Remove(path.Join(dir, name))
 		}
 	}
 }
@@ -696,9 +711,9 @@ func sameFile(a, b fs.FileInfo) bool {
 	return okA && okB && x.Dev == y.Dev && x.Ino == y.Ino
 }
 
-// openFolder opens rel to read it as a folder. Without O_NONBLOCK, opening a pipe waits for a writer.
+// openFolder opens rel to read it as a folder. O_DIRECTORY fails a file before it is read, so a cloud-only file is not downloaded; without O_NONBLOCK, opening a pipe waits for a writer.
 func openFolder(r *os.Root, rel string) (*os.File, error) {
-	return r.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	return r.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 }
 
 // openPath opens rel inside r without following a final link or downloading it, and returns the path and identity of the open file.

@@ -379,8 +379,8 @@ func TestNotesInRecentlyDeletedAreNeverDeletedOrChanged(t *testing.T) {
 
 func TestAChangeKeepsTheOldVersionBesideTheNoteBeforeItWrites(t *testing.T) {
 	inOrder(t, "changeNote",
-		"if not my sameText(cur, oldBody) then error",
 		"set c to container of n",
+		"if not my sameText(cur, oldBody) then error",
 		"make new note at c with properties {body:copyBody}",
 		"delete k",
 		"my trashedIds() does not contain kid",
@@ -575,7 +575,20 @@ func TestChangeRefusesANoteWithAttachmentsAtBothComparisons(t *testing.T) {
 }
 
 func TestDeleteRefusesASharedNoteBeforeDeleting(t *testing.T) {
-	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "if shared of n then error", "delete n")
+	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "my refuseShared(n)", "delete n")
+}
+
+func TestChangeRefusesASharedNoteOrFolderBeforeMakingACopy(t *testing.T) {
+	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "my refuseShared(n)", "make new note")
+}
+
+func TestDeleteRefusesANoteInASharedFolder(t *testing.T) {
+	inOrder(t, "deleteNote", "my refuseShared(n)", "delete n")
+	inOrder(t, "refuseShared", "shared of c", "set outer to container of c", "set c to outer")
+}
+
+func TestCreateRefusesASharedFolderBeforeMakingTheNote(t *testing.T) {
+	inOrder(t, "createNote", "my folderWithId(folderID)", "my refuseShared(f)", "make new note")
 }
 
 func TestReadSaysWhenTheTextWasCut(t *testing.T) {

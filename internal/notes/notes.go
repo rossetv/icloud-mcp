@@ -45,8 +45,8 @@ var (
 	ErrTrashFolder = errors.New("that folder is Recently Deleted")
 	// ErrNoTrash means the note's account may keep no deleted notes, so deleting could erase it.
 	ErrNoTrash = errors.New("the note's account has no Recently Deleted folder, so nothing was done")
-	// ErrShared means the note is shared, so it cannot be shown to be restorable.
-	ErrShared = errors.New("the note is shared, so nothing was done")
+	// ErrShared means the note or its folder is shared, so nothing was done.
+	ErrShared = errors.New("the note or its folder is shared, so nothing was done")
 	// ErrChanged means the note was edited after it was read, before anything was done.
 	ErrChanged = errors.New("the note changed meanwhile, so nothing was done")
 	// ErrCopyMade means the note was not changed, but a copy of it may have been made.
