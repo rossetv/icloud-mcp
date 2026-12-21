@@ -239,3 +239,39 @@ func TestPermissionErrorNamesFullDiskAccess(t *testing.T) {
 		t.Fatal("busy kind")
 	}
 }
+
+func TestCancelOneQueryLeavesOthersRunning(t *testing.T) {
+	db := open(t, fixture(t, `create table t(x); insert into t values (1),(2),(3);`))
+	openedBefore, closedBefore := connOpened.Load(), connClosed.Load()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	slow, err := db.Query(ctx, "with recursive c(x) as (select 1 union all select x+1 from c) select count(*) from c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.Query(context.Background(), "with recursive c(x) as (select 1 union all select x+1 from c limit 2000000) select count(*) from c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if slow.Next() || !errors.Is(slow.Err(), context.Canceled) {
+		t.Fatalf("slow err = %v", slow.Err())
+	}
+	var n int64
+	if !other.Next() || other.Scan(&n) != nil || n != 2000000 {
+		t.Fatalf("other query failed: %v", other.Err())
+	}
+	slow.Close()
+	slow.Close()
+	other.Close()
+
+	if _, err := db.Query(context.Background(), "select ?", 1, 2); err == nil {
+		t.Fatal("want argument error")
+	}
+	if _, err := db.Query(context.Background(), "selec nope"); err == nil {
+		t.Fatal("want prepare error")
+	}
+	if got, want := connOpened.Load()-openedBefore, connClosed.Load()-closedBefore; got != want || got != 4 {
+		t.Fatalf("opened %d, closed %d", got, want)
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -84,16 +85,21 @@ func newError(rc C.int, db *C.sqlite3) *Error {
 	return e
 }
 
-// DB is a read-only connection, safe for concurrent use.
+// DB is a read-only database. Each query uses its own connection, so
+// cancelling one query cannot interrupt another. Safe for concurrent use.
 type DB struct {
-	mu sync.Mutex // guards h against Close racing new queries
-	h  *C.sqlite3
+	uri string
+
+	mu     sync.Mutex // guards closed
+	closed bool
 }
 
-// Open opens the database at path read-only.
-func Open(path string) (*DB, error) {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	curi := C.CString(u.String())
+// connOpened and connClosed count connections, for tests to check for leaks.
+var connOpened, connClosed atomic.Int64
+
+// connect opens one read-only, query_only connection.
+func connect(uri string) (*C.sqlite3, error) {
+	curi := C.CString(uri)
 	defer C.free(unsafe.Pointer(curi))
 	var h *C.sqlite3
 	if rc := C.openRO(curi, &h); rc != C.SQLITE_OK {
@@ -103,29 +109,39 @@ func Open(path string) (*DB, error) {
 		}
 		return nil, err
 	}
+	connOpened.Add(1)
 	C.sqlite3_busy_timeout(h, 2000)
 	cp := C.CString("PRAGMA query_only=1")
 	defer C.free(unsafe.Pointer(cp))
 	if rc := C.sqlite3_exec(h, cp, nil, nil, nil); rc != C.SQLITE_OK {
 		err := newError(rc, h)
-		C.sqlite3_close_v2(h)
+		disconnect(h)
 		return nil, err
 	}
-	return &DB{h: h}, nil
+	return h, nil
 }
 
-// Close closes the connection; statements still open are finalised by their Rows.
+func disconnect(h *C.sqlite3) {
+	C.sqlite3_close_v2(h)
+	connClosed.Add(1)
+}
+
+// Open opens the database at path read-only, failing now if it cannot be read.
+func Open(path string) (*DB, error) {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	h, err := connect(u.String())
+	if err != nil {
+		return nil, err
+	}
+	disconnect(h)
+	return &DB{uri: u.String()}, nil
+}
+
+// Close stops new queries; queries already open finish and close their own connections.
 func (d *DB) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.h == nil {
-		return nil
-	}
-	rc := C.sqlite3_close_v2(d.h)
-	d.h = nil
-	if rc != C.SQLITE_OK {
-		return newError(rc, nil)
-	}
+	d.closed = true
 	return nil
 }
 
@@ -148,30 +164,40 @@ func (d *DB) Query(ctx context.Context, sql string, args ...any) (*Rows, error) 
 		return nil, err
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.h == nil {
+	closed := d.closed
+	d.mu.Unlock()
+	if closed {
 		return nil, errors.New("database closed")
+	}
+	h, err := connect(d.uri)
+	if err != nil {
+		return nil, err
 	}
 	csql := C.CString(sql)
 	defer C.free(unsafe.Pointer(csql))
 	var st *C.sqlite3_stmt
-	if rc := C.sqlite3_prepare_v2(d.h, csql, -1, &st, nil); rc != C.SQLITE_OK {
-		return nil, newError(rc, d.h)
+	if rc := C.sqlite3_prepare_v2(h, csql, -1, &st, nil); rc != C.SQLITE_OK {
+		err := newError(rc, h)
+		disconnect(h)
+		return nil, err
 	}
 	if st == nil {
+		disconnect(h)
 		return nil, errors.New("empty statement")
 	}
 	if int(C.sqlite3_bind_parameter_count(st)) != len(args) {
 		C.sqlite3_finalize(st) //nolint:misspell // C name
+		disconnect(h)
 		return nil, errors.New("wrong number of query arguments")
 	}
 	for i, a := range args {
 		if err := bind(st, C.int(i+1), a); err != nil {
 			C.sqlite3_finalize(st) //nolint:misspell // C name
+			disconnect(h)
 			return nil, err
 		}
 	}
-	r := &Rows{db: d.h, stmt: st, ctx: ctx, stop: make(chan struct{})}
+	r := &Rows{db: h, stmt: st, ctx: ctx, stop: make(chan struct{})}
 	r.stopped.Add(1)
 	go func() {
 		defer r.stopped.Done()
@@ -323,4 +349,5 @@ func (r *Rows) Close() {
 	close(r.stop)
 	r.stopped.Wait()
 	C.sqlite3_finalize(r.stmt) //nolint:misspell // C name
+	disconnect(r.db)
 }
