@@ -137,6 +137,8 @@ ids or counts, never content. The file is append-only, so the program cannot rot
 sudo deploy/install.sh --rotate-audit --user "$(id -un)"
 ```
 
+The same command empties `stderr.log` in place when it is over 10 MiB, since launchd keeps that file open.
+
 To uninstall:
 
 ```

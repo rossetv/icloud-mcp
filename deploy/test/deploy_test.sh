@@ -237,6 +237,7 @@ expect_refused "service that never ends"
 [ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "service that never ends: the old app was replaced"
 called '^launchctl bootstrap ' && fail "service that never ends: bootstrapped anyway"
 case "$out" in *"did not stop"*) ;; *) fail "service that never ends: no plain message: $out" ;; esac
+case "$out" in *"now stopped"*"install again"*) ;; *) fail "service that never ends: not said it is stopped: $out" ;; esac
 
 # --- a wrong digest stops before anything changes.
 fresh
@@ -363,6 +364,30 @@ ln -s "$T/target/file" "$log_dir/audit.log"
 run install.sh --rotate-audit --user testowner
 expect_refused "rotate-audit of a link"
 called '^chflags ' && fail "rotate-audit of a link: changed flags"
+
+# --- --rotate-audit empties a large stderr.log in place and leaves a small one, and follows no link.
+fresh
+mkdir -p "$log_dir"
+echo entry >"$log_dir/audit.log"
+head -c 11000000 /dev/zero >"$log_dir/stderr.log"
+inode="$(/usr/bin/stat -f %i "$log_dir/stderr.log")"
+run install.sh --rotate-audit --user testowner
+[ "$status" = 0 ] || fail "rotate stderr: exit $status: $out"
+[ -f "$log_dir/stderr.log" ] && [ ! -s "$log_dir/stderr.log" ] || fail "rotate stderr: large log not emptied"
+[ "$(/usr/bin/stat -f %i "$log_dir/stderr.log")" = "$inode" ] || fail "rotate stderr: file replaced, not emptied in place"
+fresh
+mkdir -p "$log_dir"
+echo entry >"$log_dir/audit.log"
+echo small >"$log_dir/stderr.log"
+run install.sh --rotate-audit --user testowner
+[ "$(cat "$log_dir/stderr.log")" = small ] || fail "rotate stderr: small log touched"
+fresh
+mkdir -p "$log_dir" "$T/target"
+echo entry >"$log_dir/audit.log"
+head -c 11000000 /dev/zero >"$T/target/file"
+ln -s "$T/target/file" "$log_dir/stderr.log"
+run install.sh --rotate-audit --user testowner
+[ "$(/usr/bin/stat -f %z "$T/target/file")" = 11000000 ] || fail "rotate stderr: followed a link"
 
 # --- uninstall removes the app and the user's agent, and keeps configuration and logs.
 fresh

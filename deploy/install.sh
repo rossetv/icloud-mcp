@@ -50,7 +50,7 @@ wait_unloaded() {
 		launchctl print "gui/$uid/$label" >/dev/null 2>&1 || return 0
 		sleep 1
 	done
-	die "the old service did not stop within 30 seconds; the installed app is unchanged"
+	die "the old service did not stop within 30 seconds; the installed app is unchanged, and the service is now stopped: run the install again"
 }
 
 mode=install_release version="" sha256="" identity="" keychain="" user=""
@@ -219,6 +219,19 @@ rotate_audit() {
 	launchctl kickstart -k "gui/$uid/$label" 2>/dev/null ||
 		echo "the service is not running; it writes to the new log when it starts"
 	echo "moved the audit log to $old"
+	trim_stderr
+}
+
+# launchd keeps stderr.log open for appending, so a renamed file would go on growing: past this
+# size it is emptied in place instead, and the service goes on writing at the start.
+stderr_max=$((10 * 1024 * 1024))
+trim_stderr() {
+	[ -e "$stderr_log" ] || [ -L "$stderr_log" ] || return 0
+	[ -f "$stderr_log" ] && [ ! -L "$stderr_log" ] || die "$stderr_log is not a file"
+	if [ "$(stat -f %z "$stderr_log")" -gt "$stderr_max" ]; then
+		: >"$stderr_log"
+		echo "emptied $stderr_log"
+	fi
 }
 
 install_release() {
