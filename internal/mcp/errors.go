@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
@@ -139,6 +140,8 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
+	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed):
+		return audit.OutcomeError
 	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":
 		return audit.OutcomeRefused
 	}

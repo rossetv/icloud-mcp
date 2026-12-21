@@ -37,6 +37,12 @@ type Targeted interface {
 	AuditTargets() []string
 }
 
+// Counted is implemented by an input that knows how many people a call sends
+// to; a failed call records the count, since the send may have started.
+type Counted interface {
+	AuditRecipients() int
+}
+
 // WithContent is implemented by a result that carries content besides its JSON,
 // such as an image preview.
 type WithContent interface {
@@ -138,6 +144,9 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	}
 	if t, ok := any(in).(Targeted); ok && err != nil && len(e.ItemIDs) == 0 {
 		_ = guard(func() { e.ItemIDs = t.AuditTargets() })
+	}
+	if c, ok := any(in).(Counted); ok && err != nil && e.Recipients == 0 {
+		_ = guard(func() { e.Recipients = c.AuditRecipients() })
 	}
 	e.Tool, e.Outcome = name, outcome(err)
 	auditErr := ts.deps.Audit.Record(e)

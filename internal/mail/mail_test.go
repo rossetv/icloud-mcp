@@ -450,6 +450,18 @@ func TestAttachments(t *testing.T) {
 	if _, err := s.Attachment(ctx, 1, 5); err == nil {
 		t.Error("bad index accepted")
 	}
+	for id, want := range map[int64]string{1: "hello world", 2: "stored elsewhere"} {
+		data, name, err := s.AttachmentBytes(ctx, id, 0)
+		if err != nil || string(data) != want || name != "note.txt" {
+			t.Errorf("bytes of %d = %q %q %v", id, data, name, err)
+		}
+	}
+	if _, _, err := s.AttachmentBytes(ctx, 3, 0); !errors.Is(err, ErrNotDownloaded) {
+		t.Errorf("not downloaded bytes: %v", err)
+	}
+	if _, _, err := s.AttachmentBytes(ctx, 1, 5); !errors.Is(err, ErrNoAttachment) {
+		t.Errorf("bad index bytes: %v", err)
+	}
 	for id, want := range map[int64]bool{1: true, 2: true, 3: false} {
 		m, err := s.Message(ctx, id)
 		if err != nil || len(m.Attachments) != 1 || m.Attachments[0].Available != want {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,7 +282,7 @@ func TestMessagesSendTextMapsTheTargetAndIsAudited(t *testing.T) {
 		t.Errorf("chat target %+v", rig.sender.to)
 	}
 	got := rig.audit.all()
-	if e := got[len(got)-1]; e.Tool != "messages_send_text" || e.Recipients != 1 || e.Deleted {
+	if e := got[len(got)-1]; e.Tool != "messages_send_text" || e.Recipients != 0 || !slices.Equal(e.ItemIDs, []string{"iMessage;+;chat1"}) || e.Deleted {
 		t.Errorf("audit %+v", e)
 	}
 	if s := fmt.Sprint(got); strings.Contains(s, "hello all") || strings.Contains(s, "5555550123") {

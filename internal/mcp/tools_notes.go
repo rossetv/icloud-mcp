@@ -231,6 +231,6 @@ func needNoteID(id string) error {
 }
 
 var noteErrors = []plainError{
-	{notes.ErrLocked, "This note is locked; it can't be read."},
+	{notes.ErrLocked, "That note is locked."},
 	{notes.ErrRich, "this note has attachments, checklists, tables or drawings that a change would lose"},
 }

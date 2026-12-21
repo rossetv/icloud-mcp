@@ -92,6 +92,18 @@ func (m lazyMail) Attachment(ctx context.Context, id int64, index int) (attach.R
 	return use(m.lazy, func(s *mail.Store) (attach.Result, error) { return s.Attachment(ctx, id, index) })
 }
 
+func (m lazyMail) AttachmentBytes(ctx context.Context, id int64, index int) ([]byte, string, error) {
+	type r struct {
+		data []byte
+		name string
+	}
+	v, err := use(m.lazy, func(s *mail.Store) (r, error) {
+		d, n, err := s.AttachmentBytes(ctx, id, index)
+		return r{d, n}, err
+	})
+	return v.data, v.name, err
+}
+
 func (m lazyMail) NewSince(ctx context.Context, markers *marker.Store, limit int) (mail.Page, error) {
 	return use(m.lazy, func(s *mail.Store) (mail.Page, error) { return s.NewSince(ctx, markers, limit) })
 }

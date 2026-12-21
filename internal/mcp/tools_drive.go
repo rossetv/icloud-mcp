@@ -72,6 +72,13 @@ type drivePathIn struct {
 	Path string `json:"path" jsonschema:"path relative to iCloud Drive, with no '..'"`
 }
 
+// driveFolderIn names a folder to create.
+type driveFolderIn struct {
+	Path string `json:"path" jsonschema:"path relative to iCloud Drive, with no '..'"`
+}
+
+func (in driveFolderIn) AuditTargets() []string { return []string{in.Path} }
+
 type driveDeleteIn struct {
 	Path string `json:"path" jsonschema:"the file or folder to delete, relative to iCloud Drive"`
 }
@@ -223,7 +230,7 @@ func DriveTools(d DriveStore) Register {
 		Write(ts, Tool{
 			Name:        "drive_create_folder",
 			Description: "Create one new folder in iCloud Drive; its parent folder must exist.",
-		}, func(ctx context.Context, in drivePathIn) (driveFolderOut, error) {
+		}, func(ctx context.Context, in driveFolderIn) (driveFolderOut, error) {
 			if err := needPath(in.Path); err != nil {
 				return driveFolderOut{}, err
 			}
@@ -315,7 +322,7 @@ var driveErrors = []plainError{
 	{drive.ErrLinks, "links aren't followed"},
 	{drive.ErrBadPath, "path must be relative to iCloud Drive, without '..'"},
 	{drive.ErrNotFound, "not found in iCloud Drive; list or search again"},
-	{drive.ErrExists, "already exists; set overwrite to replace it"},
+	{drive.ErrExists, "already exists; pick another path, or use drive_replace_file to replace a file"},
 	{drive.ErrFolderExists, "already exists"},
 	{drive.ErrIsFolder, "that is a folder"},
 	{drive.ErrNotFolder, "the parent is not a folder"},

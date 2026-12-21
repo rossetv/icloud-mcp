@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/marker"
+	"github.com/rossetv/icloud-mcp/internal/mime"
 )
 
 type fakeMailStore struct {
@@ -28,6 +30,7 @@ type fakeMailStore struct {
 	message mail.Message
 	raw     map[int64][]byte
 	opened  attach.Result
+	partial func(id int64, index int) ([]byte, string, error)
 	err     error
 
 	newItems []mail.Summary // NewSince serves these, oldest first
@@ -62,6 +65,28 @@ func (f *fakeMailStore) Raw(_ context.Context, id int64) ([]byte, error) {
 
 func (f *fakeMailStore) Attachment(context.Context, int64, int) (attach.Result, error) {
 	return f.opened, f.err
+}
+
+func (f *fakeMailStore) AttachmentBytes(ctx context.Context, id int64, index int) ([]byte, string, error) {
+	if f.partial != nil {
+		return f.partial(id, index)
+	}
+	raw, err := f.Raw(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	msg, err := mime.Parse(bytes.NewReader(raw), mime.Limits{})
+	if err != nil {
+		return nil, "", err
+	}
+	if index < 0 || index >= len(msg.Parts) {
+		return nil, "", mail.ErrNoAttachment
+	}
+	data, _, err := mime.Attachment(raw, msg.Parts[index].Index, mime.Limits{})
+	if errors.Is(err, mime.ErrMissing) {
+		return nil, "", mail.ErrNotDownloaded
+	}
+	return data, msg.Parts[index].Filename, err
 }
 
 // NewSince keeps the contract of the real store: the marker moves only past what it returns.
@@ -631,6 +656,23 @@ func TestMailAttachmentsAreStagedThenCleanedUpThroughAfterCall(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(r.stage); len(left) != 0 {
 		t.Errorf("%d staged folders left", len(left))
+	}
+}
+
+func TestAttachFromUsesTheStoreSoAnAttachmentKeptOutsideTheMessageFileIsFound(t *testing.T) {
+	r := newMailRig(t)
+	r.store.partial = func(id int64, index int) ([]byte, string, error) {
+		if id != 5 || index != 2 {
+			t.Errorf("asked for %d/%d", id, index)
+		}
+		return []byte("stored apart"), "figures.csv", nil
+	}
+	res := r.call(t, "mail_draft_new", map[string]any{"subject": "Files", "attach_from": []map[string]any{{"message_id": 5, "index": 2}}})
+	if res.IsError {
+		t.Fatal(res.text())
+	}
+	if got := r.app.staged["figures.csv"]; got != "stored apart" {
+		t.Errorf("staged %v", r.app.staged)
 	}
 }
 

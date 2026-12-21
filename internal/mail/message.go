@@ -333,22 +333,23 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 	return readEMLX(path)
 }
 
-// Attachment opens attachment index of a message, as listed by Message.
-func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.Result, error) {
+// part reads attachment index of a message, as listed by Message. The bytes are
+// nil when Mail has not downloaded them.
+func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.Part, error) {
 	sum, err := s.summary(ctx, msgID)
 	if err != nil {
-		return attach.Result{}, err
+		return nil, mime.Part{}, err
 	}
 	path, partial, err := s.emlxPath(ctx, nil, msgID, sum.mailboxURL)
 	if err != nil {
-		return attach.Result{}, ErrNotDownloaded
+		return nil, mime.Part{}, ErrNotDownloaded
 	}
 	msg, err := parseEMLX(path)
 	if err != nil {
-		return attach.Result{}, err
+		return nil, mime.Part{}, err
 	}
 	if index < 0 || index >= len(msg.Parts) {
-		return attach.Result{}, ErrNoAttachment
+		return nil, mime.Part{}, ErrNoAttachment
 	}
 	part := msg.Parts[index]
 	var data []byte
@@ -358,14 +359,36 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 	if data == nil {
 		raw, err := readEMLX(path)
 		if err != nil {
-			return attach.Result{}, err
+			return nil, mime.Part{}, err
 		}
 		data, _, err = mime.Attachment(raw, part.Index, mime.Limits{})
 		if errors.Is(err, mime.ErrMissing) {
 			data = nil
 		} else if err != nil {
-			return attach.Result{}, err
+			return nil, mime.Part{}, err
 		}
+	}
+	return data, part, nil
+}
+
+// AttachmentBytes returns an attachment's content and file name; ErrNotDownloaded
+// when Mail does not have the content.
+func (s *Store) AttachmentBytes(ctx context.Context, msgID int64, index int) ([]byte, string, error) {
+	data, part, err := s.part(ctx, msgID, index)
+	if err != nil {
+		return nil, "", err
+	}
+	if data == nil {
+		return nil, "", ErrNotDownloaded
+	}
+	return data, part.Filename, nil
+}
+
+// Attachment opens attachment index of a message, as listed by Message.
+func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.Result, error) {
+	data, part, err := s.part(ctx, msgID, index)
+	if err != nil {
+		return attach.Result{}, err
 	}
 	if data == nil {
 		return attach.Result{Kind: attach.Other, Name: part.Filename, MIME: part.ContentType, Size: part.Size, Note: "not downloaded"}, nil

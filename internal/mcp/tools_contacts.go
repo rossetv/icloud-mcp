@@ -75,6 +75,9 @@ type updateContactIn struct {
 	Birthday     *string             `json:"birthday,omitempty" jsonschema:"YYYY-MM-DD, or MM-DD without a year; an empty string clears it"`
 }
 
+func (in updateContactIn) AuditTargets() []string { return []string{in.ID} }
+func (in contactIDIn) AuditTargets() []string     { return []string{in.ID} }
+
 type contactOut struct {
 	Contact contacts.Contact `json:"contact"`
 }

@@ -41,14 +41,14 @@ var sentinelWords = map[string]map[error]string{
 		mail.ErrCursor:         "invalid cursor; search again from the start",
 	},
 	"notes": {
-		notes.ErrLocked: "This note is locked; it can't be read.",
+		notes.ErrLocked: "That note is locked.",
 		notes.ErrRich:   "this note has attachments, checklists, tables or drawings that a change would lose",
 	},
 	"drive": {
 		drive.ErrLinks:        "links aren't followed",
 		drive.ErrBadPath:      "path must be relative to iCloud Drive, without '..'",
 		drive.ErrNotFound:     "not found in iCloud Drive; list or search again",
-		drive.ErrExists:       "already exists; set overwrite to replace it",
+		drive.ErrExists:       "already exists; pick another path, or use drive_replace_file to replace a file",
 		drive.ErrFolderExists: "already exists",
 		drive.ErrIsFolder:     "that is a folder",
 		drive.ErrNotFolder:    "the parent is not a folder",

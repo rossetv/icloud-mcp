@@ -139,7 +139,43 @@ type messageSentOut struct {
 	Bytes int    `json:"bytes"`
 }
 
-func (messageSentOut) Audit() audit.Entry { return audit.Entry{Recipients: 1} }
+func (o messageSentOut) Audit() audit.Entry {
+	if o.Chat {
+		return sendAudit(o.To, "")
+	}
+	return sendAudit("", o.To)
+}
+
+func (in sendTextIn) AuditTargets() []string { return groupTarget(in.Chat) }
+func (in sendTextIn) AuditRecipients() int   { return directRecipients(in.Chat, in.To) }
+func (in sendFileIn) AuditTargets() []string { return groupTarget(in.Chat) }
+func (in sendFileIn) AuditRecipients() int   { return directRecipients(in.Chat, in.To) }
+
+// A conversation's guid has ";-;" in it when it is one person and ";+;" when it
+// is a group, whose members are not known here; a group is recorded by its guid.
+func directRecipients(chat, handle string) int {
+	if chat == "" {
+		if handle == "" {
+			return 0
+		}
+		return 1
+	}
+	if strings.Contains(chat, ";-;") {
+		return 1
+	}
+	return 0
+}
+
+func groupTarget(chat string) []string {
+	if chat == "" || directRecipients(chat, "") == 1 {
+		return nil
+	}
+	return []string{chat}
+}
+
+func sendAudit(chat, handle string) audit.Entry {
+	return audit.Entry{ItemIDs: groupTarget(chat), Recipients: directRecipients(chat, handle)}
+}
 
 // MessageTools registers the Messages tools. markers holds the position of
 // messages_new; stage prepares a file for sending.

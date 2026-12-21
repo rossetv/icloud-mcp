@@ -33,6 +33,7 @@ type MailStore interface {
 	Thread(ctx context.Context, id int64) ([]mail.Summary, error)
 	Raw(ctx context.Context, id int64) ([]byte, error)
 	Attachment(ctx context.Context, id int64, index int) (attach.Result, error)
+	AttachmentBytes(ctx context.Context, id int64, index int) ([]byte, string, error)
 	NewSince(ctx context.Context, markers *marker.Store, limit int) (mail.Page, error)
 }
 
@@ -314,6 +315,19 @@ func (i mailTargetIn) AuditTargets() []string { return mailIds(i.ID) }
 func (i mailReplyIn) AuditTargets() []string   { return mailIds(i.ID) }
 func (i mailForwardIn) AuditTargets() []string { return mailIds(i.ID) }
 
+func (i mailMarkReadIn) AuditTargets() []string { return mailIds(i.ID) }
+func (i mailFlagIn) AuditTargets() []string     { return mailIds(i.ID) }
+func (i mailMoveIn) AuditTargets() []string     { return mailIds(i.ID) }
+func (i mailArchiveIn) AuditTargets() []string  { return mailIds(i.ID) }
+
+func (i mailComposeIn) AuditRecipients() int { return len(i.To) + len(i.Cc) + len(i.Bcc) }
+func (i mailForwardIn) AuditRecipients() int { return len(i.To) }
+
+// mailArchiveIn names the message to archive.
+type mailArchiveIn struct {
+	ID int64 `json:"id" jsonschema:"message id from a search"`
+}
+
 type mailOpenAttachmentIn struct {
 	ID    int64 `json:"id" jsonschema:"message id"`
 	Index int   `json:"index" jsonschema:"attachment index from mail_read"`
@@ -451,22 +465,18 @@ func (m *mailTools) stage(ctx context.Context, f mailFilesIn) (paths []string, c
 }
 
 func (m *mailTools) partOf(ctx context.Context, p mailPartIn) ([]byte, string, error) {
-	msg, raw, err := m.original(ctx, p.MessageID)
-	if err != nil {
+	if _, err := mailRef(p.MessageID); err != nil {
 		return nil, "", err
 	}
-	if p.Index < 0 || p.Index >= len(msg.Parts) {
-		return nil, "", Problem("that message has no such attachment")
-	}
-	part := msg.Parts[p.Index]
-	data, _, err := mime.Attachment(raw, part.Index, mime.Limits{})
+	data, name, err := m.store.AttachmentBytes(ctx, p.MessageID, p.Index)
 	switch {
-	case errors.Is(err, mime.ErrMissing):
+	case errors.Is(err, mail.ErrNoAttachment):
+		return nil, "", Problem("that message has no such attachment")
+	case errors.Is(err, mail.ErrNotDownloaded):
 		return nil, "", Problem("that attachment is not downloaded; open the message in Mail first")
 	case err != nil:
-		return nil, "", Problem("that attachment cannot be read")
+		return nil, "", err
 	}
-	name := part.Filename
 	if name == "" {
 		name = "attachment"
 	}
@@ -805,7 +815,7 @@ func (m *mailTools) move(ctx context.Context, in mailMoveIn) (mailChangedOut, er
 	return m.change(in.ID, "moved", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Move(ctx, r, in.Mailbox) })
 }
 
-func (m *mailTools) archive(ctx context.Context, in mailIdIn) (mailChangedOut, error) {
+func (m *mailTools) archive(ctx context.Context, in mailArchiveIn) (mailChangedOut, error) {
 	return m.change(in.ID, "archived", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Archive(ctx, r) })
 }
 
