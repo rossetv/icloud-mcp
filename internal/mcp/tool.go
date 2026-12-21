@@ -172,11 +172,13 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	switch {
 	case auditErr != nil && err == nil && movesMarker[name]:
 		// The marker already moved past what this returns; dropping it would lose that mail for good.
-		break
+		if n, ok := any(out).(interface{ withAuditNote() Out }); ok {
+			out = n.withAuditNote()
+		}
 	case auditErr != nil && err == nil && k != kindRead:
 		return failed("done, but the audit log could not be written: do not repeat it, and tell the owner"), zero, nil
 	case auditErr != nil:
-		return failed("the audit log could not be written: tell the owner"), zero, nil
+		return failed(auditFailedNote), zero, nil
 	case err != nil:
 		return failed(message(err, k != kindRead)), zero, nil
 	}
@@ -191,6 +193,8 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	}
 	return res, out, nil
 }
+
+const auditFailedNote = "the audit log could not be written: tell the owner"
 
 // movesMarker names the tools that move a marker past what they return.
 var movesMarker = map[string]bool{"mail_new_since": true, "messages_new": true}

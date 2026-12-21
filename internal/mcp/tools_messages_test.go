@@ -169,14 +169,18 @@ func TestMessageToolsCarryTheRightHints(t *testing.T) {
 }
 
 func TestSendToolsAskForConfirmationExactlyOnce(t *testing.T) {
-	rig := newMessagesRig(t)
-	for _, tool := range listTools(t, MessageTools(rig.store, rig.sender, rig.markers, rig.stage.stage)) {
-		if tool.Name != "messages_send_text" && tool.Name != "messages_send_file" {
+	n := 0
+	for _, tool := range listTools(t, allTools(t)...) {
+		if !strings.Contains(tool.Name, "_send_") {
 			continue
 		}
-		if n := strings.Count(strings.ToLower(tool.Description), "confirm"); n != 1 {
-			t.Errorf("%s: %d sentences ask to confirm, want 1: %q", tool.Name, n, tool.Description)
+		n++
+		if c := strings.Count(strings.ToLower(tool.Description), "confirm"); c != 1 {
+			t.Errorf("%s: %d sentences ask to confirm, want 1: %q", tool.Name, c, tool.Description)
 		}
+	}
+	if n != 6 {
+		t.Errorf("found %d send tools, want 6", n)
 	}
 }
 
@@ -390,5 +394,19 @@ func TestATimedOutSendMentionsThePermissionPrompt(t *testing.T) {
 		if r := rig.call(tool, args); !r.IsError || !strings.Contains(r.text(), "waiting for permission on the Mac") {
 			t.Errorf("%s: got %q", tool, r.text())
 		}
+	}
+}
+
+func TestMessagesNewTellsClaudeWhenTheAuditEntryCannotBeWritten(t *testing.T) {
+	rig := newMessagesRig(t)
+	rig.store.incoming = []messages.Message{{ID: 1, ChatID: 7, From: "+15555550123", Text: "hello"}}
+	rig.audit.err = errors.New("disk full")
+	r := rig.call("messages_new", map[string]any{"limit": 5})
+	got := string(r.StructuredContent)
+	if r.IsError || !strings.Contains(got, `"text":"hello"`) {
+		t.Fatalf("the messages the marker moved past were dropped: %+v", r)
+	}
+	if !strings.Contains(got, "audit log") {
+		t.Errorf("no note about the audit log: %s", got)
 	}
 }

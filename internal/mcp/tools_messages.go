@@ -115,6 +115,12 @@ type messagesNewIn struct {
 type messagesNewOut struct {
 	Messages []messageInfo `json:"messages"`
 	More     bool          `json:"more,omitempty" jsonschema:"true when more new messages are waiting: call again to get them"`
+	Note     string        `json:"note,omitempty"`
+}
+
+func (o messagesNewOut) withAuditNote() messagesNewOut {
+	o.Note = auditFailedNote
+	return o
 }
 
 type attachmentIn struct {

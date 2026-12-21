@@ -75,14 +75,14 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 		Write(ts, Tool{Name: "mail_draft_new", Description: "Save a new message in Drafts. Nothing is sent."}, m.draftNew)
 		Write(ts, Tool{Name: "mail_draft_reply", Description: "Save a reply (or a reply to all) to a message in Drafts, with the original quoted. Nothing is sent."}, m.draftReply)
 		Write(ts, Tool{Name: "mail_draft_forward", Description: "Save a forward of a message in Drafts, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. Nothing is sent."}, m.draftForward)
-		Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. A sent message cannot be recalled. Confirm the message and recipients with the owner first."}, m.sendNew)
-		Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled. Confirm the text and recipients with the owner first."}, m.sendReply)
+		Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. A sent message cannot be recalled."}, m.sendNew)
+		Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled."}, m.sendReply)
 		Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. A sent message cannot be recalled."}, m.sendForward)
 		Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, and only with all its attachments downloaded. A sent message cannot be recalled."}, m.sendDraft)
 
 		Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
-		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.move)
+		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it. It does not file into the Trash: use mail_move_to_trash."}, m.move)
 		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.archive)
 		Destructive(ts, Tool{Name: "mail_move_to_trash", OpenWorld: true, Description: "Move a message or a draft to its account's Trash. It can be moved back until the Trash is emptied, which Mail or the mail server may do by itself after a while. Nothing here erases mail permanently: that is done in the Mail app."}, m.moveToTrash)
 	}
@@ -464,6 +464,12 @@ type mailNewSinceIn struct {
 type mailNewSinceOut struct {
 	Messages []mailSummaryOut `json:"messages"`
 	More     bool             `json:"more" jsonschema:"true when more new mail is waiting: call again"`
+	Note     string           `json:"note,omitempty"`
+}
+
+func (o mailNewSinceOut) withAuditNote() mailNewSinceOut {
+	o.Note = auditFailedNote
+	return o
 }
 
 func (m *mailTools) newSince(ctx context.Context, in mailNewSinceIn) (mailNewSinceOut, error) {
@@ -909,31 +915,39 @@ type mailMoveIn struct {
 }
 
 func (m *mailTools) move(ctx context.Context, in mailMoveIn) (mailChangedOut, error) {
-	if err := m.refuseTrashOrJunk(ctx, in); err != nil {
+	if err := m.refuseTrash(ctx, in); err != nil {
 		return mailChangedOut{}, err
 	}
 	return m.change(ctx, in.ID, "moved", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Move(ctx, r, in.Mailbox) })
 }
 
-// refuseTrashOrJunk keeps mail_move from filing into Trash or Junk, which have
-// their own tool or are not a place to put mail on purpose.
-func (m *mailTools) refuseTrashOrJunk(ctx context.Context, in mailMoveIn) error {
-	msg := Problem("mail_move does not file into Trash or Junk; to remove a message use mail_move_to_trash")
+// trashNames are the last path parts that name a Trash mailbox, whatever the account calls it.
+var trashNames = []string{"trash", "bin", "deleted messages", "deleted items"}
+
+// refuseTrash keeps mail_move from filing into the Trash, which has its own
+// tool. It fails closed: if the mailbox list cannot be read, nothing moves.
+func (m *mailTools) refuseTrash(ctx context.Context, in mailMoveIn) error {
 	name := strings.TrimSpace(in.Mailbox)
-	if r := mail.Role(strings.ToLower(name)); r == mail.RoleTrash || r == mail.RoleJunk {
-		return msg
+	last := name[strings.LastIndex(name, "/")+1:]
+	if slices.Contains(trashNames, strings.ToLower(last)) {
+		return errMoveToTrash
 	}
 	boxes, err := m.store.Mailboxes(ctx)
 	if err != nil {
-		return nil
+		return Problem("could not check whether that mailbox is the Trash, so nothing was moved; try again")
 	}
 	for _, b := range boxes {
-		if (b.Role == mail.RoleTrash || b.Role == mail.RoleJunk) && strings.EqualFold(b.Name, name) {
-			return msg
+		if b.Role != mail.RoleTrash {
+			continue
+		}
+		if strings.EqualFold(b.Name, name) || strings.EqualFold(b.Name[strings.LastIndex(b.Name, "/")+1:], last) {
+			return errMoveToTrash
 		}
 	}
 	return nil
 }
+
+var errMoveToTrash = Problem("mail_move does not file into the Trash; to remove a message use mail_move_to_trash")
 
 func (m *mailTools) archive(ctx context.Context, in mailArchiveIn) (mailChangedOut, error) {
 	return m.change(ctx, in.ID, "archived", func(r mailapp.Ref) (mailapp.Acted, error) { return m.app.Archive(ctx, r) })

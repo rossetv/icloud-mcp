@@ -924,10 +924,15 @@ func TestMailForwardAttachesTheFilesGiven(t *testing.T) {
 	}
 }
 
-func TestMailMoveRefusesTrashAndJunkAndPointsToMoveToTrash(t *testing.T) {
+func TestMailMoveRefusesTrashByRoleButFilesIntoJunk(t *testing.T) {
 	r := newMailRig(t)
-	r.store.boxes = []mail.Mailbox{{ID: 1, Name: "Deleted Messages", Role: mail.RoleTrash}, {ID: 2, Name: "[Gmail]/Spam", Role: mail.RoleJunk}, {ID: 3, Name: "Receipts", Role: mail.RoleOther}}
-	for _, name := range []string{"Trash", "junk", "deleted messages", "[Gmail]/Spam"} {
+	r.store.boxes = []mail.Mailbox{
+		{ID: 1, Name: "Papierkorb", Role: mail.RoleTrash},
+		{ID: 2, Name: "[Gmail]/Bin", Role: mail.RoleTrash},
+		{ID: 3, Name: "[Gmail]/Spam", Role: mail.RoleJunk},
+		{ID: 4, Name: "Receipts", Role: mail.RoleOther},
+	}
+	for _, name := range []string{"Trash", "deleted messages", "Deleted Items", "Bin", "[Gmail]/Bin", "Other/Bin", "Papierkorb", " trash "} {
 		res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name})
 		if !res.IsError || !strings.Contains(res.text(), "mail_move_to_trash") {
 			t.Errorf("%s: %+v", name, res)
@@ -936,8 +941,19 @@ func TestMailMoveRefusesTrashAndJunkAndPointsToMoveToTrash(t *testing.T) {
 	if len(r.app.calls) != 0 {
 		t.Errorf("Mail was called: %v", r.app.calls)
 	}
-	if res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": "Receipts"}); res.IsError {
-		t.Error(res.text())
+	for _, name := range []string{"Junk", "[Gmail]/Spam", "Receipts"} {
+		if res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": name}); res.IsError {
+			t.Errorf("%s: %s", name, res.text())
+		}
+	}
+}
+
+func TestMailMoveRefusesWhenTheMailboxListCannotBeRead(t *testing.T) {
+	r := newMailRig(t)
+	r.store.err = errors.New("mail database is busy")
+	res := r.call(t, "mail_move", map[string]any{"id": 7, "mailbox": "Receipts"})
+	if !res.IsError || len(r.app.calls) != 0 {
+		t.Errorf("a move went ahead without knowing the Trash: %+v %v", res, r.app.calls)
 	}
 }
 
@@ -948,5 +964,15 @@ func TestNewMailIsStillReturnedWhenTheAuditEntryCannotBeWritten(t *testing.T) {
 	res := r.call(t, "mail_new_since", map[string]any{"limit": 5})
 	if res.IsError || !strings.Contains(string(res.StructuredContent), `"id":1`) {
 		t.Errorf("the mail the marker moved past was dropped: %+v", res)
+	}
+}
+
+func TestNewMailTellsClaudeWhenTheAuditEntryCannotBeWritten(t *testing.T) {
+	r := newMailRig(t)
+	r.store.newItems = []mail.Summary{{ID: 1, Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Subject: "m"}}
+	r.audit.err = errors.New("disk full")
+	res := r.call(t, "mail_new_since", map[string]any{"limit": 5})
+	if !strings.Contains(string(res.StructuredContent), "audit log") {
+		t.Errorf("no note about the audit log: %s", res.StructuredContent)
 	}
 }
