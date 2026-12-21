@@ -183,13 +183,12 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 		if (!d) fail(@"bad start time");
 		NSDate *oldStart = e.startDate, *oldEnd = e.endDate;
 		e.startDate = d;
-		// Moving the start alone moves the whole event; an all-day one keeps its length in calendar days, so a daylight-saving change does not shift its end.
+		// Moving the start alone moves the whole event; an all-day one keeps its length in calendar days and ends at the end of its last day, so a daylight-saving change does not shift its end.
 		if (!str(a[@"end"]) && oldStart && oldEnd) {
 			NSCalendar *cal = [NSCalendar currentCalendar];
 			if (e.allDay) {
 				NSInteger days = [cal components:NSCalendarUnitDay fromDate:oldStart toDate:oldEnd options:0].day;
-				NSTimeInterval rest = [oldEnd timeIntervalSinceDate:[cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:oldStart options:0]];
-				e.endDate = [[cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:d options:0] dateByAddingTimeInterval:rest];
+				e.endDate = endOfDay([cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:d options:0]);
 			} else {
 				e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
 			}
