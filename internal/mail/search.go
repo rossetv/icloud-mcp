@@ -61,7 +61,7 @@ type Query struct {
 
 const summaryColumns = `SELECT m.ROWID, m.mailbox, mb.url, COALESCE(a.address,''), COALESCE(a.comment,''),
 	COALESCE(s.subject,''), COALESCE(m.date_received,0), COALESCE(m.read,0), COALESCE(m.flagged,0),
-	EXISTS(SELECT 1 FROM attachments t WHERE t.message_id = m.ROWID), COALESCE(sm.summary,'')
+	EXISTS(SELECT 1 FROM attachments t WHERE t.message = m.ROWID), COALESCE(sm.summary,'')
 FROM messages m
 JOIN mailboxes mb ON mb.ROWID = m.mailbox
 LEFT JOIN addresses a ON a.ROWID = m.sender

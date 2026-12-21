@@ -72,7 +72,7 @@ CREATE TABLE summaries(ROWID INTEGER PRIMARY KEY, summary TEXT);
 CREATE TABLE messages(ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER, summary INTEGER,
 	date_received INTEGER, mailbox INTEGER, read INTEGER, flagged INTEGER, deleted INTEGER` + conv + `);
 CREATE TABLE recipients(ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER, type INTEGER, position INTEGER);
-CREATE TABLE attachments(ROWID INTEGER PRIMARY KEY, message_id INTEGER, name TEXT);
+CREATE TABLE attachments(ROWID INTEGER PRIMARY KEY, message INTEGER, attachment_id TEXT, name TEXT);
 `)
 	for _, b := range boxes {
 		fmt.Fprintf(&f.sql, "INSERT INTO mailboxes VALUES(%d,%s,10,3);\n", b.id, q(b.url))
@@ -118,7 +118,7 @@ func (f *fixture) add(m msg) {
 		fmt.Fprintf(&f.sql, "INSERT INTO recipients(message,address,type,position) VALUES(%d,%d,0,%d);\n", m.id, f.addr(to, ""), i)
 	}
 	if m.att {
-		fmt.Fprintf(&f.sql, "INSERT INTO attachments(message_id,name) VALUES(%d,'a.txt');\n", m.id)
+		fmt.Fprintf(&f.sql, "INSERT INTO attachments(message,name) VALUES(%d,'a.txt');\n", m.id)
 	}
 	if m.body == "" && m.raw == "" {
 		return
