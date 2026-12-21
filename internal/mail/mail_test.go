@@ -911,10 +911,31 @@ func TestNewSinceLateUnreadMailWithAnOldDateDoesNotWidenTheWindow(t *testing.T) 
 
 	p, err := s.NewSince(ctx, markers, 5)
 	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
-		t.Fatalf("second = %v %v", ids(p.Items), err)
+		t.Fatalf("first = %v %v", ids(p.Items), err)
 	}
 	p, err = s.NewSince(ctx, markers, 5)
 	if err != nil || len(p.Items) != 0 {
 		t.Fatalf("a read message older than the window was reported: %v %v", ids(p.Items), err)
+	}
+}
+
+func TestNewSinceMessageDatedInTheFutureDoesNotPushTheMarkerPastNow(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "delivered", read: true, date: noon.Add(-1 * time.Hour)})
+	f.add(msg{id: 2, subject: "skewed clock", date: noon.Add(30 * 24 * time.Hour)})
+	s := f.open()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markers.Set("mail", marker.Position{Time: noon.Add(-1 * time.Hour), ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.NewSince(context.Background(), markers, 5)
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Fatalf("got %v %v", ids(p.Items), err)
+	}
+	if pos, _, _ := markers.Get("mail"); pos.Time.After(noon) {
+		t.Errorf("marker time %v is past now", pos.Time)
 	}
 }

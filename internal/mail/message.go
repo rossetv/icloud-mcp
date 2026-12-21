@@ -461,6 +461,10 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 					next.Time = it.Date
 				}
 			}
+			// A date in the future (a skewed clock) must not set the window ahead of now for good.
+			if now := s.now(); next.Time.After(now) {
+				next.Time = now
+			}
 		}
 		if err := markers.Set(markerName, next); err != nil {
 			return Page{}, err
