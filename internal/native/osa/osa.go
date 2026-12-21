@@ -91,6 +91,10 @@ func (s *Script) Call(ctx context.Context, handler string, args ...any) (any, er
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	if err := ctx.Err(); err != nil {
+		<-slot
+		return nil, err
+	}
 	ch := make(chan result, 1)
 	go func() {
 		defer func() { <-slot }()
