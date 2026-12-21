@@ -880,7 +880,7 @@ func TestMailNamesWhereTheStoreHasAMessageSoMailNeedNotScan(t *testing.T) {
 func TestMailSaysLocalMailboxesAreNotSupportedWhenMailCannotFindThatMessage(t *testing.T) {
 	r := newMailRig(t)
 	r.store.message = mail.Message{Summary: mail.Summary{ID: 7, MailboxID: 3}}
-	r.store.boxes = []mail.Mailbox{{ID: 3, Account: "local-id", Name: "Archive"}}
+	r.store.boxes = []mail.Mailbox{{ID: 3, Account: "local-id", Name: "Archive", Local: true}}
 	r.app.accounts = []mailapp.Account{{Name: "Work", ID: "ACCT-ID"}}
 	r.app.err = mailapp.ErrNotFound
 	res := r.call(t, "mail_archive", map[string]any{"id": 7})
@@ -890,6 +890,11 @@ func TestMailSaysLocalMailboxesAreNotSupportedWhenMailCannotFindThatMessage(t *t
 	r.store.boxes[0].Account = "acct-id"
 	if res := r.call(t, "mail_archive", map[string]any{"id": 7}); !strings.Contains(res.text(), "not found") {
 		t.Errorf("a message of an account is not local: %q", res.text())
+	}
+	r.store.boxes[0].Account = "unknown-id"
+	r.store.boxes[0].Local = false
+	if res := r.call(t, "mail_archive", map[string]any{"id": 7}); !strings.Contains(res.text(), "not found") {
+		t.Errorf("an account id Mail does not list is not proof of a local mailbox: %q", res.text())
 	}
 }
 

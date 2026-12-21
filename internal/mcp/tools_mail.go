@@ -163,8 +163,7 @@ func (m *mailTools) checkSender(ctx context.Context, from string) error {
 // locate names a message for Mail with the account and mailbox the store has it
 // in, so that Mail looks there before scanning every mailbox. Where the store
 // cannot say, the ref holds the id alone. local is true when the message sits in
-// a mailbox that belongs to none of Mail's accounts, which is how On My Mac
-// mailboxes look.
+// an On My Mac mailbox, which the store knows by its local URL.
 func (m *mailTools) locate(ctx context.Context, id int64) (ref mailapp.Ref, local bool, err error) {
 	if ref, err = mailRef(id); err != nil {
 		return ref, false, err
@@ -187,7 +186,7 @@ func (m *mailTools) locate(ctx context.Context, id int64) (ref mailapp.Ref, loca
 	}
 	j := slices.IndexFunc(accounts, func(a mailapp.Account) bool { return a.ID != "" && strings.EqualFold(a.ID, boxes[i].Account) })
 	if j < 0 {
-		return ref, true, nil
+		return ref, boxes[i].Local, nil
 	}
 	ref.Account, ref.Mailbox = accounts[j].Name, boxes[i].Name
 	return ref, false, nil
