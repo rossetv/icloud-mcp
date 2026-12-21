@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
+	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
 )
@@ -26,11 +29,51 @@ type permissionError interface {
 // errPanic stands for a tool that panicked; its value never reaches Claude.
 var errPanic = errors.New("internal error")
 
-// message turns err into the short plain text Claude sees. A change that timed
-// out may still have happened, so it is not simply retried.
-func message(err error, changes bool) string {
+// plainError says in plain words what an error of a domain package means to Claude.
+type plainError struct {
+	err  error
+	text string
+}
+
+// knownErrors is every condition the tools report to Claude in plain words.
+var knownErrors = slices.Concat(mailErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors)
+
+// osaNotFound is the AppleScript error number for an item that does not exist.
+const osaNotFound = -1728
+
+// problemOf finds the plain words for err: a Problem it already is, or a known
+// condition. Anything else may hold the owner's data and has no words.
+func problemOf(err error) (Problem, bool) {
 	var p Problem
 	if errors.As(err, &p) {
+		return p, true
+	}
+	for _, k := range knownErrors {
+		if errors.Is(err, k.err) {
+			return Problem(k.text), true
+		}
+	}
+	var ev eventkit.Invalid
+	var cv contacts.Invalid
+	var oe *osa.Error
+	switch {
+	case errors.As(err, &ev):
+		return Problem(ev), true
+	case errors.As(err, &cv):
+		return Problem(cv), true
+	case errors.As(err, &oe) && oe.Kind == osa.KindUnavailable:
+		return Problem(oe.App + " is not available: open it and set it up, then try again"), true
+	case errors.As(err, &oe) && oe.Number == osaNotFound:
+		return "that item no longer exists; list or search again", true
+	}
+	return "", false
+}
+
+// message turns err into the short plain text Claude sees. Only text written
+// for the purpose reaches Claude, never an error's own. A change that failed
+// or timed out may still have happened, so it is not simply retried.
+func message(err error, changes bool) string {
+	if p, ok := problemOf(err); ok {
 		return clip(string(p))
 	}
 	var perm permissionError
@@ -38,15 +81,20 @@ func message(err error, changes bool) string {
 		return "missing permission: grant " + perm.MissingPermission() +
 			" to icloud-mcp in System Settings, Privacy & Security, then try again"
 	}
+	var oe *osa.Error
 	switch {
-	case errors.Is(err, context.DeadlineExceeded) && changes:
+	case errors.Is(err, osa.ErrNotStarted):
+		return "nothing was done; try again"
+	case (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &oe) && oe.Kind == osa.KindTimeout) && changes:
 		return "timed out; check whether it was done before trying again"
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &oe) && oe.Kind == osa.KindTimeout:
 		return "timed out; try again"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case changes:
+		return "failed; check whether it was done before trying again"
 	}
-	return clip(err.Error())
+	return "failed; try again"
 }
 
 // maxErrorTypes caps how much of an error's chain is logged.
@@ -86,12 +134,12 @@ func errorAttrs(err error) []any {
 
 // outcome is the audit outcome for a call's error.
 func outcome(err error) string {
-	var p Problem
+	_, plain := problemOf(err)
 	var perm permissionError
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
-	case errors.As(err, &p), errors.As(err, &perm) && perm.MissingPermission() != "":
+	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":
 		return audit.OutcomeRefused
 	}
 	return audit.OutcomeError

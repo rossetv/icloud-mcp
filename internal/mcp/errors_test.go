@@ -1,0 +1,190 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"syscall"
+	"testing"
+
+	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/mail"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
+	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
+	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/notes"
+)
+
+const (
+	fakePath = "/Users/example/secret.txt"
+	fakeText = "Dear Alex"
+)
+
+// Every condition a tool group reports, with the words Claude must get.
+var sentinelWords = map[string]map[error]string{
+	"mail": {
+		mailapp.ErrSendUnknown: "the send was cut short: it may have been sent; check Sent before trying again",
+		mailapp.ErrNotSent:     "not sent: Mail was busy; try again",
+		mailapp.ErrSendFailed:  "Mail could not send it; check Sent before trying again",
+		mailapp.ErrNoMsgID:     "this message has no Message-ID, so it cannot be erased safely; delete it to Trash instead",
+		mailapp.ErrNoTrash:     "this account has no Trash mailbox, so nothing was deleted",
+		mailapp.ErrNotErased:   "Mail did not erase it; it is still in Trash",
+		mailapp.ErrNoMailbox:   "no such mailbox in this message's account; list the mailboxes first",
+		mailapp.ErrNoArchive:   "this account has no Archive mailbox",
+		mailapp.ErrNotFound:    "message not found: it may have been moved or deleted; search again",
+		mailapp.ErrBadAddress:  "not a valid email address",
+		mailapp.ErrNoRecipient: "no recipient",
+		mail.ErrNotFound:       "message not found: it may have been moved or deleted; search again",
+		mail.ErrNotDownloaded:  "message is not downloaded; open it in Mail first",
+		mail.ErrNoAttachment:   "no such attachment",
+		mail.ErrCursor:         "invalid cursor; search again from the start",
+	},
+	"notes": {
+		notes.ErrLocked: "This note is locked; it can't be read.",
+		notes.ErrRich:   "this note has attachments, checklists, tables or drawings that a change would lose",
+	},
+	"drive": {
+		drive.ErrLinks:        "links aren't followed",
+		drive.ErrBadPath:      "path must be relative to iCloud Drive, without '..'",
+		drive.ErrNotFound:     "not found in iCloud Drive; list or search again",
+		drive.ErrExists:       "already exists; set overwrite to replace it",
+		drive.ErrFolderExists: "already exists",
+		drive.ErrIsFolder:     "that is a folder",
+		drive.ErrNotFolder:    "the parent is not a folder",
+		drive.ErrTooBig:       "file is larger than 30 MB",
+		drive.ErrRoot:         "that is a top-level folder and cannot be changed",
+		drive.ErrCross:        "moving between Desktop, Documents and the rest of iCloud Drive isn't supported",
+		drive.ErrDownload:     "still downloading from iCloud; try again shortly",
+		drive.ErrNotFile:      "not a regular file",
+		drive.ErrChanged:      "the path changed while in use; try again",
+		drive.ErrBadCursor:    "invalid cursor; list again from the start",
+		drive.ErrNoName:       "give part of a name to look for",
+	},
+	"messages": {
+		messages.ErrNoTarget:     "give either a chat or a handle",
+		messages.ErrBadChat:      "invalid chat id",
+		messages.ErrBadHandle:    "invalid handle: use a phone number like +15555550123 or an email address",
+		messages.ErrEmptyText:    "message text is empty",
+		messages.ErrBadFilePath:  "could not prepare the file",
+		messages.ErrNoFile:       "could not prepare the file",
+		messages.ErrOutside:      "attachment is outside the Messages attachments folder",
+		messages.ErrNoAttachment: "no such attachment",
+		messages.ErrCursor:       "invalid cursor; list again from the start",
+		messages.ErrEmptySearch:  "text is required",
+	},
+	"calendar": {
+		eventkit.ErrNotFound:   "not found; list or search again",
+		eventkit.ErrReadOnly:   "that calendar is read-only",
+		eventkit.ErrNoCalendar: "no such calendar; list the calendars first",
+	},
+	"contacts": {
+		contacts.ErrNotFound: "contact not found; search again",
+	},
+}
+
+func TestEveryKnownConditionReachesClaudeInPlainWords(t *testing.T) {
+	listed := 0
+	for group, words := range sentinelWords {
+		for sentinel, want := range words {
+			listed++
+			t.Run(group+"/"+sentinel.Error(), func(t *testing.T) {
+				// The Go-side error may carry a name or a path; Claude never sees it.
+				err := fmt.Errorf("%w: %s %s", sentinel, fakePath, fakeText)
+				for _, changes := range []bool{false, true} {
+					if got := message(err, changes); got != want {
+						t.Errorf("changes=%v: got %q, want %q", changes, got, want)
+					}
+				}
+				if _, ok := problemOf(err); !ok {
+					t.Error("not refused as a plain problem")
+				}
+			})
+		}
+	}
+	if listed != len(knownErrors) {
+		t.Errorf("%d conditions listed, %d known to the tools: list every one", listed, len(knownErrors))
+	}
+}
+
+func TestInvalidInputReachesClaudeAsItsFixedWords(t *testing.T) {
+	cases := map[string]error{
+		"span must be this or all": fmt.Errorf("update: %w", eventkit.Invalid("span must be this or all")),
+		"not a phone number":       fmt.Errorf("update: %w", contacts.Invalid("not a phone number")),
+	}
+	for want, err := range cases {
+		if got := message(err, true); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
+	leaks := map[string]error{
+		"sentence":   errors.New(fakeText),
+		"path error": fmt.Errorf("read: %w", &fs.PathError{Op: "open", Path: fakePath, Err: syscall.EIO}),
+		"joined":     errors.Join(errors.New(fakePath), errors.New(fakeText)),
+		"wrapped":    fmt.Errorf("%s: %w", fakeText, errors.New(fakePath)),
+	}
+	type tool struct {
+		reg   func(t *testing.T, err error) Register
+		name  string
+		args  any
+		write bool
+	}
+	tools := map[string]tool{
+		"notes read": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) }, "notes_list_folders", map[string]any{}, false},
+		"notes write": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) },
+			"notes_delete", map[string]any{"id": "n1"}, true},
+		"drive read": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
+			"drive_list", map[string]any{}, false},
+		"drive write": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
+			"drive_delete", map[string]any{"path": "a.txt"}, true},
+		"messages read": {func(t *testing.T, err error) Register {
+			r := newMessagesRig(t)
+			r.store.err = err
+			return MessageTools(r.store, r.sender, r.markers, r.stage.stage)
+		}, "messages_list_chats", map[string]any{}, false},
+		"messages write": {func(t *testing.T, err error) Register {
+			r := newMessagesRig(t)
+			r.sender.err = err
+			return MessageTools(r.store, r.sender, r.markers, r.stage.stage)
+		}, "messages_send_text", map[string]any{"to": "+15555550123", "text": "hi"}, true},
+		"contacts read": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+			"contact_read", map[string]any{"id": "c1"}, false},
+		"contacts write": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+			"contact_delete", map[string]any{"id": "c1"}, true},
+		"calendar read": {func(_ *testing.T, err error) Register { return CalendarTools(&fakeCalendar{err: err}) },
+			"calendar_list_calendars", map[string]any{}, false},
+		"calendar write": {func(_ *testing.T, err error) Register { return CalendarTools(&fakeCalendar{err: err}) },
+			"calendar_delete_event", map[string]any{"id": "e1"}, true},
+		"reminders read": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}) },
+			"reminder_list_lists", map[string]any{}, false},
+		"reminders write": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}) },
+			"reminder_delete", map[string]any{"id": "r1"}, true},
+		"mail read": {func(t *testing.T, err error) Register {
+			r := newMailRig(t)
+			r.store.err = err
+			return MailTools(r.store, r.app, r.markers, r.stage)
+		}, "mail_list_mailboxes", map[string]any{}, false},
+		"mail write": {func(t *testing.T, err error) Register {
+			r := newMailRig(t)
+			r.app.err = err
+			return MailTools(r.store, r.app, r.markers, r.stage)
+		}, "mail_mark_read", map[string]any{"id": 1, "read": true}, true},
+	}
+	for tname, tl := range tools {
+		for lname, leak := range leaks {
+			t.Run(tname+"/"+lname, func(t *testing.T) {
+				res, _ := callWith(t, tl.reg(t, leak), tl.name, tl.args)
+				want := "failed; try again"
+				if tl.write {
+					want = "failed; check whether it was done before trying again"
+				}
+				if !res.IsError || res.text() != want {
+					t.Errorf("got %+v, want error %q", res, want)
+				}
+			})
+		}
+	}
+}

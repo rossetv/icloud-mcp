@@ -69,7 +69,7 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 		Read(ts, Tool{Name: "mail_read", OpenWorld: true, Description: "Read one message: headers, text and its attachments by name, type and size." + mailUntrusted}, m.read)
 		Read(ts, Tool{Name: "mail_thread", OpenWorld: true, Description: "List the messages of the conversation a message belongs to, oldest first, including the owner's replies." + mailUntrusted}, m.thread)
 		Read(ts, Tool{Name: "mail_open_attachment", OpenWorld: true, Description: "Open one attachment of a message: PDF and text come back as text, common images as images, anything else as name, type and size." + mailUntrusted}, m.openAttachment)
-		Write(ts, Tool{Name: "mail_new_since", OpenWorld: true, Description: "Return the mail that arrived since this tool's previous call (not Sent, Drafts, Trash or Junk); the first call returns the last 24 hours. It remembers where it stopped, so a message it returned is not returned again; if more is waiting, more is true: call again." + mailUntrusted}, m.newSince)
+		Read(ts, Tool{Name: "mail_new_since", OpenWorld: true, Description: "Return the mail that arrived since this tool's previous call (not Sent, Drafts, Trash or Junk); the first call returns the last 24 hours. It moves its own marker, a note kept by this server and not in your mail, so a message it returned is not returned again; if more is waiting, more is true: call again." + mailUntrusted}, m.newSince)
 
 		Write(ts, Tool{Name: "mail_draft_new", Description: "Save a new message in Drafts. Nothing is sent."}, m.draftNew)
 		Write(ts, Tool{Name: "mail_draft_reply", Description: "Save a reply (or a reply to all) to a message in Drafts, with the original quoted. Nothing is sent."}, m.draftReply)
@@ -88,44 +88,22 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 	}
 }
 
-// mailMapErr turns the errors of the mail packages into plain words Claude can act on.
-func mailMapErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, mailapp.ErrSendUnknown):
-		return Problem("the send was cut short: it may have been sent; check Sent before trying again")
-	case errors.Is(err, mailapp.ErrNotSent):
-		return Problem("not sent: Mail was busy; try again")
-	case errors.Is(err, mailapp.ErrSendFailed):
-		return Problem("Mail could not send it; check Sent before trying again")
-	case errors.Is(err, mailapp.ErrNoMsgID):
-		return Problem("this message has no Message-ID, so it cannot be erased safely; delete it to Trash instead")
-	case errors.Is(err, mailapp.ErrNoTrash):
-		return Problem("this account has no Trash mailbox, so nothing was deleted")
-	case errors.Is(err, mailapp.ErrNotErased):
-		return Problem("Mail did not erase it; it is still in Trash")
-	case errors.Is(err, mailapp.ErrNoMailbox):
-		return Problem("no such mailbox in this message's account; list the mailboxes first")
-	case errors.Is(err, mailapp.ErrNoArchive):
-		return Problem("this account has no Archive mailbox")
-	case errors.Is(err, mailapp.ErrNotFound), errors.Is(err, mail.ErrNotFound):
-		return Problem("message not found: it may have been moved or deleted; search again")
-	case mailSafeTexts[err.Error()]:
-		return Problem(err.Error())
-	}
-	return err
-}
-
-// mailSafeTexts are errors of the mail packages whose text holds no mail content.
-var mailSafeTexts = map[string]bool{
-	"message is not downloaded":   true,
-	"no such attachment":          true,
-	"invalid cursor":              true,
-	"not a valid email address":   true,
-	"no recipient":                true,
-	"unreadable account list":     true,
-	"unreadable result from Mail": true,
+var mailErrors = []plainError{
+	{mailapp.ErrSendUnknown, "the send was cut short: it may have been sent; check Sent before trying again"},
+	{mailapp.ErrNotSent, "not sent: Mail was busy; try again"},
+	{mailapp.ErrSendFailed, "Mail could not send it; check Sent before trying again"},
+	{mailapp.ErrNoMsgID, "this message has no Message-ID, so it cannot be erased safely; delete it to Trash instead"},
+	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was deleted"},
+	{mailapp.ErrNotErased, "Mail did not erase it; it is still in Trash"},
+	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
+	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
+	{mailapp.ErrNotFound, "message not found: it may have been moved or deleted; search again"},
+	{mail.ErrNotFound, "message not found: it may have been moved or deleted; search again"},
+	{mail.ErrNotDownloaded, "message is not downloaded; open it in Mail first"},
+	{mail.ErrNoAttachment, "no such attachment"},
+	{mail.ErrCursor, "invalid cursor; search again from the start"},
+	{mailapp.ErrBadAddress, "not a valid email address"},
+	{mailapp.ErrNoRecipient, "no recipient"},
 }
 
 func mailRef(id int64) (mailapp.Ref, error) {
@@ -162,7 +140,7 @@ type mailMailboxesOut struct {
 func (m *mailTools) mailboxes(ctx context.Context, _ mailNoIn) (mailMailboxesOut, error) {
 	boxes, err := m.store.Mailboxes(ctx)
 	if err != nil {
-		return mailMailboxesOut{}, mailMapErr(err)
+		return mailMailboxesOut{}, err
 	}
 	out := mailMailboxesOut{Mailboxes: make([]mailMailboxOut, 0, len(boxes))}
 	for _, b := range boxes {
@@ -229,7 +207,7 @@ func mailParseWhen(field, s string) (time.Time, error) {
 func (m *mailTools) mailboxIDs(ctx context.Context, name, account string) ([]int64, error) {
 	boxes, err := m.store.Mailboxes(ctx)
 	if err != nil {
-		return nil, mailMapErr(err)
+		return nil, err
 	}
 	var out []int64
 	for _, b := range boxes {
@@ -261,7 +239,7 @@ func (m *mailTools) search(ctx context.Context, in mailSearchIn) (mailSearchOut,
 	}
 	page, err := m.store.Search(ctx, q)
 	if err != nil {
-		return mailSearchOut{}, mailMapErr(err)
+		return mailSearchOut{}, err
 	}
 	out := mailSearchOut{Messages: mailSummaries(page.Items), NextCursor: page.NextCursor}
 	if page.Partial {
@@ -299,7 +277,7 @@ func (m *mailTools) read(ctx context.Context, in mailIdIn) (mailMessageOut, erro
 	}
 	msg, err := m.store.Message(ctx, in.ID)
 	if err != nil {
-		return mailMessageOut{}, mailMapErr(err)
+		return mailMessageOut{}, err
 	}
 	out := mailMessageOut{mailSummaryOut: mailSummaries([]mail.Summary{msg.Summary})[0], Cc: msg.Cc, MessageID: msg.MessageID,
 		InReplyTo: msg.InReplyTo, Text: msg.Text, Truncated: msg.Truncated, BodyAvailable: msg.BodyAvailable,
@@ -321,7 +299,7 @@ func (m *mailTools) thread(ctx context.Context, in mailIdIn) (mailThreadOut, err
 	}
 	items, err := m.store.Thread(ctx, in.ID)
 	if err != nil {
-		return mailThreadOut{}, mailMapErr(err)
+		return mailThreadOut{}, err
 	}
 	return mailThreadOut{Messages: mailSummaries(items)}, nil
 }
@@ -369,7 +347,7 @@ func (m *mailTools) openAttachment(ctx context.Context, in mailOpenAttachmentIn)
 	}
 	res, err := m.store.Attachment(ctx, in.ID, in.Index)
 	if err != nil {
-		return mailOpenedOut{}, mailMapErr(err)
+		return mailOpenedOut{}, err
 	}
 	out := mailOpenedOut{Name: res.Name, Type: res.MIME, Size: res.Size, Kind: string(res.Kind),
 		Text: res.Text, Truncated: res.Truncated, Note: res.Note}
@@ -391,7 +369,7 @@ type mailNewSinceOut struct {
 func (m *mailTools) newSince(ctx context.Context, in mailNewSinceIn) (mailNewSinceOut, error) {
 	page, err := m.store.NewSince(ctx, m.markers, in.Limit)
 	if err != nil {
-		return mailNewSinceOut{}, mailMapErr(err)
+		return mailNewSinceOut{}, err
 	}
 	return mailNewSinceOut{Messages: mailSummaries(page.Items), More: page.More}, nil
 }
@@ -502,7 +480,7 @@ func (m *mailTools) original(ctx context.Context, id int64) (*mime.Message, []by
 	}
 	raw, err := m.store.Raw(ctx, id)
 	if err != nil {
-		return nil, nil, mailMapErr(err)
+		return nil, nil, err
 	}
 	msg, err := mime.Parse(bytes.NewReader(raw), mime.Limits{})
 	if err != nil {
@@ -587,7 +565,7 @@ func (m *mailTools) compose(ctx context.Context, in mailComposeIn, send bool) (m
 	defer m.app.AfterCall(ctx, done)
 	a, err := m.app.Compose(ctx, mailapp.Draft{From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc,
 		Subject: in.Subject, Body: in.Body, Attachments: paths, Send: send})
-	return a, len(in.To) + len(in.Cc) + len(in.Bcc), mailMapErr(err)
+	return a, len(in.To) + len(in.Cc) + len(in.Bcc), err
 }
 
 func (m *mailTools) draftNew(ctx context.Context, in mailComposeIn) (mailDraftOut, error) {
@@ -617,7 +595,7 @@ func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (maila
 	}
 	accounts, err := m.app.Accounts(ctx)
 	if err != nil {
-		return mailapp.Acted{}, 0, mailMapErr(err)
+		return mailapp.Acted{}, 0, err
 	}
 	own := map[string]bool{}
 	for _, a := range accounts {
@@ -636,7 +614,7 @@ func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (maila
 	defer m.app.AfterCall(ctx, done)
 	a, err := m.app.Reply(ctx, r, mailapp.ReplyOpts{All: in.All, Body: in.Body + "\n\n" + mime.QuoteForReply(msg),
 		From: from, Attachments: paths, Send: send})
-	return a, mailRepliedTo(msg, own, in.All), mailMapErr(err)
+	return a, mailRepliedTo(msg, own, in.All), err
 }
 
 // mailAddressedTo is the first of the original's recipients that is one of Mail's own addresses.
@@ -698,7 +676,7 @@ func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (m
 	}
 	a, err := m.app.Forward(ctx, r, mailapp.ForwardOpts{To: in.To, Body: in.Body + "\n\n" + mailForwarded(msg),
 		From: in.From, IncludeAttachments: !in.SkipAttachments, Send: send})
-	return a, len(in.To), mailMapErr(err)
+	return a, len(in.To), err
 }
 
 func mailForwarded(msg *mime.Message) string {
@@ -755,7 +733,7 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 		err = nil
 	}
 	if err != nil {
-		return mailSentOut{}, mailMapErr(err)
+		return mailSentOut{}, err
 	}
 	out := mailSent(a, n)
 	out.draftID, out.DraftRemoved = in.ID, &removed
@@ -787,7 +765,7 @@ func (m *mailTools) change(id int64, done string, do func(mailapp.Ref) (mailapp.
 	}
 	a, err := do(r)
 	if err != nil {
-		return mailChangedOut{}, mailMapErr(err)
+		return mailChangedOut{}, err
 	}
 	return mailChangedOut{Done: done, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, was: id}, nil
 }
@@ -851,7 +829,7 @@ func (m *mailTools) delete(ctx context.Context, in mailTargetIn) (mailRemovedOut
 	}
 	a, err := m.app.Delete(ctx, r)
 	if err != nil {
-		return mailRemovedOut{}, mailMapErr(err)
+		return mailRemovedOut{}, err
 	}
 	return mailRemovedOut{Deleted: true, ID: in.ID, Subject: a.Subject,
 		Note: "moved to " + a.Mailbox + "; it can be moved back, and it has a new id there"}, nil
@@ -864,7 +842,7 @@ func (m *mailTools) erase(ctx context.Context, in mailTargetIn) (mailRemovedOut,
 	}
 	a, err := m.app.Erase(ctx, r)
 	if err != nil {
-		return mailRemovedOut{}, mailMapErr(err)
+		return mailRemovedOut{}, err
 	}
 	return mailRemovedOut{Deleted: true, Permanent: true, ID: in.ID, Subject: a.Subject,
 		Note: "erased permanently; it cannot be recovered"}, nil

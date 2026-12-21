@@ -140,3 +140,7 @@ func ContactTools(s ContactStore) Register {
 			})
 	}
 }
+
+var contactErrors = []plainError{
+	{contacts.ErrNotFound, "contact not found; search again"},
+}

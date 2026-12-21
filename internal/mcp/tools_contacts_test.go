@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -110,9 +109,9 @@ func TestContactErrorsAreInPlainWords(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.text(), "Contacts") {
 		t.Errorf("result %q", res.text())
 	}
-	res, _ = callWith(t, ContactTools(&fakeContacts{err: errors.Join(contacts.ErrInvalid, errors.New("not an email address"))}), "contact_create",
+	res, _ = callWith(t, ContactTools(&fakeContacts{err: contacts.Invalid("not an email address")}), "contact_create",
 		map[string]any{"givenName": "Ada"})
-	if !res.IsError || strings.Contains(res.text(), "\n") {
+	if !res.IsError || res.text() != "not an email address" {
 		t.Errorf("result %q", res.text())
 	}
 }

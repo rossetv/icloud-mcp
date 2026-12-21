@@ -266,7 +266,7 @@ func occurrenceAndSpan(ref eventRef, span string) (*time.Time, eventkit.Span, er
 	}
 	sp, err := eventkit.ParseSpan(span)
 	if err != nil {
-		return nil, "", Problem(err.Error())
+		return nil, "", err
 	}
 	return occ, sp, nil
 }
@@ -311,4 +311,10 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+var calendarErrors = []plainError{
+	{eventkit.ErrNotFound, "not found; list or search again"},
+	{eventkit.ErrReadOnly, "that calendar is read-only"},
+	{eventkit.ErrNoCalendar, "no such calendar; list the calendars first"},
 }

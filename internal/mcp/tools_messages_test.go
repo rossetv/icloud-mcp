@@ -237,9 +237,9 @@ func TestMessagesNewMovesOnlyPastWhatItReturned(t *testing.T) {
 
 func TestMessagesNewLeavesTheMarkerWhenTheStoreFails(t *testing.T) {
 	rig := newMessagesRig(t)
-	rig.store.err = errors.New("messages database is busy")
+	rig.store.err = errors.New("messages database is busy: Dear Alex")
 	r := rig.call("messages_new", map[string]any{})
-	if !r.IsError || !strings.Contains(r.text(), "busy") {
+	if !r.IsError || r.text() != "failed; try again" {
 		t.Fatalf("result %+v", r)
 	}
 	if _, ok, _ := rig.markers.Get("messages"); ok {
@@ -291,7 +291,7 @@ func TestMessagesSendTextMapsTheTargetAndIsAudited(t *testing.T) {
 
 func TestMessagesSendRefusalsAreShownAndNothingIsRecordedAsSent(t *testing.T) {
 	rig := newMessagesRig(t)
-	rig.sender.err = errors.New("give either a chat or a handle")
+	rig.sender.err = messages.ErrNoTarget
 	r := rig.call("messages_send_text", map[string]any{"text": "x"})
 	if !r.IsError || !strings.Contains(r.text(), "chat or a handle") {
 		t.Fatalf("result %+v", r)

@@ -2,18 +2,13 @@ package mcp
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"io/fs"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
-	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
 )
 
@@ -205,7 +200,7 @@ func TestNotesChangeKeepsWhatWasNotGivenAndIsAudited(t *testing.T) {
 }
 
 func TestNotesChangeRefusalFromTheStoreIsShownAndAudited(t *testing.T) {
-	a, call := noteHandler(t, &fakeNotes{err: errors.New("this note has attachments, checklists, tables or drawings that a change would lose")})
+	a, call := noteHandler(t, &fakeNotes{err: notes.ErrRich})
 	r := call("notes_change", map[string]any{"id": "n1", "title": "x"})
 	if !r.IsError || !strings.Contains(r.text(), "would lose") {
 		t.Fatalf("result %+v", r)
@@ -229,43 +224,5 @@ func TestNotesDeleteNamesWhatWentToRecentlyDeleted(t *testing.T) {
 		if tool.Name == "notes_delete" && !strings.Contains(tool.Description, "Recently Deleted") {
 			t.Errorf("description %q", tool.Description)
 		}
-	}
-}
-
-func TestPlainErrShowsOnlySentencesTheCodeWrote(t *testing.T) {
-	sentence := errors.New("already exists; set overwrite to replace it")
-	notFound := &osa.Error{Kind: osa.KindScript, App: "Notes", Number: osaNotFound}
-	cases := []struct {
-		name string
-		err  error
-		want string // "" means left as it is
-	}{
-		{"sentence", sentence, "already exists"},
-		{"wrapped sentence", fmt.Errorf("readNote: %w", sentence), "readNote: already exists"},
-		{"joined", errors.Join(sentence, errors.New("and more")), "already exists"},
-		{"path error", &fs.PathError{Op: "open", Path: "/Users/someone/Secret plan.txt", Err: syscall.EIO}, ""},
-		{"wrapped path error", fmt.Errorf("read: %w", &fs.PathError{Op: "open", Path: "/Users/someone/Secret plan.txt", Err: syscall.EIO}), ""},
-		{"script error", &osa.Error{Kind: osa.KindScript, App: "Notes"}, ""},
-		{"item gone", notFound, "no longer exists"},
-		{"not started", fmt.Errorf("%w: %w", osa.ErrNotStarted, context.DeadlineExceeded), "nothing was done"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := plainErr(c.err)
-			var p Problem
-			isProblem := errors.As(got, &p)
-			switch {
-			case c.want == "" && (isProblem || !errors.Is(got, c.err)):
-				t.Fatalf("shown: %v", got)
-			case c.want != "" && (!isProblem || !strings.Contains(string(p), c.want)):
-				t.Fatalf("got %v, want a problem with %q", got, c.want)
-			}
-		})
-	}
-	if plainErr(nil) != nil {
-		t.Error("nil became an error")
-	}
-	if err := plainErr(context.DeadlineExceeded); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("timeout hidden: %v", err)
 	}
 }

@@ -247,7 +247,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	want := map[string]hints{
 		"mail_list_mailboxes": {true, false}, "mail_search": {true, false}, "mail_read": {true, false},
 		"mail_thread": {true, false}, "mail_open_attachment": {true, false},
-		"mail_new_since": {false, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
+		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false},
 		"mail_send_new": {false, true}, "mail_send_reply": {false, true}, "mail_send_forward": {false, true},
@@ -708,10 +708,10 @@ func (mailNoRunner) Call(context.Context, string, ...any) (any, error) {
 	return nil, errors.New("the script must not run")
 }
 
-func TestMailPackageErrorsWithPlainTextReachClaudeAsTheyAre(t *testing.T) {
+func TestMailPackageErrorsReachClaudeInPlainWords(t *testing.T) {
 	r := newMailRig(t)
-	r.store.err = errors.New("message is not downloaded")
-	if res := r.call(t, "mail_open_attachment", map[string]any{"id": 1, "index": 0}); res.text() != "message is not downloaded" {
+	r.store.err = mail.ErrNotDownloaded
+	if res := r.call(t, "mail_open_attachment", map[string]any{"id": 1, "index": 0}); res.text() != "message is not downloaded; open it in Mail first" {
 		t.Errorf("store: got %q", res.text())
 	}
 

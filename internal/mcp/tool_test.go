@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -137,10 +139,16 @@ func TestErrorsBecomePlainToolErrors(t *testing.T) {
 		}, "not sent: Mail was busy; try again", audit.OutcomeRefused},
 		{"panic", Read[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
 			panic("secret subject line")
-		}, "internal error", audit.OutcomeError},
-		{"other", Read[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
+		}, "failed; try again", audit.OutcomeError},
+		{"other read", Read[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
 			return echoOut{}, errors.New("message not found\ngoroutine 1 [running]")
-		}, "message not found", audit.OutcomeError},
+		}, "failed; try again", audit.OutcomeError},
+		{"other write", Write[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
+			return echoOut{}, fmt.Errorf("move: %w", &fs.PathError{Op: "open", Path: "/Users/example/secret.txt", Err: syscall.EIO})
+		}, "failed; check whether it was done before trying again", audit.OutcomeError},
+		{"not started", Write[echoIn, echoOut], func(context.Context, echoIn) (echoOut, error) {
+			return echoOut{}, fmt.Errorf("%w: %w", osa.ErrNotStarted, context.DeadlineExceeded)
+		}, "nothing was done; try again", audit.OutcomeError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -151,7 +159,7 @@ func TestErrorsBecomePlainToolErrors(t *testing.T) {
 			if !r.IsError || !strings.Contains(r.text(), c.want) {
 				t.Fatalf("result %+v, want error with %q", r, c.want)
 			}
-			if strings.HasPrefix(c.name, "problem") && r.text() != c.want {
+			if (strings.HasPrefix(c.name, "problem") || strings.HasPrefix(c.name, "other") || c.name == "panic") && r.text() != c.want {
 				t.Fatalf("problem text %q, want it as is", r.text())
 			}
 			if strings.Contains(r.text(), "goroutine") || strings.Contains(r.text(), "secret") {
@@ -258,7 +266,7 @@ func TestNilResultIsAFailureNotACrash(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := &fakeAudit{}
 			r := callTool(t, newHandler(t, testDeps(a, reg)), "t", map[string]any{"query": "x"})
-			if !r.IsError || !strings.Contains(r.text(), "internal error") {
+			if !r.IsError || !strings.HasPrefix(r.text(), "failed; ") {
 				t.Fatalf("result %+v", r)
 			}
 			if e := a.all(); len(e) != 1 || e[0].Outcome != audit.OutcomeError {

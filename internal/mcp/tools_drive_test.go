@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -155,7 +156,7 @@ func TestDriveReadGivesTextAsTextAndImagesAsImages(t *testing.T) {
 }
 
 func TestDriveReadOfAFileStillInTheCloudSaysSo(t *testing.T) {
-	_, call := driveHandler(t, &fakeDrive{err: errors.New("still downloading from iCloud; try again shortly")})
+	_, call := driveHandler(t, &fakeDrive{err: fmt.Errorf("%w: /Users/example/secret.txt", drive.ErrDownload)})
 	r := call("drive_read", map[string]any{"path": "big.pdf"})
 	if !r.IsError || !strings.Contains(r.text(), "still downloading") {
 		t.Fatalf("result %+v", r)
@@ -261,7 +262,7 @@ func TestDriveDeleteGoesToTheTrashAndNamesWhatWasDeleted(t *testing.T) {
 }
 
 func TestDriveErrorsAreShortAndPlain(t *testing.T) {
-	_, call := driveHandler(t, &fakeDrive{err: errors.New("path must be relative to iCloud Drive, without '..'")})
+	_, call := driveHandler(t, &fakeDrive{err: drive.ErrBadPath})
 	r := call("drive_create_folder", map[string]any{"path": "../x"})
 	if !r.IsError || !strings.Contains(r.text(), "relative to iCloud Drive") {
 		t.Fatalf("result %+v", r)
