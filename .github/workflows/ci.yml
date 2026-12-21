@@ -1,0 +1,216 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A new run cancels the one in flight for the same pull request.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least-privilege default: jobs opt in to the permissions they need.
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.select.outputs.code }}
+      deps: ${{ steps.select.outputs.deps }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's run checks out the merge commit, whose first parent is the base. A
+          # push may bring several commits, so it diffs from the commit main was at before.
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 2 }}
+
+      - name: What changed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+        run: |
+          set -o pipefail
+          base=
+          if [ "$EVENT" = pull_request ]; then
+            base=HEAD^1
+          # A new branch (all zeros), a forced push or a commit no longer held run everything.
+          elif [ "$FORCED" != true ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          if [ -n "$base" ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base" HEAD)"; then
+            echo "$changed"
+            # Documentation alone runs no code check.
+            if grep -qvE '^(docs/|.*\.md$|LICENSE$)' <<< "$changed"; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "code=false" >> "$GITHUB_OUTPUT"
+            fi
+            # Only a change to what is installed needs the dependency review.
+            if grep -qE '^go\.(mod|sum)$' <<< "$changed"; then
+              echo "deps=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "deps=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'code=true\ndeps=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    name: Tests
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - run: go test -p 4 ./...
+
+  lint:
+    name: Lint (gofmt, go vet, golangci-lint)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install golangci-lint
+        run: |
+          curl -fsSL --retry 3 -o golangci-lint.tar.gz \
+            https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-darwin-arm64.tar.gz
+          echo "5ef5f36a7147e91dc58ef9ef4d11bb7bad5ead0c76eb6c01327a73c641d1dcc3  golangci-lint.tar.gz" | shasum -a 256 -c -
+          tar -xzf golangci-lint.tar.gz -C "${RUNNER_TEMP}" --strip-components=1 golangci-lint-2.14.0-darwin-arm64/golangci-lint
+          sudo install "${RUNNER_TEMP}/golangci-lint" /usr/local/bin/golangci-lint
+          rm golangci-lint.tar.gz
+
+      - name: gofmt
+        run: |
+          test -z "$(gofmt -l .)" || { echo "run gofmt on:"; gofmt -l .; exit 1; }
+
+      - run: go vet ./...
+
+      - run: golangci-lint run ./...
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz -C "${RUNNER_TEMP}" gitleaks
+          sudo install "${RUNNER_TEMP}/gitleaks" /usr/local/bin/gitleaks
+          rm gitleaks.tar.gz
+
+      - name: Look for secrets in the pull request's commits
+        # A pull request checkout is a merge commit GitHub makes; skip it and scan the branch's commits.
+        run: scripts/hooks/scan "HEAD^1..HEAD^2"
+
+  vulnerability-scan:
+    name: Vulnerability scan (govulncheck)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: govulncheck
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  dependency-review:
+    name: Dependency review
+    needs: changes
+    # Only a pull request that changes what is installed: go.mod or go.sum.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        # Fails the pull request when a change adds a dependency with a known
+        # moderate-or-worse advisory. Free on public repositories.
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  build:
+    name: Build ({{ matrix.arch }})
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    # Both builds run on the arm64 runner; the amd64 one cross-compiles with cgo.
+    runs-on: macos-15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            cc: clang
+          - arch: amd64
+            cc: clang -arch x86_64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          CGO_ENABLED: "1"
+          GOARCH: ${{ matrix.arch }}
+          CC: ${{ matrix.cc }}
+        run: go build -trimpath -o "bin/icloud-mcp-${{ matrix.arch }}" ./cmd/icloud-mcp
