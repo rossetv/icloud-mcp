@@ -176,7 +176,7 @@ func TestEraseNeverClaimsSuccessWhenMessageSurvives(t *testing.T) {
 
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
-	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed} {
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errNoMsgID: ErrNoMsgID} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
 			t.Errorf("%d: %v", num, err)

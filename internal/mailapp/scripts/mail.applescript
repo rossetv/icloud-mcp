@@ -186,38 +186,54 @@ on namedMailbox(acct, names)
 	return missing value
 end namedMailbox
 
+-- The application's trash mailbox spans every account, so only the account's own will do.
 on trashOf(m)
-	tell application "Mail"
-		set acct to account of (mailbox of m)
-		set b to my namedMailbox(acct, {"Deleted Messages", "Trash", "Bin"})
-		if b is missing value then return trash mailbox
-		return b
-	end tell
+	tell application "Mail" to set acct to account of (mailbox of m)
+	set b to my namedMailbox(acct, {"Deleted Messages", "Trash", "Bin"})
+	if b is missing value then error "no trash mailbox" number 9005
+	return b
 end trashOf
 
+-- Mail gives a moved message a new id, so the copy in Trash is found as the one
+-- new id with the same Message-ID; any other copy there is left alone.
 on eraseMsg(m)
 	tell application "Mail"
 		set mid to message id of m
+		if mid is missing value or mid is "" then error "no message id" number 9006
 		set tb to my trashOf(m)
-		if name of (mailbox of m) is not (name of tb) then
+		if (mailbox of m) is tb then
+			set target to id of m
+		else
+			set known to id of (messages of tb whose message id is mid)
 			move m to tb
-			delay 1
+			set target to 0
+			repeat 20 times
+				delay 0.5
+				set fresh to {}
+				repeat with x in (id of (messages of tb whose message id is mid))
+					if known does not contain (contents of x) then set end of fresh to (contents of x)
+				end repeat
+				if (count of fresh) > 1 then return false
+				if (count of fresh) is 1 then
+					set target to item 1 of fresh
+					exit repeat
+				end if
+			end repeat
+			if target is 0 then return false
 		end if
 		repeat with attempt from 1 to 3
-			set ms to (messages of tb whose message id is mid)
+			set ms to (messages of tb whose id is target)
 			if (count of ms) is 0 then return true
-			repeat with x in ms
-				try
-					if attempt is 2 then
-						set deleted status of x to true
-					else
-						delete x
-					end if
-				end try
-			end repeat
+			try
+				if attempt is 2 then
+					set deleted status of (item 1 of ms) to true
+				else
+					delete (item 1 of ms)
+				end if
+			end try
 			delay 1
 		end repeat
-		return ((count of (messages of tb whose message id is mid)) is 0)
+		return ((count of (messages of tb whose id is target)) is 0)
 	end tell
 end eraseMsg
 

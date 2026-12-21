@@ -87,6 +87,8 @@ const (
 	errNoMailbox = 9002
 	errNoArchive = 9003
 	errSendFail  = 9004
+	errNoTrash   = 9005
+	errNoMsgID   = 9006
 )
 
 var (
@@ -95,6 +97,8 @@ var (
 	ErrNoArchive  = errors.New("this account has no archive mailbox")
 	ErrSendFailed = errors.New("mail could not send it")
 	ErrNotErased  = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
+	ErrNoTrash    = errors.New("this account has no trash mailbox")
+	ErrNoMsgID    = errors.New("this message has no Message-ID, so it cannot be erased safely")
 )
 
 func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, error) {
@@ -110,6 +114,10 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrNoArchive
 		case errSendFail:
 			return nil, ErrSendFailed
+		case errNoTrash:
+			return nil, ErrNoTrash
+		case errNoMsgID:
+			return nil, ErrNoMsgID
 		}
 	}
 	return v, err
