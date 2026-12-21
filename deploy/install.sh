@@ -149,7 +149,8 @@ read_password_file() {
 }
 
 # The password goes through printf, a shell builtin, and a pipe: never onto a command line.
-# security -i can exit 0 when the unlock failed, so the keychain is asked afterwards.
+# The exit status of security -i is the answer: 0 unlocked, non-zero wrong password. A prompt
+# that never gets an answer is killed after 10 seconds so it cannot hang an unattended run.
 unlock_keychain() {
 	if [ -z "$pw_file" ]; then
 		security unlock-keychain "$keychain"
@@ -157,9 +158,14 @@ unlock_keychain() {
 		return
 	fi
 	keychain_unlocked=1
-	printf 'unlock-keychain -p %s %s\n' "$pw" "$keychain" | security -i >/dev/null || true
-	security show-keychain-info "$keychain" >/dev/null 2>&1 ||
-		die "the keychain password file does not unlock $keychain"
+	local pid watchdog status=0
+	printf 'unlock-keychain -p %s %s\n' "$pw" "$keychain" | security -i >/dev/null &
+	pid=$!
+	(/bin/sleep 10 && kill "$pid" 2>/dev/null) &
+	watchdog=$!
+	wait "$pid" || status=$?
+	kill "$watchdog" 2>/dev/null || true
+	[ "$status" = 0 ] || die "the keychain password file does not unlock $keychain"
 }
 
 # The release workflow signs with cosign 3, whose bundle format older versions cannot read.

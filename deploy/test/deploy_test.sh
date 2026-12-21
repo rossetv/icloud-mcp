@@ -71,7 +71,7 @@ case " $* " in
 esac
 EOF
 # security -i reads its commands from stdin: only the command's name is logged, never the password.
-# The unlock works when the password sent matches $T/ctl/password; the keychain then counts as open.
+# The unlock exits 0 when the password sent matches $T/ctl/password, 51 when not.
 stub security <<'EOF'
 case "$1" in
 -i)
@@ -79,9 +79,13 @@ case "$1" in
 	echo "security-i $cmd" >>"$T/calls"
 	pw="${rest#-p }"
 	pw="${pw%% *}"
-	[ "$pw" != "$(cat "$T/ctl/password" 2>/dev/null)" ] || : >"$T/unlocked"
+	if [ "$pw" != "$(cat "$T/ctl/password" 2>/dev/null)" ]; then
+		echo "security: SecKeychainUnlock: The user name or passphrase you entered is not correct." >&2
+		echo "unlock-keychain: returned -25293" >&2
+		exit 51
+	fi
+	: >"$T/unlocked"
 	;;
-show-keychain-info) [ -e "$T/unlocked" ] ;;
 lock-keychain) rm -f "$T/unlocked" ;;
 create-keychain) : >"$2" ;;
 delete-keychain) rm -f "$2" ;;
