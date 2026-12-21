@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+func openFlagged(p string) (*Log, error) {
+	return OpenWith(p, func(os.FileInfo) uint32 { return sfAppend })
+}
+
+func TestALogWithoutTheAppendOnlyFlagIsRefused(t *testing.T) {
+	p := newFile(t, "")
+	_, err := Open(p) // a fresh temporary file has no system flags
+	if err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func newFile(t *testing.T, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "audit.log")
@@ -31,7 +43,7 @@ func lines(t *testing.T, p string) []string {
 
 func TestExistingContentIsKeptAndLinesAreAppended(t *testing.T) {
 	p := newFile(t, "old line\n")
-	l, err := Open(p)
+	l, err := openFlagged(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +68,7 @@ func TestExistingContentIsKeptAndLinesAreAppended(t *testing.T) {
 
 func TestMissingFileIsNotCreated(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "none.log")
-	_, err := Open(p)
+	_, err := openFlagged(p)
 	if err == nil || !strings.Contains(err.Error(), "audit_log") {
 		t.Fatalf("err %v", err)
 	}
@@ -71,17 +83,17 @@ func TestSymlinkAndNonRegularAreRefused(t *testing.T) {
 	if err := os.Symlink(p, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(link); err == nil {
+	if _, err := openFlagged(link); err == nil {
 		t.Fatal("symlink accepted")
 	}
-	if _, err := Open(t.TempDir()); err == nil {
+	if _, err := openFlagged(t.TempDir()); err == nil {
 		t.Fatal("directory accepted")
 	}
 }
 
 func TestConcurrentRecordsAreWholeLines(t *testing.T) {
 	p := newFile(t, "")
-	l, _ := Open(p)
+	l, _ := openFlagged(p)
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
@@ -114,7 +126,7 @@ func TestConcurrentRecordsAreWholeLines(t *testing.T) {
 
 func TestIDsAreCappedAndSanitised(t *testing.T) {
 	p := newFile(t, "")
-	l, _ := Open(p)
+	l, _ := openFlagged(p)
 	ids := make([]string, 80)
 	for i := range ids {
 		ids[i] = "id\n\x00" + strings.Repeat("x", 300)
@@ -140,7 +152,7 @@ func TestIDsAreCappedAndSanitised(t *testing.T) {
 
 func TestWriteFailureIsReturned(t *testing.T) {
 	p := newFile(t, "")
-	l, _ := Open(p)
+	l, _ := openFlagged(p)
 	_ = l.Close()
 	if err := l.Record(Entry{Tool: "t", Outcome: OutcomeOK}); err == nil {
 		t.Fatal("expected error")
@@ -153,7 +165,7 @@ func TestWritableByOthersIsRefused(t *testing.T) {
 		if err := os.Chmod(p, mode); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(p); err == nil {
+		if _, err := openFlagged(p); err == nil {
 			t.Fatalf("mode %o accepted", mode)
 		}
 	}
@@ -164,7 +176,7 @@ func TestFileOfAnotherUserIsRefused(t *testing.T) {
 	old := getuid
 	getuid = func() int { return os.Getuid() + 1 }
 	defer func() { getuid = old }()
-	if _, err := Open(p); err == nil {
+	if _, err := openFlagged(p); err == nil {
 		t.Fatal("foreign owner accepted")
 	}
 }

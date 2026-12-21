@@ -56,11 +56,25 @@ type Log struct {
 // getuid is replaced in tests.
 var getuid = os.Getuid
 
+// sfAppend is the system append-only flag: not even the owner can rewrite the file.
+const sfAppend = 0x00040000
+
+func systemFlags(fi os.FileInfo) uint32 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return st.Flags
+	}
+	return 0
+}
+
 // Open opens an existing log for appending. It never creates or truncates the
 // file, and refuses a symlink, a file that is not regular, one that group or
-// others can write, or one owned by another user. The program never rotates the
-// file: the append-only flag forbids renaming, and entries are small and hold no content.
-func Open(path string) (*Log, error) {
+// others can write, one owned by another user, or one without the system
+// append-only flag. The program never rotates the file: the flag forbids
+// renaming, and entries are small and hold no content.
+func Open(path string) (*Log, error) { return OpenWith(path, systemFlags) }
+
+// OpenWith is Open with another way to read the file's system flags, for tests.
+func OpenWith(path string, flagsOf func(os.FileInfo) uint32) (*Log, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -80,6 +94,10 @@ func Open(path string) (*Log, error) {
 	if fi.Mode().Perm()&0o022 != 0 {
 		_ = f.Close()
 		return nil, errors.New("audit log must not be writable by others (audit_log setting)")
+	}
+	if flagsOf(fi)&sfAppend == 0 {
+		_ = f.Close()
+		return nil, errors.New("audit log is not append-only: run the installer's audit step (chflags sappnd)")
 	}
 	return &Log{f: f, now: time.Now}, nil
 }
