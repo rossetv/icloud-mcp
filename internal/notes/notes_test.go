@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -264,5 +265,38 @@ func TestFindClampsLimitAndPassesBudget(t *testing.T) {
 	}
 	if f.calls[0].args[2] != maxLimit || f.calls[1].args[2] != maxLimit || f.calls[1].args[3] != int(bodyBudget/time.Second) {
 		t.Fatalf("args %v %v", f.calls[0].args, f.calls[1].args)
+	}
+}
+
+func TestScriptReadsAContainerBeforeItsName(t *testing.T) {
+	// Notes answers "name of container of note …" in one event with -1728; the
+	// container must be fetched first.
+	if strings.Contains(source, "of (container of") {
+		t.Error("script reads a property of a container in one step")
+	}
+}
+
+func TestScriptVariablesAreNotAppleScriptTerms(t *testing.T) {
+	// A name such as "locked" is a scripting-addition term: setting it fails at run time with -10006.
+	names := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?:set|repeat with) (\w+) (?:to|in)\b`).FindAllStringSubmatch(source, -1) {
+		names[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`(?m)^on \w+\(([^)]*)\)`).FindAllStringSubmatch(source, -1) {
+		for _, a := range strings.Split(m[1], ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				names[a] = true
+			}
+		}
+	}
+	for n := range names {
+		s, err := osa.Compile("Notes", "on t()\nset "+n+" to 5\nreturn "+n+"\nend t")
+		if err != nil {
+			t.Errorf("%q: %v", n, err)
+			continue
+		}
+		if v, err := s.Call(context.Background(), "t"); err != nil || v != int64(5) {
+			t.Errorf("%q is not a plain variable: %v", n, err)
+		}
 	}
 }
