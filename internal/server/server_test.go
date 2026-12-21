@@ -1,0 +1,270 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	goodToken = "0123456789abcdef0123456789abcdef"
+	host      = "mcp.example.com"
+	secret    = "gateway-secret-value"
+)
+
+type fakeAccess struct{}
+
+func (fakeAccess) Check(_ context.Context, a string) (string, error) {
+	if a == "good" {
+		return "me@example.com", nil
+	}
+	return "", errors.New("bad")
+}
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+func baseOpts(buf *bytes.Buffer, c *clock) Options {
+	return Options{
+		PublicHost: host, Token: []byte(goodToken),
+		MaxRequestBytes: 1024, MaxResponseBytes: 64, CallTimeout: time.Second, RequestsPerMinute: 60,
+		Logger: slog.New(slog.NewTextHandler(buf, nil)), now: c.now,
+	}
+}
+
+type env struct {
+	h     http.Handler
+	logs  *bytes.Buffer
+	clk   *clock
+	seen  *http.Request
+	calls int
+	reply func(w http.ResponseWriter)
+}
+
+func newEnv(t *testing.T, mod func(*Options)) *env {
+	t.Helper()
+	e := &env{logs: &bytes.Buffer{}, clk: &clock{time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}}
+	e.reply = func(w http.ResponseWriter) { io.WriteString(w, `{"ok":true}`) }
+	mcp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.calls++
+		e.seen = r
+		e.reply(w)
+	})
+	o := baseOpts(e.logs, e.clk)
+	if mod != nil {
+		mod(&o)
+	}
+	h, err := New(o, mcp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h = h
+	return e
+}
+
+func req(mod func(*http.Request)) *http.Request {
+	r := httptest.NewRequest("POST", "http://"+host+"/mcp", strings.NewReader(`{"method":"tools/call","params":{"name":"mail_search","arguments":{"q":"SECRETBODY"}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+goodToken)
+	if mod != nil {
+		mod(r)
+	}
+	return r
+}
+
+func (e *env) do(r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+func TestRefusals(t *testing.T) {
+	gw := func(o *Options) { o.GatewaySecret = []byte(secret) }
+	tests := []struct {
+		name string
+		mod  func(*Options)
+		r    func(*http.Request)
+		code int
+	}{
+		{"ok", nil, nil, 200},
+		{"wrong path", nil, func(r *http.Request) { r.URL.Path = "/mcp/x" }, 404},
+		{"wrong host", nil, func(r *http.Request) { r.Host = "evil.example.org" }, 421},
+		{"host with unexpected port", nil, func(r *http.Request) { r.Host = host + ":8443" }, 421},
+		{"host case-insensitive", nil, func(r *http.Request) { r.Host = "MCP.Example.COM" }, 200},
+		{"origin present", nil, func(r *http.Request) { r.Header.Set("Origin", "https://example.org") }, 403},
+		{"gateway missing", gw, nil, 403},
+		{"gateway wrong", gw, func(r *http.Request) { r.Header.Set(gatewayHeader, "nope") }, 403},
+		{"gateway right", gw, func(r *http.Request) { r.Header.Set(gatewayHeader, secret) }, 200},
+		{"get refused", nil, func(r *http.Request) { r.Method = "GET" }, 405},
+		{"wrong content type", nil, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
+		{"no token", nil, func(r *http.Request) { r.Header.Del("Authorization") }, 401},
+		{"wrong token", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+goodToken[:31]+"x") }, 401},
+		{"short token", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }, 401},
+		{"access good", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, func(r *http.Request) { r.Header.Set(accessHeader, "good") }, 200},
+		{"access bad", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, func(r *http.Request) { r.Header.Set(accessHeader, "bad") }, 403},
+		{"access missing", func(o *Options) { o.Token, o.Access = nil, fakeAccess{} }, nil, 403},
+		{"body too large", func(o *Options) { o.MaxRequestBytes = 10 }, nil, 413},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, tc.mod)
+			w := e.do(req(tc.r))
+			if w.Code != tc.code {
+				t.Fatalf("code %d, want %d", w.Code, tc.code)
+			}
+			if w.Header().Get("Cache-Control") != "no-store" {
+				t.Error("no-store missing")
+			}
+			if tc.code != 200 {
+				if e.calls != 0 {
+					t.Error("mcp reached on a refusal")
+				}
+				if b := w.Body.String(); !strings.HasPrefix(b, `{"error":"`) || strings.Contains(b, "evil") {
+					t.Errorf("body %q", b)
+				}
+			}
+		})
+	}
+}
+
+func TestOrderOriginBeforeAuth(t *testing.T) {
+	e := newEnv(t, nil)
+	w := e.do(req(func(r *http.Request) { r.Header.Set("Origin", "x"); r.Header.Del("Authorization") }))
+	if w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestNewValidates(t *testing.T) {
+	tests := map[string]func(*Options){
+		"neither": func(o *Options) { o.Token = nil },
+		"both":    func(o *Options) { o.Access = fakeAccess{} },
+		"short":   func(o *Options) { o.Token = []byte("short") },
+		"no host": func(o *Options) { o.PublicHost = "" },
+		"no cap":  func(o *Options) { o.MaxRequestBytes = 0 },
+	}
+	for name, mod := range tests {
+		t.Run(name, func(t *testing.T) {
+			o := baseOpts(&bytes.Buffer{}, &clock{})
+			mod(&o)
+			if _, err := New(o, nil); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+}
+
+func TestGatewayHeaderStripped(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.GatewaySecret = []byte(secret) })
+	e.do(req(func(r *http.Request) { r.Header.Set(gatewayHeader, secret) }))
+	if e.seen == nil || e.seen.Header.Get(gatewayHeader) != "" {
+		t.Fatal("gateway header reached the mcp handler")
+	}
+}
+
+func TestEmailInContext(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.Token, o.Access = nil, fakeAccess{} })
+	e.do(req(func(r *http.Request) { r.Header.Set(accessHeader, "good") }))
+	if got := EmailFrom(e.seen.Context()); got != "me@example.com" {
+		t.Fatalf("email %q", got)
+	}
+}
+
+func TestBodyRestoredForMCP(t *testing.T) {
+	e := newEnv(t, nil)
+	e.do(req(nil))
+	b, _ := io.ReadAll(e.seen.Body)
+	if !strings.Contains(string(b), "SECRETBODY") {
+		t.Fatalf("body lost: %q", b)
+	}
+}
+
+func TestFailureThrottle(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.RequestsPerMinute = 1000 })
+	bad := func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }
+	for i := 0; i < 10; i++ {
+		if w := e.do(req(bad)); w.Code != 401 {
+			t.Fatalf("attempt %d: %d", i, w.Code)
+		}
+	}
+	w := e.do(req(nil)) // even the right token is refused now
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("throttle: %d", w.Code)
+	}
+	e.clk.t = e.clk.t.Add(61 * time.Second)
+	if w := e.do(req(nil)); w.Code != 200 {
+		t.Fatalf("after window: %d", w.Code)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.RequestsPerMinute = 3 })
+	for i := 0; i < 3; i++ {
+		if w := e.do(req(nil)); w.Code != 200 {
+			t.Fatalf("req %d: %d", i, w.Code)
+		}
+	}
+	w := e.do(req(nil))
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("limit: %d", w.Code)
+	}
+	e.clk.t = e.clk.t.Add(21 * time.Second)
+	if w := e.do(req(nil)); w.Code != 200 {
+		t.Fatalf("refill: %d", w.Code)
+	}
+}
+
+func TestResponseCap(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reply = func(w http.ResponseWriter) { w.Write(bytes.Repeat([]byte("a"), 200)) }
+	w := e.do(req(nil))
+	if w.Body.Len() != 64 {
+		t.Fatalf("body %d bytes", w.Body.Len())
+	}
+	if !strings.Contains(e.logs.String(), "response cut") {
+		t.Error("no cut event")
+	}
+}
+
+func TestPanicRecovered(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reply = func(http.ResponseWriter) { panic(errors.New("boom with SECRETSTACK")) }
+	w := e.do(req(nil))
+	if w.Code != 500 || strings.Contains(w.Body.String(), "SECRETSTACK") || strings.Contains(w.Body.String(), "goroutine") {
+		t.Fatalf("%d %q", w.Code, w.Body)
+	}
+	if strings.Contains(e.logs.String(), "SECRETSTACK") {
+		t.Error("panic message logged")
+	}
+}
+
+func TestCallTimeoutSet(t *testing.T) {
+	e := newEnv(t, nil)
+	e.do(req(nil))
+	if _, ok := e.seen.Context().Deadline(); !ok {
+		t.Fatal("no deadline")
+	}
+}
+
+func TestLogsHoldNoSecrets(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.Token, o.Access = nil, fakeAccess{} })
+	e.do(req(func(r *http.Request) { r.Header.Set(accessHeader, "good"); r.Header.Set("Authorization", "Bearer "+goodToken) }))
+	e.do(req(func(r *http.Request) { r.Header.Set(accessHeader, "bad-assertion-xyz") }))
+	logs := e.logs.String()
+	for _, s := range []string{goodToken, "me@example.com", "SECRETBODY", "bad-assertion-xyz", "good"} {
+		if strings.Contains(logs, s) {
+			t.Errorf("log holds %q:\n%s", s, logs)
+		}
+	}
+	if !strings.Contains(logs, "tools/call mail_search") || !strings.Contains(logs, "status=200") {
+		t.Errorf("log lacks method and tool:\n%s", logs)
+	}
+}

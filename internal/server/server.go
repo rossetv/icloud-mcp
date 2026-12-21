@@ -1,0 +1,314 @@
+// Package server is the HTTP front: it refuses everything that is not a
+// well-formed, authenticated request to /mcp before the MCP handler sees it.
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	mcpPath          = "/mcp"
+	gatewayHeader    = "X-Gateway-Secret"
+	accessHeader     = "Cf-Access-Jwt-Assertion"
+	minTokenBytes    = 32
+	maxFailures      = 10
+	failureWindow    = time.Minute
+	maxLoggedNameLen = 64
+)
+
+// AccessChecker verifies a Cloudflare Access assertion and returns the email it names.
+type AccessChecker interface {
+	Check(ctx context.Context, assertion string) (email string, err error)
+}
+
+// Options configures the front. Exactly one of Token and Access must be set.
+type Options struct {
+	PublicHost    string
+	Token         []byte
+	Access        AccessChecker
+	GatewaySecret []byte
+
+	MaxRequestBytes   int64
+	MaxResponseBytes  int64
+	CallTimeout       time.Duration
+	RequestsPerMinute int
+
+	Logger *slog.Logger
+
+	now func() time.Time // tests only
+}
+
+type emailKey struct{}
+
+// EmailFrom returns the email of the authenticated caller, or "" in token mode.
+func EmailFrom(ctx context.Context) string {
+	s, _ := ctx.Value(emailKey{}).(string)
+	return s
+}
+
+type front struct {
+	opts Options
+	mcp  http.Handler
+	log  *slog.Logger
+	host string
+
+	mu        sync.Mutex
+	tokens    float64
+	refilled  time.Time
+	failures  int
+	failStart time.Time
+}
+
+// New wraps the MCP handler with the request checks.
+func New(opts Options, mcp http.Handler) (http.Handler, error) {
+	switch {
+	case opts.PublicHost == "":
+		return nil, errors.New("server: public host is required")
+	case (opts.Token == nil) == (opts.Access == nil):
+		return nil, errors.New("server: set exactly one of token and access")
+	case opts.Token != nil && len(opts.Token) < minTokenBytes:
+		return nil, fmt.Errorf("server: token must be at least %d bytes", minTokenBytes)
+	case opts.MaxRequestBytes <= 0 || opts.MaxResponseBytes <= 0 || opts.CallTimeout <= 0 || opts.RequestsPerMinute <= 0:
+		return nil, errors.New("server: limits must be positive")
+	}
+	if opts.now == nil {
+		opts.now = time.Now
+	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &front{
+		opts: opts, mcp: mcp, log: log,
+		host:     strings.ToLower(opts.PublicHost),
+		tokens:   float64(opts.RequestsPerMinute),
+		refilled: opts.now(),
+	}, nil
+}
+
+// recorder tracks what was sent, and cuts the response at the byte cap.
+type recorder struct {
+	http.ResponseWriter
+	status  int
+	written int64
+	limit   int64
+	cut     bool
+	kind    string
+}
+
+func (r *recorder) WriteHeader(code int) {
+	if r.status == 0 {
+		r.status = code
+		r.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (r *recorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.WriteHeader(http.StatusOK)
+	}
+	if room := r.limit - r.written; int64(len(p)) > room {
+		r.cut = true
+		n, _ := r.ResponseWriter.Write(p[:max(room, 0)])
+		r.written += int64(n)
+		// Report the whole write as taken so the handler does not fail midway.
+		return len(p), nil
+	}
+	n, err := r.ResponseWriter.Write(p)
+	r.written += int64(n)
+	return n, err
+}
+
+func (r *recorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func (r *recorder) refuse(code int, kind string) {
+	r.kind = kind
+	r.Header().Set("Content-Type", "application/json")
+	r.WriteHeader(code)
+	_, _ = io.WriteString(r, `{"error":"`+strings.ToLower(strings.ReplaceAll(http.StatusText(code), `"`, ""))+`"}`)
+}
+
+func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	start := f.opts.now()
+	rec := &recorder{ResponseWriter: w, limit: f.opts.MaxResponseBytes, kind: "ok"}
+	rec.Header().Set("Cache-Control", "no-store")
+	var rpc string
+	defer func() {
+		if v := recover(); v != nil {
+			rec.kind = "panic"
+			f.log.Error("handler panic", "kind", fmt.Sprintf("%T", v))
+			if rec.status == 0 {
+				rec.refuse(http.StatusInternalServerError, "panic")
+			}
+		}
+		if rec.cut {
+			f.log.Warn("response cut", "limit", rec.limit)
+		}
+		f.log.Info("request", "method", req.Method, "status", rec.status, "duration", f.opts.now().Sub(start),
+			"outcome", rec.kind, "rpc", rpc)
+	}()
+
+	if !f.check(rec, req) {
+		return
+	}
+
+	req.Body = http.MaxBytesReader(rec, req.Body, f.opts.MaxRequestBytes)
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		rec.refuse(http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	rpc = peekRPC(body)
+
+	ctx, cancel := context.WithTimeout(req.Context(), f.opts.CallTimeout)
+	defer cancel()
+	f.mcp.ServeHTTP(rec, req.WithContext(ctx))
+}
+
+// check runs every refusal in order and reports whether the request may proceed.
+func (f *front) check(rec *recorder, req *http.Request) bool {
+	switch {
+	case req.URL.Path != mcpPath:
+		rec.refuse(http.StatusNotFound, "path")
+		return false
+	case strings.ToLower(req.Host) != f.host:
+		rec.refuse(http.StatusMisdirectedRequest, "host")
+		return false
+	case len(req.Header.Values("Origin")) > 0:
+		rec.refuse(http.StatusForbidden, "origin")
+		return false
+	}
+	if f.opts.GatewaySecret != nil {
+		if !equal([]byte(req.Header.Get(gatewayHeader)), f.opts.GatewaySecret) {
+			rec.refuse(http.StatusForbidden, "gateway")
+			return false
+		}
+		req.Header.Del(gatewayHeader)
+	}
+	if req.Method != http.MethodPost {
+		rec.Header().Set("Allow", http.MethodPost)
+		rec.refuse(http.StatusMethodNotAllowed, "method")
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		rec.refuse(http.StatusUnsupportedMediaType, "content_type")
+		return false
+	}
+	if wait, ok := f.take(); !ok {
+		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		rec.refuse(http.StatusTooManyRequests, "rate_limit")
+		return false
+	}
+	return f.authenticate(rec, req)
+}
+
+func (f *front) authenticate(rec *recorder, req *http.Request) bool {
+	if f.opts.Access != nil {
+		email, err := f.opts.Access.Check(req.Context(), req.Header.Get(accessHeader))
+		if err != nil || email == "" {
+			rec.refuse(http.StatusForbidden, "access")
+			return false
+		}
+		*req = *req.WithContext(context.WithValue(req.Context(), emailKey{}, email))
+		return true
+	}
+	if wait, blocked := f.blocked(); blocked {
+		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		rec.refuse(http.StatusTooManyRequests, "auth_throttle")
+		return false
+	}
+	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if !ok || !equal([]byte(got), f.opts.Token) {
+		f.fail()
+		rec.refuse(http.StatusUnauthorized, "auth")
+		return false
+	}
+	return true
+}
+
+// take spends one token of the bucket, or says how long until one is free.
+func (f *front) take() (time.Duration, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.opts.now()
+	perSec := float64(f.opts.RequestsPerMinute) / 60
+	f.tokens = min(float64(f.opts.RequestsPerMinute), f.tokens+now.Sub(f.refilled).Seconds()*perSec)
+	f.refilled = now
+	if f.tokens < 1 {
+		return time.Duration((1 - f.tokens) / perSec * float64(time.Second)), false
+	}
+	f.tokens--
+	return 0, true
+}
+
+// The failure throttle is global, not per client: the server has one allowed caller, and a client address behind a proxy cannot be trusted.
+func (f *front) blocked() (time.Duration, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.opts.now()
+	if now.Sub(f.failStart) >= failureWindow {
+		f.failures = 0
+	}
+	if f.failures >= maxFailures {
+		return f.failStart.Add(failureWindow).Sub(now), true
+	}
+	return 0, false
+}
+
+func (f *front) fail() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.opts.now()
+	if f.failures == 0 || now.Sub(f.failStart) >= failureWindow {
+		f.failures, f.failStart = 0, now
+	}
+	f.failures++
+}
+
+// equal compares in constant time, hashing first so the length does not leak.
+func equal(a, b []byte) bool {
+	ha, hb := sha256.Sum256(a), sha256.Sum256(b)
+	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
+}
+
+// peekRPC names the JSON-RPC method, and the tool for a tool call; never arguments.
+func peekRPC(body []byte) string {
+	var m struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &m) != nil {
+		return ""
+	}
+	out := m.Method
+	if m.Method == "tools/call" && m.Params.Name != "" {
+		out += " " + m.Params.Name
+	}
+	if len(out) > maxLoggedNameLen {
+		out = out[:maxLoggedNameLen]
+	}
+	return out
+}
