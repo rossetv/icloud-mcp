@@ -214,7 +214,7 @@ func TestUpdateRecurringEventReachesTheChosenOccurrence(t *testing.T) {
 			if len(entries) != 1 || entries[0].Deleted || entries[0].ItemIDs[0] != "ev1" {
 				t.Errorf("audit %+v", entries)
 			}
-			if wantWord := map[bool]string{true: "all", false: ""}[tt.args["span"] == "all"]; entries[0].Span != wantWord {
+			if wantWord := map[bool]string{true: "all", false: "this"}[tt.args["span"] == "all"]; entries[0].Span != wantWord {
 				t.Errorf("audit span %q, want %q", entries[0].Span, wantWord)
 			}
 		})
@@ -262,5 +262,20 @@ func TestAFailedDeleteIsNotAuditedAsDeleted(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Deleted || entries[0].Outcome == audit.OutcomeOK {
 		t.Errorf("audit %+v", entries)
+	}
+}
+
+func TestAFailedSpanCallStillAuditsItsSpan(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"calendar_delete_event": {"id": "ev1", "span": "all"},
+		"calendar_update_event": {"id": "ev1", "title": "x", "span": "all"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeCalendar{err: context.DeadlineExceeded}
+			res, entries := callWith(t, CalendarTools(f), name, args)
+			if !res.IsError || len(entries) != 1 || entries[0].Span != "all" || entries[0].ItemIDs[0] != "ev1" {
+				t.Errorf("result %q audit %+v", res.text(), entries)
+			}
+		})
 	}
 }

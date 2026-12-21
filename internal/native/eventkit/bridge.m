@@ -229,6 +229,7 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 		else if ([fn isEqualToString:@"monthly"]) f = EKRecurrenceFrequencyMonthly;
 		else if ([fn isEqualToString:@"yearly"]) f = EKRecurrenceFrequencyYearly;
 		NSInteger count = [rec[@"count"] integerValue], interval = [rec[@"interval"] integerValue];
+		// The bounds must match maxCount and maxInterval in events.go.
 		if (count < 0 || count > 1000 || interval < 0 || interval > 999) fail(@"bad recurrence");
 		EKRecurrenceEnd *end = nil;
 		if (count > 0) end = [EKRecurrenceEnd recurrenceEndWithOccurrenceCount:(NSUInteger)count];

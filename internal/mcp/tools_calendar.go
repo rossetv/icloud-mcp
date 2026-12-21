@@ -96,9 +96,21 @@ type deleteEventIn struct {
 func (in updateEventIn) AuditTargets() []string { return []string{in.ID} }
 func (in deleteEventIn) AuditTargets() []string { return []string{in.ID} }
 
+func (in updateEventIn) AuditSpan() string { return spanFromInput(in.Span) }
+func (in deleteEventIn) AuditSpan() string { return spanFromInput(in.Span) }
+
+// spanFromInput is the span word of a span argument, or "" when it is not one the call would accept.
+func spanFromInput(s string) string {
+	sp, err := eventkit.ParseSpan(s)
+	if err != nil {
+		return ""
+	}
+	return spanWord(sp)
+}
+
 type eventOut struct {
 	Event eventkit.Event `json:"event"`
-	span  string         // set by an update that named a span; kept out of the result
+	span  string         // set by an update; kept out of the result
 }
 
 func (o eventOut) Audit() audit.Entry {
@@ -178,11 +190,7 @@ func CalendarTools(s CalendarStore) Register {
 					return eventOut{}, err
 				}
 				e, err := s.UpdateEvent(ctx, in.ID, occ, p, span)
-				out := eventOut{Event: e}
-				if in.Span != "" {
-					out.span = spanWord(span)
-				}
-				return out, err
+				return eventOut{Event: e, span: spanWord(span)}, err
 			})
 
 		Destructive(ts, Tool{Name: "calendar_delete_event", OpenWorld: true,
