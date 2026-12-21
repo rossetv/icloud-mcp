@@ -215,12 +215,15 @@ func (f *front) check(rec *recorder, req *http.Request) bool {
 		rec.refuse(http.StatusUnsupportedMediaType, "content_type")
 		return false
 	}
+	if !f.authenticate(rec, req) {
+		return false
+	}
 	if wait, ok := f.take(); !ok {
 		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		rec.refuse(http.StatusTooManyRequests, "rate_limit")
 		return false
 	}
-	return f.authenticate(rec, req)
+	return true
 }
 
 func (f *front) authenticate(rec *recorder, req *http.Request) bool {
@@ -233,18 +236,18 @@ func (f *front) authenticate(rec *recorder, req *http.Request) bool {
 		*req = *req.WithContext(context.WithValue(req.Context(), emailKey{}, email))
 		return true
 	}
+	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if ok && equal([]byte(got), f.opts.Token) {
+		return true
+	}
 	if wait, blocked := f.blocked(); blocked {
 		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		rec.refuse(http.StatusTooManyRequests, "auth_throttle")
 		return false
 	}
-	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if !ok || !equal([]byte(got), f.opts.Token) {
-		f.fail()
-		rec.refuse(http.StatusUnauthorized, "auth")
-		return false
-	}
-	return true
+	f.fail()
+	rec.refuse(http.StatusUnauthorized, "auth")
+	return false
 }
 
 // take spends one token of the bucket, or says how long until one is free.

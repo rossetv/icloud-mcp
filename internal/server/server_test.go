@@ -195,13 +195,29 @@ func TestFailureThrottle(t *testing.T) {
 			t.Fatalf("attempt %d: %d", i, w.Code)
 		}
 	}
-	w := e.do(req(nil)) // even the right token is refused now
+	w := e.do(req(bad)) // a wrong token is slowed
 	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("throttle: %d", w.Code)
 	}
+	if w := e.do(req(nil)); w.Code != 200 { // the right token always passes
+		t.Fatalf("owner locked out: %d", w.Code)
+	}
 	e.clk.t = e.clk.t.Add(61 * time.Second)
-	if w := e.do(req(nil)); w.Code != 200 {
+	if w := e.do(req(bad)); w.Code != 401 {
 		t.Fatalf("after window: %d", w.Code)
+	}
+}
+
+func TestUnauthenticatedDoesNotSpendRateLimit(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.RequestsPerMinute = 3 })
+	bad := func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }
+	for i := 0; i < 5; i++ {
+		e.do(req(bad))
+	}
+	for i := 0; i < 3; i++ {
+		if w := e.do(req(nil)); w.Code != 200 {
+			t.Fatalf("req %d: %d", i, w.Code)
+		}
 	}
 }
 
