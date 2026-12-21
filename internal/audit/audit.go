@@ -84,8 +84,8 @@ func Open(path string) (*Log, error) {
 	return &Log{f: f, now: time.Now}, nil
 }
 
-// Record writes one line. If it returns an error the audit trail is
-// incomplete, so the caller must refuse the action.
+// Record writes one line after the action has run. If it returns an error the
+// action happened but the trail is incomplete, so the caller reports that instead of refusing.
 func (l *Log) Record(e Entry) error {
 	ids := make([]string, 0, min(len(e.ItemIDs), maxItems))
 	for _, id := range e.ItemIDs {
