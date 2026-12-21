@@ -35,12 +35,14 @@ type driveEntry struct {
 	Size      int64     `json:"size"`
 	Modified  time.Time `json:"modified,omitzero"`
 	CloudOnly bool      `json:"cloud_only,omitempty"`
+
+	Unavailable string `json:"unavailable,omitempty" jsonschema:"why this folder cannot be opened, and the permission to grant"`
 }
 
 func toDriveEntries(es []drive.Entry) []driveEntry {
 	out := make([]driveEntry, 0, len(es))
 	for _, e := range es {
-		out = append(out, driveEntry{Name: e.Name, Path: e.Path, Folder: e.Folder, Size: e.Size, Modified: e.Modified, CloudOnly: e.CloudOnly})
+		out = append(out, driveEntry{Name: e.Name, Path: e.Path, Folder: e.Folder, Size: e.Size, Modified: e.Modified, CloudOnly: e.CloudOnly, Unavailable: e.Unavailable})
 	}
 	return out
 }

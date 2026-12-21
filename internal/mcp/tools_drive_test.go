@@ -29,7 +29,7 @@ type fakeDrive struct {
 func (f *fakeDrive) List(_ context.Context, p string, limit int, cursor string) (drive.Page, error) {
 	f.calls = append(f.calls, "list")
 	f.path, f.limit, f.cursor = p, limit, cursor
-	return drive.Page{Entries: []drive.Entry{{Name: "a.txt", Path: "Docs/a.txt", Size: 4, CloudOnly: true}}, Next: "100"}, f.err
+	return drive.Page{Entries: []drive.Entry{{Name: "a.txt", Path: "Docs/a.txt", Size: 4, CloudOnly: true}, {Name: "Desktop", Path: "Desktop", Folder: true, Unavailable: "needs Full Disk Access to be granted"}}, Next: "100"}, f.err
 }
 
 func (f *fakeDrive) Search(_ context.Context, name, under string, limit int) (drive.Found, error) {
@@ -102,14 +102,14 @@ func TestDriveToolsCarryTheRightHints(t *testing.T) {
 	}
 }
 
-func TestDriveListPassesArgumentsAndShowsCloudOnly(t *testing.T) {
+func TestDriveListPassesArgumentsAndShowsCloudOnlyAndUnavailable(t *testing.T) {
 	f := &fakeDrive{}
 	_, call := driveHandler(t, f)
 	r := call("drive_list", map[string]any{"path": "Docs", "limit": 10, "cursor": "5"})
 	if r.IsError || f.path != "Docs" || f.limit != 10 || f.cursor != "5" {
 		t.Fatalf("result %+v, store got %q %d %q", r, f.path, f.limit, f.cursor)
 	}
-	for _, want := range []string{`"cloud_only":true`, `"next":"100"`} {
+	for _, want := range []string{`"cloud_only":true`, `"next":"100"`, `"unavailable":"needs Full Disk Access to be granted"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}

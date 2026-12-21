@@ -144,6 +144,8 @@ type Entry struct {
 	Size      int64
 	Modified  time.Time
 	CloudOnly bool
+	// Unavailable says why a folder listed here cannot be opened, naming the permission to grant.
+	Unavailable string
 }
 
 // Page is one page of a folder listing; Next is empty after the last page.
@@ -271,10 +273,10 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	defer func() { _ = dir.Close() }()
 	ents, err := dir.ReadDir(-1)
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return Page{}, mapErr(err)
+		if fi, serr := dir.Stat(); serr == nil && !fi.IsDir() {
+			return Page{}, ErrNotAFolder
 		}
-		return Page{}, ErrNotAFolder
+		return Page{}, mapErr(err)
 	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	limit = clamp(limit)
@@ -285,14 +287,16 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 			return Page{}, err
 		}
 		rel, ct := path.Join(t.rel, de.Name()), t
+		var denied error
 		if de.Type()&fs.ModeSymlink != 0 {
 			if t.prefix != "" || t.rel != "." {
 				continue
 			}
-			r, _ := d.syncedRoot(de.Name())
-			if r == nil {
+			r, rerr := d.syncedRoot(de.Name())
+			if r == nil && rerr == nil {
 				continue
 			}
+			denied = rerr
 			rel, ct = ".", target{root: r, prefix: de.Name()}
 		}
 		seen++
@@ -302,6 +306,10 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 		if len(page.Entries) == limit {
 			page.Next = strconv.Itoa(seen - 1)
 			break
+		}
+		if denied != nil {
+			page.Entries = append(page.Entries, Entry{Name: de.Name(), Path: de.Name(), Folder: true, Unavailable: unavailable(denied)})
+			continue
 		}
 		var fi fs.FileInfo
 		if rel == "." {
@@ -714,6 +722,15 @@ func openPath(r *os.Root, rel string) (string, fs.FileInfo, error) {
 func dataless(fi fs.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Flags&sfDataless != 0
+}
+
+// unavailable words why a folder could not be opened.
+func unavailable(err error) string {
+	var perm *PermissionError
+	if errors.As(err, &perm) {
+		return "needs " + perm.MissingPermission() + " to be granted"
+	}
+	return "could not be opened"
 }
 
 func mapErr(err error) error {

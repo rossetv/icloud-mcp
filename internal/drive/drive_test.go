@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -644,9 +645,27 @@ func TestDeniedDesktopNamesThePermission(t *testing.T) {
 	if _, err := e.d.Read(ctx, "Desktop/n.txt"); !isPermission(err) {
 		t.Fatalf("got %v", err)
 	}
-	// The rest of the drive is still listed.
-	if _, err := e.d.List(ctx, "", 0, ""); err != nil {
+	// The rest of the drive is still listed, and the denied folder is shown as unavailable.
+	page, err := e.d.List(ctx, "", 0, "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	var names []string
+	for _, en := range page.Entries {
+		names = append(names, en.Name)
+		switch en.Name {
+		case "Desktop":
+			if !strings.Contains(en.Unavailable, "Full Disk Access") {
+				t.Errorf("Desktop is not marked unavailable: %+v", en)
+			}
+		case "Documents":
+			if en.Unavailable != "" {
+				t.Errorf("Documents is marked unavailable: %+v", en)
+			}
+		}
+	}
+	if !slices.Equal(names, []string{"Desktop", "Documents"}) {
+		t.Errorf("listed %v", names)
 	}
 }
 
