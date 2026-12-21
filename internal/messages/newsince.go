@@ -14,7 +14,11 @@ const markerName = "messages"
 // moves only past what is returned, so More means call again for the rest.
 func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) (msgs []Message, more bool, err error) {
 	limit = clamp(limit)
-	defer markers.Lock(markerName)()
+	unlock, err := markers.Lock(ctx, markerName)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 	pos, ok, err := markers.Get(markerName)
 	if err != nil {
 		return nil, false, err

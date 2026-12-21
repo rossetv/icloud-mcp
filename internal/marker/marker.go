@@ -2,6 +2,7 @@
 package marker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,24 +30,29 @@ type Store struct {
 	mu  sync.Mutex
 
 	lockMu sync.Mutex
-	locks  map[string]*sync.Mutex
+	locks  map[string]chan struct{}
 }
 
 // Lock holds the name's lock until the returned function is called, so that
 // one caller's read, query and write of a position finish before another's start.
-func (s *Store) Lock(name string) (unlock func()) {
+// It gives up with the context's error if ctx ends while it waits.
+func (s *Store) Lock(ctx context.Context, name string) (unlock func(), err error) {
 	s.lockMu.Lock()
 	if s.locks == nil {
-		s.locks = map[string]*sync.Mutex{}
+		s.locks = map[string]chan struct{}{}
 	}
 	l := s.locks[name]
 	if l == nil {
-		l = new(sync.Mutex)
+		l = make(chan struct{}, 1)
 		s.locks[name] = l
 	}
 	s.lockMu.Unlock()
-	l.Lock()
-	return l.Unlock
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // getuid is replaced in tests.

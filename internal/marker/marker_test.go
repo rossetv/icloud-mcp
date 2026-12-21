@@ -1,6 +1,8 @@
 package marker
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,4 +102,26 @@ func TestDirectoryOfAnotherUserIsRefused(t *testing.T) {
 	if _, err := Open(t.TempDir()); err == nil {
 		t.Fatal("foreign owner accepted")
 	}
+}
+
+func TestLockWaitEndsWithTheContext(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "markers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.Lock(context.Background(), "mail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Lock(ctx, "mail"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a held lock gave %v, want the context's error", err)
+	}
+	unlock()
+	again, err := s.Lock(context.Background(), "mail")
+	if err != nil {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+	again()
 }

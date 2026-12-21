@@ -407,7 +407,11 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 // as being in one), and moves the position past what it returned.
 func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) (Page, error) {
 	limit = clampLimit(limit)
-	defer markers.Lock(markerName)()
+	unlock, err := markers.Lock(ctx, markerName)
+	if err != nil {
+		return Page{}, err
+	}
+	defer unlock()
 	pos, ok, err := markers.Get(markerName)
 	if err != nil {
 		return Page{}, err
