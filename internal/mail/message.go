@@ -206,18 +206,6 @@ func parseEMLX(path string) (*mime.Message, error) {
 	return mime.ParseEMLX(f, mime.Limits{})
 }
 
-func (s *Store) bodyText(ctx context.Context, c *walkCache, m Summary) (string, error) {
-	p, _, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
-	if err != nil {
-		return "", err
-	}
-	msg, err := parseEMLX(p)
-	if err != nil {
-		return "", err
-	}
-	return msg.Text, nil
-}
-
 func addrStrings(as []mime.Address) []string {
 	var out []string
 	for _, a := range as {
