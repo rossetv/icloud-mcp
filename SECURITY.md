@@ -1,0 +1,60 @@
+# Security
+
+## Report a problem
+
+Use GitHub's private vulnerability reporting: on the repository's Security tab, choose "Report a
+vulnerability". Please do not open a public issue for one.
+
+## What stands between the internet and your iCloud data
+
+Who can reach it. The program listens on a loopback address and refuses another one unless the settings say
+`allow_non_loopback`. Your proxy is the only way in from outside.
+
+What is checked, in this order, before any tool runs: the path is `/mcp`; the `Host` header is the configured
+`public_host`; there is no `Origin` header (so no web page can call it); the `X-Gateway-Secret` header matches
+the secret file, if one is configured; the method is POST with a JSON body; and the caller is
+authenticated by the program itself, not by trusting the proxy. In `cloudflare` mode that is a
+Cloudflare Access token: RS256, signed by a key from your team's own published list (fetched over HTTPS, no
+redirects followed), with the right issuer and audience, an expiry, and an email in `allowed_emails`. In
+`token` mode it is a bearer token compared in constant time. Request size, response size, call time and
+requests per minute are capped.
+
+What the program can do. Only its listed tools. It starts no other program: its sandbox forbids it. It can
+read the Mail and Messages stores but not change them (it sends through the Mail and Messages apps), read and
+write iCloud Drive, Desktop and Documents, read its settings, and write its logs and its own sandbox folder;
+nothing else on disk.
+Drive paths are checked to stay inside those folders, and links are not followed. Its only outbound
+connection is the fetch of your Cloudflare team's public keys. The app is owned by root, so nothing running
+as you can change it, and macOS asks you before it may touch Calendars, Reminders, Contacts, Mail, Notes or
+Messages.
+
+What you install. Releases are built by this repository's release workflow from `main` and signed with
+cosign (keyless). The installer checks the SHA-256 you pin and the signature, against that workflow's
+identity, before using a byte; it then checks the release asks for the same entitlements as your checkout
+and re-signs it with a local identity.
+
+What is written down. Each tool call adds one line to an append-only audit log: time, tool, outcome, and
+ids or counts. For Drive the ids are the file paths. It never holds mail, message, note or file content,
+subjects, addresses or tokens, and neither does the program's other log. Only root can lift the append-only
+flag. What Claude is told when a call fails is fixed text written for the purpose, never an error from the
+system, which could hold your data; a missing macOS permission is named.
+
+## What it does not protect you from
+
+- Claude's instructions and tool descriptions are not a security control. Anything Claude reads, such as mail,
+  messages, notes, files, event text, may try to steer it. The control is the connector's permission settings
+  in Claude: sending, deleting and overwriting tools are marked destructive so you can require approval for
+  them.
+- Malware running as your user can do what you can do, and can read the secret files, which in `token`
+  mode is enough to call the program. It cannot change the app or the settings, or rewrite the audit log.
+- Wrong sign-in guesses are slowed: four at a time, a second each. Once 32 are waiting, further ones are
+  cut off with no answer rather than queued.
+- Moving a Drive file to the Trash by path has a small gap between the check that it is the file asked for
+  and the move.
+- A send that times out may have gone out. Claude is told to check before retrying, and the audit line says
+  only `error`.
+- The local signing certificate is trusted for code signing on the whole Mac. Its key sits in a locked,
+  root-only keychain; whoever can unlock it can sign code this Mac then trusts. Remove it with
+  `--remove-identity` when you uninstall.
+- Sends and deletes have no caps of their own, by design. Limit them with Claude's connector permissions. The
+  one cap is `requests_per_minute`, over all calls.
