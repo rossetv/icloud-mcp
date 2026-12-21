@@ -1,0 +1,326 @@
+package eventkit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const allowed = `{"result":{"events":3,"reminders":3}}`
+
+type fakeBridge struct {
+	status  string
+	replies map[string]string
+	ops     []string
+	args    map[string]map[string]any
+}
+
+func newFake(replies map[string]string) (*fakeBridge, *Store) {
+	f := &fakeBridge{status: allowed, replies: replies, args: map[string]map[string]any{}}
+	return f, &Store{invoke: f.invoke}
+}
+
+func (f *fakeBridge) invoke(raw string) string {
+	var r struct {
+		Op   string
+		Args map[string]any
+	}
+	_ = json.Unmarshal([]byte(raw), &r)
+	if r.Op == "status" {
+		return f.status
+	}
+	f.ops = append(f.ops, r.Op)
+	f.args[r.Op] = r.Args
+	if out, ok := f.replies[r.Op]; ok {
+		return out
+	}
+	return `{"result":null}`
+}
+
+func day(m time.Month, d, h int) time.Time { return time.Date(2026, m, d, h, 0, 0, 0, time.UTC) }
+
+func TestMissingPermissionIsNamedAndNothingElseRuns(t *testing.T) {
+	for _, st := range []string{`{"result":{"events":0,"reminders":2}}`, `{"result":{"events":2,"reminders":4}}`} {
+		f, s := newFake(nil)
+		f.status = st
+		_, calErr := s.Calendars()
+		_, remErr := s.ReminderLists()
+		var cal, rem *PermissionError
+		if !errors.As(calErr, &cal) && !errors.As(remErr, &rem) {
+			t.Fatalf("no permission error for %s", st)
+		}
+		if cal != nil && cal.MissingPermission() != "Calendars" {
+			t.Errorf("calendar permission = %q", cal.MissingPermission())
+		}
+		if rem != nil && rem.MissingPermission() != "Reminders" {
+			t.Errorf("reminder permission = %q", rem.MissingPermission())
+		}
+		if len(f.ops) != 0 {
+			t.Errorf("bridge ran %v without permission", f.ops)
+		}
+	}
+}
+
+func TestRequestAccessNamesTheDeniedPermission(t *testing.T) {
+	_, s := newFake(map[string]string{"requestAccess": `{"result":{"events":true,"reminders":false}}`})
+	var pe *PermissionError
+	if err := s.RequestAccess(context.Background()); !errors.As(err, &pe) || pe.MissingPermission() != "Reminders" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBridgeErrorsAndGarbageBecomeShortErrors(t *testing.T) {
+	_, s := newFake(map[string]string{"calendars": `{"error":"event not found"}`, "reminderLists": `not json`})
+	if _, err := s.Calendars(); err == nil || err.Error() != "event not found" {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := s.ReminderLists(); err == nil {
+		t.Error("garbage reply was accepted")
+	}
+}
+
+func TestEventsRangeIsChecked(t *testing.T) {
+	_, s := newFake(map[string]string{"events": `{"result":[]}`})
+	from := day(1, 1, 0)
+	cases := map[string][2]time.Time{
+		"zero":     {{}, from},
+		"reversed": {from, from.Add(-time.Hour)},
+		"too long": {from, from.Add(367 * 24 * time.Hour)},
+	}
+	for name, c := range cases {
+		if _, err := s.Events(context.Background(), c[0], c[1], nil, "", 0); err == nil {
+			t.Errorf("%s: range accepted", name)
+		}
+	}
+	if _, err := s.Events(context.Background(), from, from.Add(366*24*time.Hour), nil, "", 0); err != nil {
+		t.Errorf("366 days refused: %v", err)
+	}
+}
+
+const eventsReply = `{"result":[
+ {"id":"b","calendarId":"c1","calendarTitle":"Home","title":"Dentist","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z","timeZone":"Europe/Dublin","notes":"bring card"},
+ {"id":"a","calendarId":"c1","calendarTitle":"Home","title":"Team lunch","start":"2026-03-01T12:00:00Z","end":"2026-03-01T13:00:00Z","location":"Cafe DENTIST row"},
+ {"id":"c","calendarId":"c1","calendarTitle":"Home","title":"Holiday","start":"2026-03-05","end":"2026-03-06","allDay":true,
+  "recurrence":{"frequency":"weekly","interval":2,"count":4},
+  "attendees":[{"name":"Sam Example","url":"mailto:sam@example.com","role":"required","status":"accepted"}],
+  "organiser":{"name":"Pat Example","url":"mailto:pat@example.org","role":"chair","status":"accepted"}}]}`
+
+func TestEventsAreSortedFilteredLimitedAndDecoded(t *testing.T) {
+	_, s := newFake(map[string]string{"events": eventsReply})
+	all, err := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 0)
+	if err != nil || len(all) != 3 || all[0].ID != "a" || all[2].ID != "c" {
+		t.Fatalf("all = %+v, %v", all, err)
+	}
+	h := all[2]
+	if !h.AllDay || h.Start.Format("2006-01-02 15:04") != "2026-03-05 00:00" || h.Start.Location() != time.Local {
+		t.Errorf("all-day start = %v", h.Start)
+	}
+	if h.Recurrence == nil || h.Recurrence.Interval != 2 || h.Recurrence.Count != 4 {
+		t.Errorf("recurrence = %+v", h.Recurrence)
+	}
+	if len(h.Attendees) != 1 || h.Attendees[0].Email != "sam@example.com" || h.Organiser == nil || h.Organiser.Email != "pat@example.org" {
+		t.Errorf("people = %+v %+v", h.Attendees, h.Organiser)
+	}
+	if got := all[1].Start.Location().String(); got != "Europe/Dublin" {
+		t.Errorf("zone = %s", got)
+	}
+
+	hits, _ := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "dentist", 0)
+	if len(hits) != 2 {
+		t.Errorf("text matched %d, want title, location and case-insensitive (2)", len(hits))
+	}
+	one, _ := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 1)
+	if len(one) != 1 || one[0].ID != "a" {
+		t.Errorf("limit gave %+v", one)
+	}
+}
+
+func TestCreateEventRefusesBadInputWithoutCallingTheBridge(t *testing.T) {
+	f, s := newFake(nil)
+	bad := map[string]EventInput{
+		"empty title":   {Title: "  ", Start: day(3, 1, 9)},
+		"no start":      {Title: "x"},
+		"ends first":    {Title: "x", Start: day(3, 1, 9), End: day(3, 1, 8)},
+		"bad alarm":     {Title: "x", Start: day(3, 1, 9), Alarms: []int{-5}},
+		"bad frequency": {Title: "x", Start: day(3, 1, 9), Recurrence: &Recurrence{Frequency: "hourly"}},
+		"count + until": {Title: "x", Start: day(3, 1, 9), Recurrence: &Recurrence{Frequency: "daily", Count: 2, Until: &time.Time{}}},
+	}
+	for name, in := range bad {
+		if _, err := s.CreateEvent(in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if len(f.ops) != 0 {
+		t.Errorf("bridge ran %v", f.ops)
+	}
+}
+
+func TestCreateEventSendsRecurrenceAlarmsAndAllDayDates(t *testing.T) {
+	f, s := newFake(map[string]string{"createEvent": `{"result":{"id":"n","title":"Trip"}}`})
+	until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	_, err := s.CreateEvent(EventInput{Title: "Trip", Start: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), AllDay: true,
+		Recurrence: &Recurrence{Frequency: "Monthly", Until: &until}, Alarms: []int{15, 60}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.args["createEvent"]
+	if a["start"] != "2026-03-01" || a["end"] != "2026-03-01" || a["allDay"] != true {
+		t.Errorf("args = %v", a)
+	}
+	rec := a["recurrence"].(map[string]any)
+	if rec["frequency"] != "monthly" || rec["interval"] != float64(1) || rec["until"] != "2026-12-01T00:00:00Z" {
+		t.Errorf("recurrence = %v", rec)
+	}
+	if got := a["alarms"].([]any); len(got) != 2 {
+		t.Errorf("alarms = %v", got)
+	}
+}
+
+func TestUpdateEventSendsOnlyWhatChangedAndRefusesEmptyPatches(t *testing.T) {
+	f, s := newFake(map[string]string{"updateEvent": `{"result":{"id":"e"}}`})
+	if _, err := s.UpdateEvent("e", nil, EventPatch{}, ThisEvent); err == nil {
+		t.Error("empty patch accepted")
+	}
+	if _, err := s.UpdateEvent("e", nil, EventPatch{Title: ptr(" ")}, ThisEvent); err == nil {
+		t.Error("blank title accepted")
+	}
+	if _, err := s.UpdateEvent("e", nil, EventPatch{Title: ptr("x")}, Span("forever")); err == nil {
+		t.Error("bad span accepted")
+	}
+	occ := day(3, 8, 9)
+	if _, err := s.UpdateEvent("e", &occ, EventPatch{Location: ptr("")}, FutureEvents); err != nil {
+		t.Fatal(err)
+	}
+	a := f.args["updateEvent"]
+	if a["location"] != "" || a["span"] != "future" || a["occurrence"] != "2026-03-08T09:00:00Z" {
+		t.Errorf("args = %v", a)
+	}
+	if _, has := a["title"]; has {
+		t.Error("untouched title was sent")
+	}
+}
+
+func TestDeleteEventReturnsWhatWasDeleted(t *testing.T) {
+	_, s := newFake(map[string]string{"deleteEvent": `{"result":{"id":"e","title":"Old","start":"2026-03-01T09:00:00Z","end":"2026-03-01T10:00:00Z"}}`})
+	e, err := s.DeleteEvent("e", nil, ThisEvent)
+	if err != nil || e.Title != "Old" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := s.DeleteEvent("", nil, ThisEvent); err == nil {
+		t.Error("empty id accepted")
+	}
+}
+
+func TestParseSpan(t *testing.T) {
+	for in, want := range map[string]Span{"": ThisEvent, "this": ThisEvent, "ALL": FutureEvents, "future": FutureEvents} {
+		if got, err := ParseSpan(in); err != nil || got != want {
+			t.Errorf("%q = %q, %v", in, got, err)
+		}
+	}
+	if _, err := ParseSpan("some"); err == nil {
+		t.Error("unknown span accepted")
+	}
+}
+
+const remindersReply = `{"result":[
+ {"id":"1","title":"Pay rent","listTitle":"Home","due":"2026-03-10T09:00:00Z","priority":1},
+ {"id":"2","title":"Buy milk","notes":"Rent a van too","completed":true,"completionDate":"2026-03-01T08:00:00Z"},
+ {"id":"3","title":"Call mum","due":"2026-03-05","dueAllDay":true}]}`
+
+func TestRemindersFilterSortAndLimit(t *testing.T) {
+	_, s := newFake(map[string]string{"reminders": remindersReply})
+	ctx := context.Background()
+	all, err := s.Reminders(ctx, nil, "", nil, nil, nil, 0)
+	if err != nil || len(all) != 3 || all[0].ID != "3" || all[1].ID != "1" || all[2].ID != "2" {
+		t.Fatalf("order = %+v, %v", all, err)
+	}
+	if !all[0].DueAllDay || all[2].CompletionDate == nil {
+		t.Errorf("decode = %+v", all)
+	}
+	rent, _ := s.Reminders(ctx, nil, "RENT", nil, nil, nil, 0)
+	if len(rent) != 2 {
+		t.Errorf("text matched %d, want title and notes", len(rent))
+	}
+	done, _ := s.Reminders(ctx, nil, "", ptr(false), nil, nil, 0)
+	if len(done) != 2 {
+		t.Errorf("incomplete = %d", len(done))
+	}
+	from := day(3, 6, 0)
+	dated, _ := s.Reminders(ctx, nil, "", nil, &from, nil, 0)
+	if len(dated) != 1 || dated[0].ID != "1" {
+		t.Errorf("due from drops undated and earlier ones: %+v", dated)
+	}
+	if one, _ := s.Reminders(ctx, nil, "", nil, nil, nil, 1); len(one) != 1 {
+		t.Errorf("limit gave %d", len(one))
+	}
+}
+
+func TestReminderInputIsChecked(t *testing.T) {
+	f, s := newFake(map[string]string{"createReminder": `{"result":{"id":"r"}}`, "updateReminder": `{"result":{"id":"r"}}`})
+	if _, err := s.CreateReminder(ReminderInput{Title: ""}); err == nil {
+		t.Error("empty title accepted")
+	}
+	if _, err := s.CreateReminder(ReminderInput{Title: "x", Priority: 10}); err == nil {
+		t.Error("priority 10 accepted")
+	}
+	if _, err := s.UpdateReminder("r", ReminderPatch{}); err == nil {
+		t.Error("empty patch accepted")
+	}
+	if len(f.ops) != 0 {
+		t.Errorf("bridge ran %v", f.ops)
+	}
+	due := time.Date(2026, 3, 5, 0, 0, 0, 0, time.Local)
+	if _, err := s.CreateReminder(ReminderInput{Title: "x", Due: &due, DueAllDay: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.args["createReminder"]["due"]; got != "2026-03-05" {
+		t.Errorf("due = %v", got)
+	}
+	if _, err := s.CompleteReminder("r", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.args["updateReminder"]["completed"]; !ok || got != false {
+		t.Errorf("completing to false was not sent: %v", f.args["updateReminder"])
+	}
+	if _, err := s.UpdateReminder("r", ReminderPatch{ClearDue: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.args["updateReminder"]["due"]; !ok || got != "" {
+		t.Errorf("clear due not sent: %v", f.args["updateReminder"])
+	}
+}
+
+func TestCancelledContextStopsWaiting(t *testing.T) {
+	block := make(chan string)
+	s := &Store{invoke: func(raw string) string {
+		if strings.Contains(raw, `"status"`) {
+			return allowed
+		}
+		return <-block
+	}}
+	defer close(block)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Reminders(ctx, nil, "", nil, nil, nil, 0); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestLiveListsCalendars(t *testing.T) {
+	if os.Getenv("ICLOUD_MCP_LIVE") != "1" {
+		t.Skip("set ICLOUD_MCP_LIVE=1 to read the real calendar list")
+	}
+	cs, err := New().Calendars()
+	var pe *PermissionError
+	if errors.As(err, &pe) {
+		t.Skipf("grant %s access first", pe.MissingPermission())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d calendars", len(cs))
+}
