@@ -93,13 +93,15 @@ const (
 )
 
 var (
-	ErrNotFound   = errors.New("message not found")
-	ErrNoMailbox  = errors.New("mailbox not found")
-	ErrNoArchive  = errors.New("this account has no archive mailbox")
-	ErrSendFailed = errors.New("mail could not send it")
-	ErrNotErased  = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
-	ErrNoTrash    = errors.New("this account has no trash mailbox")
-	ErrNoMsgID    = errors.New("this message has no Message-ID, so it cannot be erased safely")
+	ErrNotFound    = errors.New("message not found")
+	ErrNoRecipient = errors.New("no recipient")
+	ErrBadAddress  = errors.New("not a valid email address")
+	ErrNoMailbox   = errors.New("mailbox not found")
+	ErrNoArchive   = errors.New("this account has no archive mailbox")
+	ErrSendFailed  = errors.New("mail could not send it")
+	ErrNotErased   = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
+	ErrNoTrash     = errors.New("this account has no trash mailbox")
+	ErrNoMsgID     = errors.New("this message has no Message-ID, so it cannot be erased safely")
 	// ErrNotSent means the send never began, so nothing was sent.
 	ErrNotSent = errors.New("not sent: Mail was busy; try again")
 	// ErrSendUnknown means the call ended before Mail answered, after the send may have begun.
@@ -219,7 +221,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 		return Acted{}, err
 	}
 	if o.Send && len(to) == 0 {
-		return Acted{}, errors.New("no recipient")
+		return Acted{}, ErrNoRecipient
 	}
 	dir, err := os.MkdirTemp("", "mailapp")
 	if err != nil {
@@ -313,7 +315,7 @@ func (d Draft) addresses() (from string, to, cc, bcc []string, err error) {
 		return
 	}
 	if d.Send && len(to) == 0 {
-		err = errors.New("no recipient")
+		err = ErrNoRecipient
 	}
 	return
 }
@@ -325,7 +327,7 @@ func address(s string) (string, error) {
 	}
 	a, err := mail.ParseAddress(s)
 	if err != nil {
-		return "", errors.New("not a valid email address")
+		return "", ErrBadAddress
 	}
 	return a.Address, nil
 }
@@ -335,7 +337,7 @@ func addressList(in []string) ([]string, error) {
 	for _, s := range in {
 		a, err := address(s)
 		if err != nil || a == "" {
-			return nil, errors.New("not a valid email address")
+			return nil, ErrBadAddress
 		}
 		out = append(out, a)
 	}

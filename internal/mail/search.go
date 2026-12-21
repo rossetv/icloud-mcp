@@ -123,7 +123,8 @@ func encodeCursor(p position) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%d", p.date, p.id)))
 }
 
-var errCursor = errors.New("invalid cursor")
+// ErrCursor means a page cursor was not one this package gave out.
+var ErrCursor = errors.New("invalid cursor")
 
 func decodeCursor(c string) (position, error) {
 	if c == "" {
@@ -131,18 +132,18 @@ func decodeCursor(c string) (position, error) {
 	}
 	b, err := base64.RawURLEncoding.DecodeString(c)
 	if err != nil {
-		return position{}, errCursor
+		return position{}, ErrCursor
 	}
 	d, i, ok := strings.Cut(string(b), ":")
 	if !ok {
-		return position{}, errCursor
+		return position{}, ErrCursor
 	}
 	var p position
 	if p.date, err = strconv.ParseInt(d, 10, 64); err != nil {
-		return position{}, errCursor
+		return position{}, ErrCursor
 	}
 	if p.id, err = strconv.ParseInt(i, 10, 64); err != nil {
-		return position{}, errCursor
+		return position{}, ErrCursor
 	}
 	return p, nil
 }

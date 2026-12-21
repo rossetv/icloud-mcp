@@ -328,7 +328,7 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 	}
 	path, _, err := s.emlxPath(ctx, nil, id, sum.mailboxURL)
 	if err != nil {
-		return nil, errors.New("message is not downloaded")
+		return nil, ErrNotDownloaded
 	}
 	return readEMLX(path)
 }
@@ -341,14 +341,14 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 	}
 	path, partial, err := s.emlxPath(ctx, nil, msgID, sum.mailboxURL)
 	if err != nil {
-		return attach.Result{}, errors.New("message is not downloaded")
+		return attach.Result{}, ErrNotDownloaded
 	}
 	msg, err := parseEMLX(path)
 	if err != nil {
 		return attach.Result{}, err
 	}
 	if index < 0 || index >= len(msg.Parts) {
-		return attach.Result{}, errors.New("no such attachment")
+		return attach.Result{}, ErrNoAttachment
 	}
 	part := msg.Parts[index]
 	var data []byte

@@ -19,6 +19,13 @@ import (
 // ErrNotFound is returned for a message id that is not in the store.
 var ErrNotFound = errors.New("message not found")
 
+var (
+	// ErrNotDownloaded means the message body is not on this Mac yet.
+	ErrNotDownloaded = errors.New("message is not downloaded")
+	// ErrNoAttachment means the message has no attachment at that index.
+	ErrNoAttachment = errors.New("no such attachment")
+)
+
 // Role is the special purpose of a mailbox.
 type Role string
 
