@@ -246,7 +246,7 @@ same_plist() {
 # Once the service is stopped, a failure puts the old app back and starts it again.
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
-stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0
+stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0 agent_written=0
 # The plist to start the old agent from: the user's own if root can trust it, else the global one.
 # A FIFO or link the owner placed is never handed to launchctl.
 rollback_plist() { # prints the path; fails when there is none
@@ -302,8 +302,8 @@ rollback() {
 		# The new install overwrote the user's agent plist: put the old one back, written as the user.
 		if [ "$kept" = 0 ] && { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$aside/agent.plist" ]; then
 			owner_write "$home/Library/LaunchAgents" "$agents_plist" <"$aside/agent.plist" || ok=0
-		elif [ "$kept" = 0 ] && { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$global" ] && [ ! -L "$global" ]; then
-			# The old agent was the global one, still in place: drop the new per-user plist.
+		elif [ "$kept" = 0 ] && [ "$agent_written" = 1 ] && { [ "$ok" = 1 ] || [ "$noapp" = 1 ]; } && [ -f "$global" ] && [ ! -L "$global" ]; then
+			# The old agent was the global one, still in place: drop the per-user plist this install wrote.
 			sudo -u "#$uid" /bin/rm -f "$agents_plist" || ok=0
 		fi
 		if [ "$ok" = 1 ] && plist="$(rollback_plist)"; then
@@ -628,6 +628,7 @@ install_release() {
 	plutil -replace Label -string "$label" "$work/agent.plist"
 	plutil -lint -s "$work/agent.plist"
 	local agents="$home/Library/LaunchAgents"
+	agent_written=1
 	owner_write "$agents" "$agents/$label.plist" <"$work/agent.plist" ||
 		die "$agents/$label.plist is not a plain file: remove it and run the install again"
 	launchctl bootstrap "gui/$uid" "$agents/$label.plist"
