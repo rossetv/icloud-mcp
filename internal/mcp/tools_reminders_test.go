@@ -12,26 +12,27 @@ import (
 type fakeReminders struct {
 	err error
 
-	found     []eventkit.Reminder
-	gotText   string
-	gotDone   *bool
-	gotFrom   *time.Time
-	gotTo     *time.Time
-	gotLimit  int
-	gotCreate eventkit.ReminderInput
-	gotPatch  eventkit.ReminderPatch
-	gotID     string
-	gotFlag   *bool
-	returned  eventkit.Reminder
+	found      []eventkit.Reminder
+	incomplete bool
+	gotText    string
+	gotDone    *bool
+	gotFrom    *time.Time
+	gotTo      *time.Time
+	gotLimit   int
+	gotCreate  eventkit.ReminderInput
+	gotPatch   eventkit.ReminderPatch
+	gotID      string
+	gotFlag    *bool
+	returned   eventkit.Reminder
 }
 
 func (f *fakeReminders) ReminderLists(_ context.Context) ([]eventkit.ReminderList, error) {
 	return []eventkit.ReminderList{{ID: "l1", Title: "Errands"}}, f.err
 }
 
-func (f *fakeReminders) Reminders(_ context.Context, _ []string, text string, done *bool, from, to *time.Time, limit int) ([]eventkit.Reminder, error) {
+func (f *fakeReminders) FindReminders(_ context.Context, _ []string, text string, done *bool, from, to *time.Time, limit int) ([]eventkit.Reminder, bool, error) {
 	f.gotText, f.gotDone, f.gotFrom, f.gotTo, f.gotLimit = text, done, from, to, limit
-	return f.found, f.err
+	return f.found, f.incomplete, f.err
 }
 
 func (f *fakeReminders) CreateReminder(_ context.Context, in eventkit.ReminderInput) (eventkit.Reminder, error) {
@@ -144,5 +145,22 @@ func TestReminderPermissionAndMissingItemAreInPlainWords(t *testing.T) {
 	res, _ = callWith(t, ReminderTools(&fakeReminders{err: Problem("that reminder no longer exists")}), "reminder_delete", map[string]any{"id": "gone"})
 	if res.text() != "that reminder no longer exists" {
 		t.Errorf("result %q", res.text())
+	}
+}
+
+func TestFindRemindersSaysWhenTheStoreCutTheMatchesShort(t *testing.T) {
+	f := &fakeReminders{found: []eventkit.Reminder{{ID: "a"}}, incomplete: true}
+	res, _ := callWith(t, ReminderTools(f), "reminder_find", map[string]any{})
+	var out findRemindersOut
+	decode(t, res, &out)
+	if !out.More || !strings.Contains(out.Note, "narrower") {
+		t.Errorf("more %v, note %q", out.More, out.Note)
+	}
+	f.incomplete = false
+	res, _ = callWith(t, ReminderTools(f), "reminder_find", map[string]any{})
+	out = findRemindersOut{}
+	decode(t, res, &out)
+	if out.More || out.Note != "" {
+		t.Errorf("a complete answer carries more %v, note %q", out.More, out.Note)
 	}
 }

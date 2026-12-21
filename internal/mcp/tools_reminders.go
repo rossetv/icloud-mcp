@@ -12,7 +12,7 @@ import (
 // *eventkit.Store is one.
 type ReminderStore interface {
 	ReminderLists(ctx context.Context) ([]eventkit.ReminderList, error)
-	Reminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) ([]eventkit.Reminder, error)
+	FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) (reminders []eventkit.Reminder, incomplete bool, err error)
 	CreateReminder(ctx context.Context, in eventkit.ReminderInput) (eventkit.Reminder, error)
 	UpdateReminder(ctx context.Context, id string, p eventkit.ReminderPatch) (eventkit.Reminder, error)
 	CompleteReminder(ctx context.Context, id string, done bool) (eventkit.Reminder, error)
@@ -35,6 +35,7 @@ type findRemindersIn struct {
 type findRemindersOut struct {
 	Reminders []eventkit.Reminder `json:"reminders"`
 	More      bool                `json:"more" jsonschema:"true when more reminders matched than were returned"`
+	Note      string              `json:"note,omitempty"`
 }
 
 type createReminderIn struct {
@@ -106,15 +107,19 @@ func ReminderTools(s ReminderStore) Register {
 					return findRemindersOut{}, err
 				}
 				limit := capLimit(in.Limit, defaultFindLimit, maxFindLimit)
-				rs, err := s.Reminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit+1)
+				rs, incomplete, err := s.FindReminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit+1)
 				if err != nil {
 					return findRemindersOut{}, err
 				}
-				more := len(rs) > limit
-				if more {
+				more := len(rs) > limit || incomplete
+				if len(rs) > limit {
 					rs = rs[:limit]
 				}
-				return findRemindersOut{Reminders: nonNil(rs), More: more}, nil
+				out := findRemindersOut{Reminders: nonNil(rs), More: more}
+				if incomplete {
+					out.Note = "the results may be incomplete; a narrower search (a list, a due range, done or open) would help"
+				}
+				return out, nil
 			})
 
 		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder."},
