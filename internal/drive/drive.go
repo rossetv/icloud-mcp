@@ -467,7 +467,8 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 	defer func() { _ = t.root.Remove(ready) }()
 	trashedTo, err := d.trashFenced(t, old)
 	if err != nil {
-		if errors.Is(err, ErrChanged) {
+		var perm interface{ MissingPermission() string }
+		if errors.Is(err, ErrChanged) || errors.As(err, &perm) && perm.MissingPermission() != "" {
 			return Written{}, err
 		}
 		return Written{}, fmt.Errorf("%w: %w", ErrNoTrash, err)

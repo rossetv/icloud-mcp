@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/native/files"
 )
 
 type env struct {
@@ -303,6 +305,21 @@ func TestReplaceRefusesAndChangesNothingWhenTheOldFileCannotBeTrashed(t *testing
 		t.Fatalf("the old file changed: %q", b)
 	}
 	noTemp(t, e)
+}
+
+func TestTrashingWithoutPermissionNamesThePermission(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "old")
+	e.d.trash = func(string) (string, error) { return "", &files.Error{Msg: "no", Permission: true} }
+	_, replace := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	_, trash := e.d.Delete(ctx, "a.txt")
+	for name, err := range map[string]error{"replace": replace, "trash": trash} {
+		var perm interface{ MissingPermission() string }
+		// ErrNoTrash has words of its own, which would hide the permission.
+		if !errors.As(err, &perm) || perm.MissingPermission() != "Full Disk Access" || errors.Is(err, ErrNoTrash) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
 }
 
 func TestReplaceNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {
