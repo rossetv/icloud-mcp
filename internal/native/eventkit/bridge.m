@@ -188,7 +188,9 @@ static void applyEvent(EKEvent *e, NSDictionary *a) {
 			NSCalendar *cal = [NSCalendar currentCalendar];
 			if (e.allDay) {
 				NSInteger days = [cal components:NSCalendarUnitDay fromDate:oldStart toDate:oldEnd options:0].day;
-				e.endDate = endOfDay([cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:d options:0]);
+				NSDate *day = [cal startOfDayForDate:d];
+				e.startDate = day;
+				e.endDate = endOfDay([cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:day options:0]);
 			} else {
 				e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
 			}
