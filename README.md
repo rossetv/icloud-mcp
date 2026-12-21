@@ -75,6 +75,30 @@ This downloads the release, checks the digest and the signature, re-signs it, pu
 (see below). A fork passes `--label` (its launchd label) and `--repo` (its `OWNER/REPO`). The bundle id in
 `packaging/Info.plist` is this project's namespace: a fork changes it to its own.
 
+#### Unattended installs and rollback
+
+Without `--keychain-password-file` the installer asks for the keychain password. For a caller with no one at
+the screen, put the password in a file and pass `--keychain-password-file PATH`. The installer refuses the file
+unless it is a regular file (not a symlink) owned by root, mode 0600 or stricter, in a folder that is
+owned by root and not writable by group or others. The password is one line of `[0-9A-Za-z+/=]` only, and
+the `--keychain` path must hold no spaces. The password is never put on a command line. A random hex password
+(`openssl rand -hex 32`) fits, set on the keychain with `security set-keychain-password`.
+
+The trade-off: with the password on disk, anyone with root can sign as the local identity, which root could
+already do.
+
+A failed install puts the previous app back. The new version must also stay running for its first seconds, or
+it is rolled back too. Exit codes, for a caller that sends alerts:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Installed and running. |
+| 2 | Wrong usage: a missing or unknown option. Nothing ran. |
+| 1 | Failed before the running app was touched. Nothing changed. |
+| 3 | Failed after the stop. The old app was restored and is running. |
+| 5 | The old app did not stop in time. It was started again and nothing changed: safe to retry later. |
+| 4 | Failed after the stop and the old app could not be restored. The service is down: alert at once. |
+
 ### Settings
 
 The installer writes `/Library/Application Support/icloud-mcp/config.json` once and never overwrites it.
