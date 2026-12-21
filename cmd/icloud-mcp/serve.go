@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/access"
@@ -136,6 +137,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		PublicHost:        cfg.PublicHost,
 		MaxRequestBytes:   cfg.Limits.MaxRequestBytes,
 		MaxResponseBytes:  cfg.Limits.MaxResponseBytes,
+		MemoryLimit:       debug.SetMemoryLimit(-1),
 		CallTimeout:       timeout,
 		RequestsPerMinute: cfg.Limits.RequestsPerMinute,
 		Logger:            log,
