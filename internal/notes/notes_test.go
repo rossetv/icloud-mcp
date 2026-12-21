@@ -127,7 +127,7 @@ func TestFindPartial(t *testing.T) {
 	t.Run("unreadable notes are skipped and reported", func(t *testing.T) {
 		f := &fake{reply: map[string]func([]any) (any, error){
 			"findByName": ret([]any{}),
-			"findByBody": ret(map[string]any{"complete": true, "hits": []any{row("1", false, "")}, "skipped": 2}),
+			"findByBody": ret(map[string]any{"complete": true, "hits": []any{row("1", false, "")}, "skipped": int64(2)}),
 		}}
 		got, _ := New(f).Find(context.Background(), "q", "", 10)
 		if !got.Partial || len(got.Notes) != 1 || !strings.Contains(got.Note, "2 notes") {
