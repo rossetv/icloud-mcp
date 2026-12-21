@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fixture(t testing.TB, name string) []byte {
@@ -268,4 +269,22 @@ func FuzzParse(f *testing.F) {
 		_, _ = ParseEMLX(bytes.NewReader(data), lim)
 		_ = HTMLToText(bytes.NewReader(data), 1000)
 	})
+}
+
+func TestNestedLinksStayLinear(t *testing.T) {
+	const n = 200_000
+	src := strings.Repeat(`<a href="https://example.com/x">word `, n) + strings.Repeat(`</a>`, n)
+	start := time.Now()
+	HTMLToText(strings.NewReader(src), 1<<30)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %v", d)
+	}
+}
+
+func TestLinkTargetShownAfterManyNestedLinks(t *testing.T) {
+	src := strings.Repeat(`<a href="https://example.com/x">`, 40) + "hi" + strings.Repeat(`</a>`, 40) + " after"
+	got := HTMLToText(strings.NewReader(src), 10_000)
+	if !strings.HasSuffix(got, "after") {
+		t.Fatalf("%q", got)
+	}
 }

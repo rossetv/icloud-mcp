@@ -35,6 +35,11 @@ var voidTags = map[string]bool{
 	"source": true, "track": true, "wbr": true,
 }
 
+const (
+	maxOpenLinks    = 32
+	maxLinkCheckLen = 4 << 10
+)
+
 // HTMLToText returns the visible text of an HTML document, at most max
 // characters. Content a reader would not see (scripts, hidden elements) is
 // dropped; links read "text (url)".
@@ -127,6 +132,7 @@ func htmlToText(r io.Reader, max int) (string, bool) {
 		skipDepth int
 		links     []string // href of each open <a>, "" when none worth showing
 		linkStart []int
+		overflow  int // open <a> beyond maxOpenLinks, not tracked
 	)
 loop:
 	for !t.full() {
@@ -157,8 +163,12 @@ loop:
 				t.newlines(n)
 			}
 			if name == "a" && !selfClosing {
-				links = append(links, linkTarget(attr(tok.Attr, "href")))
-				linkStart = append(linkStart, t.b.Len())
+				if len(links) >= maxOpenLinks {
+					overflow++
+				} else {
+					links = append(links, linkTarget(attr(tok.Attr, "href")))
+					linkStart = append(linkStart, t.b.Len())
+				}
 			}
 		case html.EndTagToken:
 			name := tz.Token().Data
@@ -171,11 +181,13 @@ loop:
 			if n := blockTags[name]; n > 0 {
 				t.newlines(n)
 			}
-			if name == "a" && len(links) > 0 {
+			if name == "a" && overflow > 0 {
+				overflow--
+			} else if name == "a" && len(links) > 0 {
 				href, start := links[len(links)-1], linkStart[len(linkStart)-1]
 				links, linkStart = links[:len(links)-1], linkStart[:len(linkStart)-1]
 				shown := t.b.String()[start:]
-				if href != "" && strings.TrimSpace(shown) != "" && !strings.Contains(shown, href) {
+				if href != "" && len(shown) <= maxLinkCheckLen && strings.TrimSpace(shown) != "" && !strings.Contains(shown, href) {
 					t.pendingSpace = true
 					t.text("(" + href + ")")
 				}
