@@ -3,6 +3,7 @@ package pdf
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -224,5 +225,23 @@ func TestBuildOutline(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Outline = %+v, want %+v", got, want)
+	}
+}
+
+// TestDoubleQuoteOperatorShowsText: the " operator takes word spacing, char
+// spacing and a string; the string must be shown by every text walker.
+func TestDoubleQuoteOperatorShowsText(t *testing.T) {
+	const content = "BT 1 2 (a) \" ET"
+
+	if got, err := pageWithContent(content).GetPlainText(nil); err != nil || !strings.Contains(got, "a") {
+		t.Errorf("GetPlainText = %q, %v; want text a, no error", got, err)
+	}
+	rows, err := pageWithContent(content).GetTextByRow()
+	if err != nil || len(rows) != 1 || len(rows[0].Content) != 1 || rows[0].Content[0].S != "a" {
+		t.Errorf("GetTextByRow = %+v, %v; want one text a, no error", rows, err)
+	}
+	cols, err := pageWithContent(content).GetTextByColumn()
+	if err != nil || len(cols) != 1 || len(cols[0].Content) != 1 || cols[0].Content[0].S != "a" {
+		t.Errorf("GetTextByColumn = %+v, %v; want one text a, no error", cols, err)
 	}
 }
