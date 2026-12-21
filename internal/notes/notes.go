@@ -37,7 +37,7 @@ const (
 
 var (
 	ErrLocked = errors.New("This note is locked; it can't be read.") //nolint:staticcheck // shown to the user as a sentence
-	errRich   = errors.New("this note has attachments, checklists, tables or drawings that a change would lose")
+	ErrRich   = errors.New("this note has attachments, checklists, tables or drawings that a change would lose")
 	errShape  = errors.New("unexpected answer from Notes")
 )
 
@@ -164,7 +164,7 @@ func (c *Client) Update(ctx context.Context, id string, title, body *string) (No
 		return Note{}, ErrLocked
 	}
 	if isRich(str(m, "body"), len(strs(m, "files"))) {
-		return Note{}, errRich
+		return Note{}, ErrRich
 	}
 	curTitle, curBody, _ := strings.Cut(mime.HTMLToText(strings.NewReader(str(m, "body")), maxTextLen), "\n")
 	if title == nil {

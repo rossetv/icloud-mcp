@@ -230,7 +230,7 @@ func TestUpdate(t *testing.T) {
 	})
 	t.Run("rich", func(t *testing.T) {
 		f := &fake{reply: noteReply("<div>T</div><table></table>", false)}
-		if _, err := New(f).Update(context.Background(), "1", nil, str("x")); !errors.Is(err, errRich) {
+		if _, err := New(f).Update(context.Background(), "1", nil, str("x")); !errors.Is(err, ErrRich) {
 			t.Fatalf("got %v", err)
 		}
 		if len(f.calls) != 1 {
