@@ -99,10 +99,10 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 		set d to my describe(m)
 		tell application "Mail"
 			set acct to account of (mailbox of m)
-			set tgt to my namedMailbox(acct, {pTarget})
+			set tgt to my findMailbox(acct, pTarget)
 			if tgt is missing value then error "mailbox not found" number 9002
 			move m to tgt
-			set item 3 of d to name of tgt
+			set item 3 of d to my pathOf(tgt)
 		end tell
 		set item 1 of d to 0
 		return d
@@ -115,10 +115,10 @@ on archiveMessage(pId, pAcct, pBox)
 		set d to my describe(m)
 		tell application "Mail"
 			set acct to account of (mailbox of m)
-			set tgt to my namedMailbox(acct, {"Archive"})
+			set tgt to my findMailbox(acct, "Archive")
 			if tgt is missing value then error "no archive mailbox" number 9003
 			move m to tgt
-			set item 3 of d to name of tgt
+			set item 3 of d to my pathOf(tgt)
 		end tell
 		set item 1 of d to 0
 		return d
@@ -132,7 +132,7 @@ on deleteMessage(pId, pAcct, pBox)
 		set tgt to my trashOf(m)
 		tell application "Mail"
 			move m to tgt
-			set item 3 of d to name of tgt
+			set item 3 of d to my pathOf(tgt)
 		end tell
 		set item 1 of d to 0
 		return d
@@ -143,7 +143,7 @@ on eraseMessage(pId, pAcct, pBox)
 	with timeout of 180 seconds
 		set m to my findMsg(pId, pAcct, pBox)
 		set d to my describe(m)
-		tell application "Mail" to set item 3 of d to name of (my trashOf(m))
+		set item 3 of d to my pathOf(my trashOf(m))
 		set erased to my eraseMsg(m)
 		set item 1 of d to 0
 		return d & {erased}
@@ -178,9 +178,66 @@ end findMsg
 on describe(m)
 	tell application "Mail"
 		set b to mailbox of m
-		return {id of m, subject of m, name of b, name of account of b}
+		return {id of m, subject of m, my pathOf(b), name of account of b}
 	end tell
 end describe
+
+-- A mailbox's path as the mail store names it, e.g. "[Gmail]/Spam".
+on pathOf(b)
+	tell application "Mail"
+		set p to name of b
+		try
+			set c to container of b
+			repeat while class of c is container
+				set p to (name of c) & "/" & p
+				set c to container of c
+			end repeat
+		end try
+	end tell
+	return p
+end pathOf
+
+-- Mail finds a path ("[Gmail]/Spam") and its own names for an account's special
+-- mailboxes ("Junk" is Gmail's "[Gmail]/Spam"), in exact case only; failing that,
+-- the one mailbox whose name or path matches in any case.
+on findMailbox(acct, pName)
+	set b to my namedMailbox(acct, {my specialName(pName), pName})
+	if b is not missing value then return b
+	tell application "Mail"
+		set boxes to mailboxes of acct
+		set names to name of mailboxes of acct
+	end tell
+	set paths to names
+	if pName contains "/" then
+		set paths to {}
+		repeat with x in boxes
+			set end of paths to my pathOf(contents of x)
+		end repeat
+	end if
+	set i to my pickMailbox(pName, names, paths)
+	if i is 0 then return missing value
+	return item i of boxes
+end findMailbox
+
+-- Mail's own name for a special mailbox, in the case Mail needs.
+on specialName(pName)
+	repeat with n in {"INBOX", "Drafts", "Sent", "Junk", "Trash", "Archive"}
+		if pName is (contents of n) then return contents of n
+	end repeat
+	return pName
+end specialName
+
+-- The index of the one mailbox whose name or path is pName, in any case; 0 for none or several.
+on pickMailbox(pName, names, paths)
+	set found to 0
+	repeat with i from 1 to count of names
+		if (item i of names) is pName or (item i of paths) is pName then
+			if found is not 0 then return 0
+			set found to i
+		end if
+	end repeat
+	return found
+end pickMailbox
 
 on namedMailbox(acct, names)
 	tell application "Mail"

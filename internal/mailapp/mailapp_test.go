@@ -362,3 +362,40 @@ func TestTrashIsFoundWhereverTheAccountKeepsIt(t *testing.T) {
 		t.Error("trashOf does not look in the application's trash mailbox")
 	}
 }
+
+func TestMailboxIsPickedByNameOrPathInAnyCase(t *testing.T) {
+	// Gmail keeps its special mailboxes under "[Gmail]/", which Mail finds only by exact path.
+	names := []string{"INBOX", "Spam", "Drafts", "Drafts"}
+	paths := []string{"INBOX", "[Gmail]/Spam", "[Gmail]/Drafts", "Work/Drafts"}
+	for in, want := range map[string]int64{
+		"Spam": 2, "spam": 2, "[gmail]/spam": 2, "work/drafts": 4,
+		"Drafts":  0, // two have that name
+		"Archive": 0,
+	} {
+		got, err := compiled.Call(context.Background(), "pickMailbox", in, names, paths)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v %v, want %d", in, got, err, want)
+		}
+	}
+}
+
+func TestMailsOwnSpecialNamesAreGivenInItsCase(t *testing.T) {
+	// Mail maps "Junk" and "Archive" to each account's own (Gmail's are "[Gmail]/Spam"
+	// and "[Gmail]/All Mail") only in this case.
+	for in, want := range map[string]string{"junk": "Junk", "archive": "Archive", "inbox": "INBOX", "Work/Projects": "Work/Projects"} {
+		got, err := compiled.Call(context.Background(), "specialName", in)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestMoveAndArchiveFindNestedMailboxes(t *testing.T) {
+	for _, h := range []string{"moveMessage", "archiveMessage"} {
+		_, body, _ := strings.Cut(source, "on "+h+"(")
+		body, _, _ = strings.Cut(body, "end "+h)
+		if !strings.Contains(body, "my findMailbox(acct,") {
+			t.Errorf("%s does not look the mailbox up by path", h)
+		}
+	}
+}
