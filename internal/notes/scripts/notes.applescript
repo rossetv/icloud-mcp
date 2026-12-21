@@ -18,6 +18,20 @@ on isTrash(f)
 	end tell
 end isTrash
 
+-- Refuses (9018) when x, a note or a folder, or any folder up to its account is shared: a subfolder of
+-- a shared folder may report shared=false, yet a change there reaches everyone the parent is shared with.
+on refuseShared(x)
+	tell application "Notes"
+		set c to contents of x
+		repeat
+			if shared of c then error "the note or its folder is shared" number 9018
+			set outer to container of c
+			if class of outer is not folder then exit repeat
+			set c to outer
+		end repeat
+	end tell
+end refuseShared
+
 -- The ids of every note in Recently Deleted.
 on trashedIds()
 	set out to {}
@@ -167,7 +181,7 @@ on createNote(folderID, html)
 		tell application "Notes"
 			set f to my folderWithId(folderID)
 			-- A note made in a shared folder would be published to everyone it is shared with.
-			if shared of f then error "the folder is shared" number 9018
+			my refuseShared(f)
 			set n to make new note at f with properties {body:html}
 			return {nid:(id of n), nname:(name of n), fname:(my containerName(n))}
 		end tell
@@ -183,12 +197,11 @@ on changeNote(nid, oldBody, copyBody, newBody)
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
 			-- A change to a shared note shows to everyone at once, and its copy lands in the owner's Recently Deleted.
-			set home to container of n
-			if shared of n or shared of home then error "the note is shared" number 9018
+			set c to container of n
+			my refuseShared(n)
 			set cur to body of n
 			if not my sameText(cur, oldBody) then error "the note changed" number 9014
 			if (count of attachments of n) is not 0 then error "the note has attachments" number 9017
-			set c to container of n
 			set failNum to 9015
 			try
 				set k to make new note at c with properties {body:copyBody}
@@ -218,8 +231,7 @@ on deleteNote(nid)
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
 			-- A note someone else shared may not come back for the owner from Recently Deleted.
-			set c to container of n
-			if shared of n or shared of c then error "the note is shared" number 9018
+			my refuseShared(n)
 			set noteLocked to password protected of n
 			set theName to name of n
 			set theFolder to ""
