@@ -579,7 +579,7 @@ func TestDeleteRefusesASharedNoteBeforeDeleting(t *testing.T) {
 }
 
 func TestChangeRefusesASharedNoteOrFolderBeforeMakingACopy(t *testing.T) {
-	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "shared of n or shared of c", "9018", "make new note")
+	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "shared of n or shared of home", "9018", "make new note")
 }
 
 func TestDeleteRefusesANoteInASharedFolder(t *testing.T) {

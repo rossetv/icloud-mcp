@@ -183,11 +183,12 @@ on changeNote(nid, oldBody, copyBody, newBody)
 			set n to first note whose id is nid
 			my refuseUnrecoverable(id of n)
 			-- A change to a shared note shows to everyone at once, and its copy lands in the owner's Recently Deleted.
-			set c to container of n
-			if shared of n or shared of c then error "the note is shared" number 9018
+			set home to container of n
+			if shared of n or shared of home then error "the note is shared" number 9018
 			set cur to body of n
 			if not my sameText(cur, oldBody) then error "the note changed" number 9014
 			if (count of attachments of n) is not 0 then error "the note has attachments" number 9017
+			set c to container of n
 			set failNum to 9015
 			try
 				set k to make new note at c with properties {body:copyBody}
