@@ -1,0 +1,238 @@
+package mailapp
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+)
+
+var compiled *osa.Script
+
+func TestMain(m *testing.M) {
+	code := 0
+	osa.RunMain(func() {
+		var err error
+		if compiled, err = Compile(); err != nil {
+			println("compile:", err.Error())
+			code = 1
+			return
+		}
+		code = m.Run()
+	})
+	os.Exit(code)
+}
+
+type call struct {
+	handler string
+	args    []any
+}
+
+type fake struct {
+	calls []call
+	ret   any
+	err   error
+}
+
+func (f *fake) Call(_ context.Context, h string, args ...any) (any, error) {
+	f.calls = append(f.calls, call{h, args})
+	return f.ret, f.err
+}
+
+var hostile = []string{
+	`x" & (do shell script "touch /tmp/pwned") & "`,
+	"line1\nline2\r\n\"quoted\" 'single' \\ back",
+}
+
+func row(id int64) []any { return []any{id, "Subject", "Drafts", "Example"} }
+
+func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
+	// A handler missing from the script would only fail against a real Mail app.
+	for _, h := range []string{"listAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
+		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage", "eraseMessage"} {
+		if !strings.Contains(source, "on "+h+"(") {
+			t.Errorf("handler %s is not in the script", h)
+		}
+	}
+}
+
+func TestEmbeddedScriptCompiles(t *testing.T) {
+	if compiled == nil {
+		t.Fatal("not compiled")
+	}
+}
+
+func TestComposeSendsHostileTextOnlyAsArguments(t *testing.T) {
+	f := &fake{ret: row(7)}
+	d := Draft{To: []string{"a@example.com"}, Subject: hostile[0], Body: hostile[1], Attachments: []string{"/tmp/" + hostile[0]}, Send: true}
+	got, err := New(f).Compose(context.Background(), d)
+	if err != nil || got.ID != 7 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	c := f.calls[0]
+	if c.handler != "composeMessage" || len(c.args) != 8 {
+		t.Fatalf("call %+v", c)
+	}
+	if c.args[4] != hostile[0] || c.args[5] != hostile[1] || c.args[6].([]string)[0] != "/tmp/"+hostile[0] || c.args[7] != true {
+		t.Errorf("arguments altered: %+v", c.args)
+	}
+	if strings.Contains(source, "pwned") {
+		t.Error("script holds input")
+	}
+}
+
+func TestComposeValidatesAddresses(t *testing.T) {
+	cases := map[string]Draft{
+		"bad to":     {To: []string{"not an address"}},
+		"bad cc":     {To: []string{"a@example.com"}, Cc: []string{"x"}},
+		"bad bcc":    {To: []string{"a@example.com"}, Bcc: []string{""}},
+		"bad from":   {To: []string{"a@example.com"}, From: "nope"},
+		"send no to": {Send: true},
+	}
+	for name, d := range cases {
+		f := &fake{ret: row(1)}
+		if _, err := New(f).Compose(context.Background(), d); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%s: reached Mail", name)
+		}
+	}
+}
+
+func TestComposeDraftWithoutRecipientsIsAllowed(t *testing.T) {
+	f := &fake{ret: row(1)}
+	if _, err := New(f).Compose(context.Background(), Draft{Subject: "s"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestComposePassesBareAddresses(t *testing.T) {
+	f := &fake{ret: row(1)}
+	_, _ = New(f).Compose(context.Background(), Draft{From: "Me <me@example.com>", To: []string{"Bob <bob@example.org>"}})
+	c := f.calls[0]
+	if c.args[0] != "me@example.com" || !reflect.DeepEqual(c.args[1], []string{"bob@example.org"}) {
+		t.Errorf("%+v", c.args)
+	}
+}
+
+func TestReplyAndForwardArguments(t *testing.T) {
+	f := &fake{ret: row(1)}
+	m := New(f)
+	ref := Ref{ID: 42, Account: hostile[0], Mailbox: hostile[1]}
+	if _, err := m.Reply(context.Background(), ref, ReplyOpts{All: true, Body: hostile[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true}); err != nil {
+		t.Fatal(err)
+	}
+	r, fw := f.calls[0], f.calls[1]
+	if r.handler != "replyTo" || r.args[0] != int64(42) || r.args[1] != hostile[0] || r.args[2] != hostile[1] || r.args[3] != true {
+		t.Errorf("reply %+v", r)
+	}
+	if fw.handler != "forwardMessage" || fw.args[7] != true {
+		t.Errorf("forward %+v", fw)
+	}
+	dir := fw.args[6].(string)
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("forward temp dir left behind")
+	}
+}
+
+func TestForwardSendNeedsRecipient(t *testing.T) {
+	f := &fake{ret: row(1)}
+	if _, err := New(f).Forward(context.Background(), Ref{ID: 1}, ForwardOpts{Send: true}); err == nil || len(f.calls) != 0 {
+		t.Errorf("err=%v calls=%d", err, len(f.calls))
+	}
+}
+
+func TestSendDraftReportsAKeptDraft(t *testing.T) {
+	f := &fake{ret: []any{int64(0), "S", "", "", false}}
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}); !errors.Is(err, ErrDraftKept) {
+		t.Errorf("err=%v", err)
+	}
+	f.ret = []any{int64(0), "S", "", "", true}
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestEraseNeverClaimsSuccessWhenMessageSurvives(t *testing.T) {
+	f := &fake{ret: []any{int64(5), "S", "Deleted Messages", "Example", false}}
+	if _, err := New(f).Erase(context.Background(), Ref{ID: 5}); !errors.Is(err, ErrNotErased) {
+		t.Errorf("err=%v", err)
+	}
+	f.ret = []any{int64(5), "S", "Deleted Messages", "Example", true}
+	a, err := New(f).Erase(context.Background(), Ref{ID: 5})
+	if err != nil || a.Mailbox != "Deleted Messages" {
+		t.Errorf("%+v %v", a, err)
+	}
+}
+
+func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
+	// osa.Error's number is set by the runtime; build one the way a failed call would.
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed} {
+		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
+		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
+			t.Errorf("%d: %v", num, err)
+		}
+	}
+}
+
+func TestPermissionErrorPassesThrough(t *testing.T) {
+	perm := &osa.Error{Kind: osa.KindPermission, App: "Mail"}
+	_, err := New(&fake{err: perm}).Delete(context.Background(), Ref{ID: 1})
+	var oe *osa.Error
+	if !errors.As(err, &oe) || oe.MissingPermission() != "Automation for Mail" {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestMoveNeedsAMailbox(t *testing.T) {
+	f := &fake{}
+	if _, err := New(f).Move(context.Background(), Ref{ID: 1}, ""); !errors.Is(err, ErrNoMailbox) || len(f.calls) != 0 {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestAccountsParsesNamesAndAddresses(t *testing.T) {
+	f := &fake{ret: []any{[]any{"Example", []any{"a@example.com", "b@example.com"}}}}
+	got, err := New(f).Accounts(context.Background())
+	want := []Account{{Name: "Example", Addresses: []string{"a@example.com", "b@example.com"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v %v", got, err)
+	}
+}
+
+func TestStageIsPrivateAndNameIsClean(t *testing.T) {
+	base := t.TempDir()
+	for in, want := range map[string]string{
+		"../../etc/passwd": "_.._etc_passwd",
+		".hidden":          "hidden",
+		"..":               "attachment",
+		"a:b.txt":          "a_b.txt",
+		"ok.pdf":           "ok.pdf",
+	} {
+		p, cleanup, err := Stage(base, in, []byte("data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(p) != want || filepath.Dir(filepath.Dir(p)) != base {
+			t.Errorf("%q -> %q", in, p)
+		}
+		fi, _ := os.Stat(p)
+		di, _ := os.Stat(filepath.Dir(p))
+		if fi.Mode().Perm() != 0o600 || di.Mode().Perm() != 0o700 {
+			t.Errorf("modes %v %v", fi.Mode(), di.Mode())
+		}
+		cleanup()
+		if _, err := os.Stat(filepath.Dir(p)); err == nil {
+			t.Error("cleanup left the folder")
+		}
+	}
+}

@@ -1,0 +1,331 @@
+// Package mailapp changes mail through the Mail app's scripting: drafts, sends,
+// replies, forwards, flags and moves. Every input reaches the embedded script
+// as a handler argument, never as source.
+package mailapp
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/mail"
+	"os"
+
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+)
+
+//go:embed scripts/mail.applescript
+var source string
+
+// Compile compiles the embedded script; run it on the osa main thread.
+func Compile() (*osa.Script, error) { return osa.Compile("Mail", source) }
+
+// Runner is what Mailer needs of a compiled script; *osa.Script satisfies it.
+type Runner interface {
+	Call(ctx context.Context, handler string, args ...any) (any, error)
+}
+
+// Mailer drives the Mail app.
+type Mailer struct{ run Runner }
+
+// New returns a Mailer over a compiled script.
+func New(run Runner) *Mailer { return &Mailer{run: run} }
+
+// Account is a Mail account and the addresses it sends from.
+type Account struct {
+	Name      string
+	Addresses []string
+}
+
+// Ref names a message: Mail's id, plus where to look for it first.
+type Ref struct {
+	ID      int64
+	Account string
+	Mailbox string
+}
+
+// Acted says what a changing call acted on. ID is 0 when the message is gone
+// or not yet findable (a sent message).
+type Acted struct {
+	ID      int64
+	Subject string
+	Mailbox string
+	Account string
+}
+
+// Draft is a new message.
+type Draft struct {
+	From        string
+	To, Cc, Bcc []string
+	Subject     string
+	Body        string
+	Attachments []string // absolute paths of staged files
+	Send        bool
+}
+
+// ReplyOpts shapes a reply. Body is the whole text, quote included.
+type ReplyOpts struct {
+	All         bool
+	Body        string
+	From        string
+	Attachments []string
+	Send        bool
+}
+
+// ForwardOpts shapes a forward. Body is the whole text, quote included.
+type ForwardOpts struct {
+	To                 []string
+	Body               string
+	From               string
+	IncludeAttachments bool
+	Send               bool
+}
+
+// Script error numbers, see the script.
+const (
+	errNoMessage = 9001
+	errNoMailbox = 9002
+	errNoArchive = 9003
+	errSendFail  = 9004
+)
+
+var (
+	ErrNotFound   = errors.New("message not found")
+	ErrNoMailbox  = errors.New("mailbox not found")
+	ErrNoArchive  = errors.New("this account has no archive mailbox")
+	ErrSendFailed = errors.New("mail could not send it")
+	ErrNotErased  = errors.New("Mail did not erase it; it is still in Trash") //nolint:staticcheck // product name leads the message
+)
+
+func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, error) {
+	v, err := m.run.Call(ctx, handler, args...)
+	var oe *osa.Error
+	if errors.As(err, &oe) && oe.Kind == osa.KindScript {
+		switch oe.Number {
+		case errNoMessage:
+			return nil, ErrNotFound
+		case errNoMailbox:
+			return nil, ErrNoMailbox
+		case errNoArchive:
+			return nil, ErrNoArchive
+		case errSendFail:
+			return nil, ErrSendFailed
+		}
+	}
+	return v, err
+}
+
+// Accounts lists the Mail accounts with their addresses.
+func (m *Mailer) Accounts(ctx context.Context) ([]Account, error) {
+	v, err := m.call(ctx, "listAccounts")
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := v.([]any)
+	out := make([]Account, 0, len(rows))
+	for _, r := range rows {
+		pair, _ := r.([]any)
+		if len(pair) != 2 {
+			return nil, errors.New("unreadable account list")
+		}
+		name, _ := pair[0].(string)
+		out = append(out, Account{Name: name, Addresses: stringList(pair[1])})
+	}
+	return out, nil
+}
+
+// Compose saves a new message to Drafts, or sends it.
+func (m *Mailer) Compose(ctx context.Context, d Draft) (Acted, error) {
+	from, to, cc, bcc, err := d.addresses()
+	if err != nil {
+		return Acted{}, err
+	}
+	v, err := m.call(ctx, "composeMessage", from, to, cc, bcc, d.Subject, d.Body, paths(d.Attachments), d.Send)
+	return acted(v, err)
+}
+
+// Reply answers a message, or saves the answer to Drafts.
+func (m *Mailer) Reply(ctx context.Context, ref Ref, o ReplyOpts) (Acted, error) {
+	from, err := address(o.From)
+	if err != nil {
+		return Acted{}, err
+	}
+	v, err := m.call(ctx, "replyTo", ref.ID, ref.Account, ref.Mailbox, o.All, o.Body, from, paths(o.Attachments), o.Send)
+	return acted(v, err)
+}
+
+// Forward forwards a message, or saves the forward to Drafts. With
+// IncludeAttachments only attachments Mail has downloaded go along.
+func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, error) {
+	from, err := address(o.From)
+	if err != nil {
+		return Acted{}, err
+	}
+	to, err := addressList(o.To)
+	if err != nil {
+		return Acted{}, err
+	}
+	if o.Send && len(to) == 0 {
+		return Acted{}, errors.New("no recipient")
+	}
+	dir, err := os.MkdirTemp("", "mailapp")
+	if err != nil {
+		return Acted{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	v, err := m.call(ctx, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send)
+	return acted(v, err)
+}
+
+// SendDraft sends a draft as a new message, then erases the draft. The result's
+// Mailbox is empty; an error means nothing was sent unless it is ErrDraftKept.
+func (m *Mailer) SendDraft(ctx context.Context, ref Ref) (Acted, error) {
+	dir, err := os.MkdirTemp("", "mailapp")
+	if err != nil {
+		return Acted{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	v, err := m.call(ctx, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir)
+	a, err := acted(v, err)
+	if err != nil {
+		return a, err
+	}
+	if !erased(v) {
+		return a, ErrDraftKept
+	}
+	return a, nil
+}
+
+// ErrDraftKept means the message was sent but the draft could not be erased.
+var ErrDraftKept = errors.New("sent, but the draft is still in Trash or Drafts")
+
+// SetRead marks a message read or unread.
+func (m *Mailer) SetRead(ctx context.Context, ref Ref, read bool) (Acted, error) {
+	v, err := m.call(ctx, "setRead", ref.ID, ref.Account, ref.Mailbox, read)
+	return acted(v, err)
+}
+
+// SetFlagged flags or unflags a message.
+func (m *Mailer) SetFlagged(ctx context.Context, ref Ref, flagged bool) (Acted, error) {
+	v, err := m.call(ctx, "setFlagged", ref.ID, ref.Account, ref.Mailbox, flagged)
+	return acted(v, err)
+}
+
+// Move files a message in a mailbox of its own account.
+func (m *Mailer) Move(ctx context.Context, ref Ref, mailbox string) (Acted, error) {
+	if mailbox == "" {
+		return Acted{}, ErrNoMailbox
+	}
+	v, err := m.call(ctx, "moveMessage", ref.ID, ref.Account, ref.Mailbox, mailbox)
+	return acted(v, err)
+}
+
+// Archive moves a message to its account's Archive mailbox.
+func (m *Mailer) Archive(ctx context.Context, ref Ref) (Acted, error) {
+	v, err := m.call(ctx, "archiveMessage", ref.ID, ref.Account, ref.Mailbox)
+	return acted(v, err)
+}
+
+// Delete moves a message to its account's Trash.
+func (m *Mailer) Delete(ctx context.Context, ref Ref) (Acted, error) {
+	v, err := m.call(ctx, "deleteMessage", ref.ID, ref.Account, ref.Mailbox)
+	return acted(v, err)
+}
+
+// Erase removes a message permanently and checks that it is gone.
+func (m *Mailer) Erase(ctx context.Context, ref Ref) (Acted, error) {
+	v, err := m.call(ctx, "eraseMessage", ref.ID, ref.Account, ref.Mailbox)
+	a, err := acted(v, err)
+	if err != nil {
+		return a, err
+	}
+	if !erased(v) {
+		return a, ErrNotErased
+	}
+	return a, nil
+}
+
+func (d Draft) addresses() (from string, to, cc, bcc []string, err error) {
+	if from, err = address(d.From); err != nil {
+		return
+	}
+	if to, err = addressList(d.To); err != nil {
+		return
+	}
+	if cc, err = addressList(d.Cc); err != nil {
+		return
+	}
+	if bcc, err = addressList(d.Bcc); err != nil {
+		return
+	}
+	if d.Send && len(to) == 0 {
+		err = errors.New("no recipient")
+	}
+	return
+}
+
+// address checks one address and returns its bare form; empty stays empty.
+func address(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	a, err := mail.ParseAddress(s)
+	if err != nil {
+		return "", errors.New("not a valid email address")
+	}
+	return a.Address, nil
+}
+
+func addressList(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		a, err := address(s)
+		if err != nil || a == "" {
+			return nil, errors.New("not a valid email address")
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func paths(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+func stringList(v any) []string {
+	l, _ := v.([]any)
+	out := make([]string, 0, len(l))
+	for _, e := range l {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func erased(v any) bool {
+	l, _ := v.([]any)
+	if len(l) < 5 {
+		return false
+	}
+	b, _ := l[4].(bool)
+	return b
+}
+
+func acted(v any, err error) (Acted, error) {
+	if err != nil {
+		return Acted{}, err
+	}
+	l, _ := v.([]any)
+	if len(l) < 4 {
+		return Acted{}, fmt.Errorf("unreadable result from Mail")
+	}
+	id, _ := l[0].(int64)
+	subj, _ := l[1].(string)
+	box, _ := l[2].(string)
+	acct, _ := l[3].(string)
+	return Acted{ID: id, Subject: subj, Mailbox: box, Account: acct}, nil
+}
