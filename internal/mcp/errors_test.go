@@ -73,6 +73,8 @@ var sentinelWords = map[string]map[error]string{
 		drive.ErrBadCursor:    "invalid cursor; list again from the start",
 		drive.ErrNoExclusive:  "this disk can't save a file without the risk of overwriting another, so nothing was changed",
 		drive.ErrNoName:       "give part of a name to look for",
+		drive.ErrNotAFolder:   "that is a file, not a folder",
+		drive.ErrIntoItself:   "a folder cannot be moved into itself",
 		drive.ErrNoTrash:      "the old file could not be moved to the Trash, so nothing was changed",
 		drive.ErrTaken:        "the old file is in the Trash, but something else appeared at that path and the new content was not saved",
 		drive.ErrNotPlaced:    "the old file is in the Trash, and the new content could not be saved in its place",
@@ -133,6 +135,13 @@ func TestInvalidInputReachesClaudeAsItsFixedWords(t *testing.T) {
 		if got := message(err, true); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+}
+
+func TestADeniedICloudDriveNamesFullDiskAccess(t *testing.T) {
+	got := message(fmt.Errorf("open: %w", &drive.PermissionError{}), false)
+	if !strings.Contains(got, "Full Disk Access") {
+		t.Errorf("got %q", got)
 	}
 }
 

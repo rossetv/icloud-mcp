@@ -343,6 +343,8 @@ var driveErrors = []plainError{
 	{drive.ErrChanged, "the path changed while in use; try again"},
 	{drive.ErrBadCursor, "invalid cursor; list again from the start"},
 	{drive.ErrNoExclusive, "this disk can't save a file without the risk of overwriting another, so nothing was changed"},
+	{drive.ErrNotAFolder, "that is a file, not a folder"},
+	{drive.ErrIntoItself, "a folder cannot be moved into itself"},
 	{drive.ErrNoName, "give part of a name to look for"},
 	{drive.ErrNoTrash, "the old file could not be moved to the Trash, so nothing was changed"},
 	{drive.ErrTaken, "the old file is in the Trash, but something else appeared at that path and the new content was not saved"},
