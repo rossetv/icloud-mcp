@@ -30,7 +30,7 @@ type MessageSender interface {
 }
 
 // StageFile writes data as a file called name in a private folder and returns
-// its path and a cleanup that removes it.
+// its path and a cleanup that removes it. A send leaves the file for the sweep of old ones.
 type StageFile func(name string, data []byte) (path string, cleanup func(), err error)
 
 const maxMessageChars = 20_000
@@ -289,17 +289,12 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			if len(data) == 0 {
 				return messageSentOut{}, Problem("the file is empty")
 			}
-			path, cleanup, err := stage(in.Name, data)
+			// Messages may read the file after send returns, so it is left for the sweep of old staged files.
+			path, _, err := stage(in.Name, data)
 			if err != nil {
 				return messageSentOut{}, errors.Join(Problem("could not prepare the file"), err)
 			}
 			sent, err := snd.SendFile(ctx, target(in.To, in.Chat), path)
-			if ctx.Err() != nil {
-				// Messages may still be reading the file when the call gives up.
-				time.AfterFunc(time.Minute, cleanup)
-			} else {
-				cleanup()
-			}
 			return toMessageSentOut(sent, in.Name), messagesTimeout(err)
 		})
 	}

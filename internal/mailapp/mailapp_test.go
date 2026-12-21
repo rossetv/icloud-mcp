@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
@@ -505,4 +507,30 @@ func TestSavedAttachmentsNeverShareAName(t *testing.T) {
 
 func TestEachSavedAttachmentTakesItsNameFromFreeName(t *testing.T) {
 	inOrder(t, "saveAttachments", "set n to my safeName(name of a)", "set n to my freeName(n, used, i)", "set end of used to n", "save a in")
+}
+
+func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
+	base := t.TempDir()
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for name, age := range map[string]time.Duration{tempPrefix + "old": 2 * time.Hour, tempPrefix + "new": 10 * time.Minute, "other-old": 2 * time.Hour} {
+		dir := filepath.Join(base, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ClearOlder(base, time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(base)
+	var left []string
+	for _, e := range ents {
+		left = append(left, e.Name())
+	}
+	slices.Sort(left)
+	if want := []string{tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
+		t.Errorf("left %v, want %v", left, want)
+	}
 }

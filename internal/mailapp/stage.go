@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // tempPrefix starts the name of every temporary folder made here, so that ClearStale knows them.
@@ -20,6 +21,25 @@ func ClearStale(dir string) error {
 	var errs []error
 	for _, e := range ents {
 		if e.IsDir() && strings.HasPrefix(e.Name(), tempPrefix) {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ClearOlder removes the temporary folders under dir that were made more than age before now. A
+// staged file Messages reads after the send returned is removed this way.
+func ClearOlder(dir string, age time.Duration, now time.Time) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range ents {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), tempPrefix) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > age {
 			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}

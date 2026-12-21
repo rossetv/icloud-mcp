@@ -326,8 +326,8 @@ func TestMessagesSendFileStagesSendsAndCleansUp(t *testing.T) {
 	if rig.stage.name != "pic.png" || string(rig.stage.data) != string(data) || rig.sender.path != "/stage/pic.png" || rig.sender.to.Handle != "a@example.com" {
 		t.Errorf("stage %q %v, sender %+v %q", rig.stage.name, rig.stage.data, rig.sender.to, rig.sender.path)
 	}
-	if rig.stage.cleaned != 1 {
-		t.Errorf("cleaned %d times", rig.stage.cleaned)
+	if rig.stage.cleaned != 0 {
+		t.Errorf("the staged file was removed as soon as send returned")
 	}
 	s := string(r.StructuredContent)
 	if !strings.Contains(s, "pic.png") || !strings.Contains(s, "a@example.com") {
@@ -338,11 +338,11 @@ func TestMessagesSendFileStagesSendsAndCleansUp(t *testing.T) {
 	}
 }
 
-func TestMessagesSendFileCleansUpAfterAFailedSend(t *testing.T) {
+func TestMessagesSendFileLeavesTheStagedFileForTheSweepEvenAfterAFailedSend(t *testing.T) {
 	rig := newMessagesRig(t)
 	rig.sender.err = errors.New("file not found")
 	r := rig.call("messages_send_file", map[string]any{"to": "a@example.com", "name": "p.png", "base64": "AQID"})
-	if !r.IsError || rig.stage.cleaned != 1 {
+	if !r.IsError || rig.stage.cleaned != 0 {
 		t.Fatalf("result %+v, cleaned %d", r, rig.stage.cleaned)
 	}
 }
