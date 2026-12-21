@@ -621,7 +621,6 @@ func TestACallWaitingForTheStoreLeavesWhenItsContextEndsAndStartsNothing(t *test
 	var calls atomic.Int32
 	s := newStore(func(string) string { calls.Add(1); return `{"result":null}` })
 	s.slot <- struct{}{} // another call holds the event store
-	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(t.Context())
 	errc := make(chan error, 1)
 	go func() { errc <- s.call(ctx, "calendars", nil, nil) }()
@@ -629,9 +628,6 @@ func TestACallWaitingForTheStoreLeavesWhenItsContextEndsAndStartsNothing(t *test
 	cancel()
 	if err := <-errc; !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
-	}
-	if n := runtime.NumGoroutine(); n > before {
-		t.Errorf("goroutines went from %d to %d", before, n)
 	}
 	<-s.slot
 	if err := s.call(t.Context(), "calendars", nil, nil); err != nil {

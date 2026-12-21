@@ -251,6 +251,10 @@ func callSerial(ctx context.Context, op string, body []byte) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	if err := ctx.Err(); err != nil { // select picks at random when both are ready
+		<-bridgeSlot
+		return nil, err
+	}
 	type result struct {
 		raw []byte
 		err error
