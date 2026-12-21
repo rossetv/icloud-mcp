@@ -1,0 +1,263 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+)
+
+type fakeCalendar struct {
+	err error
+
+	events     []eventkit.Event
+	gotFrom    time.Time
+	gotTo      time.Time
+	gotText    string
+	gotLimit   int
+	gotCreate  eventkit.EventInput
+	gotPatch   eventkit.EventPatch
+	gotID      string
+	gotOcc     *time.Time
+	gotSpan    eventkit.Span
+	returnedEv eventkit.Event
+}
+
+func (f *fakeCalendar) Calendars() ([]eventkit.Calendar, error) {
+	return []eventkit.Calendar{{ID: "cal1", Title: "Home"}}, f.err
+}
+
+func (f *fakeCalendar) Events(_ context.Context, from, to time.Time, _ []string, text string, limit int) ([]eventkit.Event, error) {
+	f.gotFrom, f.gotTo, f.gotText, f.gotLimit = from, to, text, limit
+	return f.events, f.err
+}
+
+func (f *fakeCalendar) Event(id string, occ *time.Time) (eventkit.Event, error) {
+	f.gotID, f.gotOcc = id, occ
+	return f.returnedEv, f.err
+}
+
+func (f *fakeCalendar) CreateEvent(in eventkit.EventInput) (eventkit.Event, error) {
+	f.gotCreate = in
+	return f.returnedEv, f.err
+}
+
+func (f *fakeCalendar) UpdateEvent(id string, occ *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error) {
+	f.gotID, f.gotOcc, f.gotPatch, f.gotSpan = id, occ, p, span
+	return f.returnedEv, f.err
+}
+
+func (f *fakeCalendar) DeleteEvent(id string, occ *time.Time, span eventkit.Span) (eventkit.Event, error) {
+	f.gotID, f.gotOcc, f.gotSpan = id, occ, span
+	return f.returnedEv, f.err
+}
+
+// callWith runs one tool call against reg and returns the result and the audit entries.
+func callWith(t *testing.T, reg Register, name string, args any) (toolResult, []audit.Entry) {
+	t.Helper()
+	a := &fakeAudit{}
+	res := callTool(t, newHandler(t, testDeps(a, reg)), name, args)
+	return res, a.all()
+}
+
+func decode(t *testing.T, r toolResult, v any) {
+	t.Helper()
+	if r.IsError {
+		t.Fatalf("tool failed: %s", r.text())
+	}
+	if err := json.Unmarshal(r.StructuredContent, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCalendarToolsCarryTheirHints(t *testing.T) { checkTools(t, CalendarTools(&fakeCalendar{})) }
+
+func TestEverySafetyHintMatchesTheToolKind(t *testing.T) {
+	want := map[string]string{
+		"calendar_list_calendars": "read", "calendar_find_events": "read", "calendar_read_event": "read",
+		"calendar_create_event": "write", "calendar_update_event": "destructive", "calendar_delete_event": "destructive",
+		"reminder_list_lists": "read", "reminder_find": "read", "reminder_create": "write",
+		"reminder_update": "destructive", "reminder_complete": "write", "reminder_delete": "destructive",
+		"contact_search": "read", "contact_read": "read", "contact_create": "write",
+		"contact_update": "destructive", "contact_delete": "destructive",
+	}
+	got := map[string]string{}
+	for _, tool := range listTools(t, CalendarTools(&fakeCalendar{}), ReminderTools(&fakeReminders{}), ContactTools(&fakeContacts{})) {
+		a := tool.Annotations
+		switch {
+		case a.ReadOnlyHint:
+			got[tool.Name] = "read"
+			if !*a.OpenWorldHint {
+				t.Errorf("%s returns text others wrote but is not open-world", tool.Name)
+			}
+		case a.DestructiveHint != nil && *a.DestructiveHint:
+			got[tool.Name] = "destructive"
+		default:
+			got[tool.Name] = "write"
+		}
+		if strings.HasSuffix(tool.Name, "delete") && !strings.Contains(tool.Description, "permanent") {
+			t.Errorf("%s does not say the deletion is permanent", tool.Name)
+		}
+	}
+	for name, k := range want {
+		if got[name] != k {
+			t.Errorf("%s: kind %q, want %q", name, got[name], k)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("tools %v", got)
+	}
+}
+
+func TestFindEventsDefaultsToTheNextThirtyDaysAndSaysWhenThereIsMore(t *testing.T) {
+	f := &fakeCalendar{events: []eventkit.Event{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
+	res, _ := callWith(t, CalendarTools(f), "calendar_find_events", map[string]any{"text": "dentist", "limit": 2})
+	var out findEventsOut
+	decode(t, res, &out)
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	if !f.gotFrom.Equal(now) || !f.gotTo.Equal(now.AddDate(0, 0, 30)) || f.gotText != "dentist" {
+		t.Errorf("range %v to %v text %q", f.gotFrom, f.gotTo, f.gotText)
+	}
+	if f.gotLimit != 3 || len(out.Events) != 2 || !out.More {
+		t.Errorf("asked for %d, returned %d, more %v", f.gotLimit, len(out.Events), out.More)
+	}
+}
+
+func TestFindEventsCapsTheLimitAndKeepsTheGivenRange(t *testing.T) {
+	f := &fakeCalendar{}
+	res, _ := callWith(t, CalendarTools(f), "calendar_find_events",
+		map[string]any{"from": "2026-03-01T00:00:00+01:00", "to": "2026-03-08T00:00:00+01:00", "limit": 5000})
+	var out findEventsOut
+	decode(t, res, &out)
+	if f.gotLimit != maxFindLimit+1 || out.More || out.Events == nil {
+		t.Errorf("limit %d, more %v, events %v", f.gotLimit, out.More, out.Events)
+	}
+	if _, off := f.gotFrom.Zone(); off != 3600 || f.gotTo.Sub(f.gotFrom) != 7*24*time.Hour {
+		t.Errorf("range %v to %v", f.gotFrom, f.gotTo)
+	}
+}
+
+func TestATimeWithoutAZoneIsRefusedInPlainWords(t *testing.T) {
+	f := &fakeCalendar{}
+	res, entries := callWith(t, CalendarTools(f), "calendar_find_events", map[string]any{"from": "2026-03-01T09:00:00"})
+	if !res.IsError || !strings.Contains(res.text(), "RFC 3339") || !strings.Contains(res.text(), "from") {
+		t.Errorf("result %v %q", res.IsError, res.text())
+	}
+	if !f.gotFrom.IsZero() || len(entries) != 1 || entries[0].Outcome != audit.OutcomeRefused {
+		t.Errorf("store reached %v, audit %+v", f.gotFrom, entries)
+	}
+}
+
+func TestAMissingPermissionNamesWhatToGrant(t *testing.T) {
+	f := &fakeCalendar{err: &eventkit.PermissionError{Permission: "Calendars"}}
+	res, _ := callWith(t, CalendarTools(f), "calendar_list_calendars", map[string]any{})
+	if !res.IsError || !strings.Contains(res.text(), "Calendars") {
+		t.Errorf("result %q", res.text())
+	}
+}
+
+func TestCreateEventMapsItsArgumentsAndIsAudited(t *testing.T) {
+	f := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1", Title: "Standup"}}
+	res, entries := callWith(t, CalendarTools(f), "calendar_create_event", map[string]any{
+		"title": "Standup", "start": "2026-03-02T09:00:00Z", "calendarId": "cal1", "alarms": []int{10},
+		"recurrence": map[string]any{"frequency": "weekly", "until": "2026-06-01T00:00:00Z"},
+	})
+	var out eventOut
+	decode(t, res, &out)
+	in := f.gotCreate
+	if in.Title != "Standup" || in.CalendarID != "cal1" || !in.End.IsZero() || len(in.Alarms) != 1 ||
+		in.Recurrence == nil || in.Recurrence.Frequency != "weekly" || in.Recurrence.Until == nil {
+		t.Errorf("input %+v", in)
+	}
+	if len(entries) != 1 || entries[0].Tool != "calendar_create_event" || len(entries[0].ItemIDs) != 1 || entries[0].ItemIDs[0] != "ev1" || entries[0].Deleted {
+		t.Errorf("audit %+v", entries)
+	}
+}
+
+func TestAllDayEventTakesPlainDates(t *testing.T) {
+	f := &fakeCalendar{}
+	callWith(t, CalendarTools(f), "calendar_create_event", map[string]any{"title": "Holiday", "start": "2026-08-01", "allDay": true})
+	if f.gotCreate.Start.Format(time.DateOnly) != "2026-08-01" || !f.gotCreate.AllDay {
+		t.Errorf("input %+v", f.gotCreate)
+	}
+	res, _ := callWith(t, CalendarTools(f), "calendar_create_event", map[string]any{"title": "Holiday", "start": "2026-08-01"})
+	if !res.IsError {
+		t.Error("a date without allDay was accepted")
+	}
+}
+
+func TestUpdateRecurringEventReachesTheChosenOccurrence(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     map[string]any
+		wantSpan eventkit.Span
+	}{
+		{"default is this one", map[string]any{"id": "ev1", "occurrence": "2026-03-09T09:00:00Z", "title": "Sync"}, eventkit.ThisEvent},
+		{"all is this and later ones", map[string]any{"id": "ev1", "occurrence": "2026-03-09T09:00:00Z", "title": "Sync", "span": "all"}, eventkit.FutureEvents},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}}
+			res, entries := callWith(t, CalendarTools(f), "calendar_update_event", tt.args)
+			var out eventOut
+			decode(t, res, &out)
+			if f.gotSpan != tt.wantSpan || f.gotID != "ev1" || f.gotOcc == nil || f.gotOcc.Hour() != 9 {
+				t.Errorf("span %q id %q occurrence %v", f.gotSpan, f.gotID, f.gotOcc)
+			}
+			if f.gotPatch.Title == nil || *f.gotPatch.Title != "Sync" || f.gotPatch.Start != nil || f.gotPatch.Alarms != nil {
+				t.Errorf("patch %+v", f.gotPatch)
+			}
+			if len(entries) != 1 || entries[0].Deleted || entries[0].ItemIDs[0] != "ev1" {
+				t.Errorf("audit %+v", entries)
+			}
+		})
+	}
+}
+
+func TestUpdateEventTellsAnEmptyAlarmListFromNoAlarmList(t *testing.T) {
+	f := &fakeCalendar{}
+	callWith(t, CalendarTools(f), "calendar_update_event", map[string]any{"id": "ev1", "alarms": []int{}})
+	if f.gotPatch.Alarms == nil || len(f.gotPatch.Alarms) != 0 {
+		t.Errorf("alarms %#v: an empty list must remove the alarms", f.gotPatch.Alarms)
+	}
+}
+
+func TestUpdateEventRefusesABadSpan(t *testing.T) {
+	f := &fakeCalendar{}
+	res, _ := callWith(t, CalendarTools(f), "calendar_update_event", map[string]any{"id": "ev1", "title": "x", "span": "forever"})
+	if !res.IsError || !strings.Contains(res.text(), "span") || f.gotID != "" {
+		t.Errorf("result %q, store reached %q", res.text(), f.gotID)
+	}
+}
+
+func TestDeleteEventNamesWhatWasDeletedAndIsAuditedAsPermanent(t *testing.T) {
+	f := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1", Title: "Dentist"}}
+	res, entries := callWith(t, CalendarTools(f), "calendar_delete_event",
+		map[string]any{"id": "ev1", "occurrence": "2026-03-09T09:00:00Z", "span": "all"})
+	var out eventDeletedOut
+	decode(t, res, &out)
+	if out.Deleted.Title != "Dentist" || out.Span != "all" || !out.Permanent {
+		t.Errorf("result %+v", out)
+	}
+	if f.gotSpan != eventkit.FutureEvents || f.gotOcc == nil {
+		t.Errorf("span %q occurrence %v", f.gotSpan, f.gotOcc)
+	}
+	if len(entries) != 1 || !entries[0].Deleted || !entries[0].Permanent || entries[0].ItemIDs[0] != "ev1" {
+		t.Errorf("audit %+v", entries)
+	}
+}
+
+func TestAFailedDeleteIsNotAuditedAsDeleted(t *testing.T) {
+	f := &fakeCalendar{err: context.DeadlineExceeded}
+	res, entries := callWith(t, CalendarTools(f), "calendar_delete_event", map[string]any{"id": "ev1"})
+	if !res.IsError || !strings.Contains(res.text(), "check whether it was done") {
+		t.Errorf("result %q", res.text())
+	}
+	if len(entries) != 1 || entries[0].Deleted || entries[0].Outcome == audit.OutcomeOK {
+		t.Errorf("audit %+v", entries)
+	}
+}
