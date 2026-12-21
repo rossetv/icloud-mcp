@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"runtime"
@@ -108,5 +109,37 @@ func TestPartSizeMatchesDecodedBytes(t *testing.T) {
 	data, _, err := Attachment([]byte(msg), "1.2", Limits{})
 	if err != nil || string(data) != "a=bc" {
 		t.Errorf("attachment %q, %v", data, err)
+	}
+}
+
+func TestTextOnlyDoesNotRecordOrCopyAForwardedMessage(t *testing.T) {
+	inner := "Subject: inner\nContent-Type: text/plain\n\nforwarded words\n" + strings.Repeat("0123456789abcdef\n", 500_000)
+	enc := base64.StdEncoding.EncodeToString([]byte(inner))
+	msg := "Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nhi\n--b\nContent-Type: message/rfc822\nContent-Transfer-Encoding: base64\n\n" + enc + "\n--b--\n"
+	data := []byte(msg)
+	var full, only *Message
+	fullAlloc := allocated(func() { full, _ = parseBytes(data, Limits{}.withDefaults()) })
+	onlyAlloc := allocated(func() { only, _ = parseBytes(data, Limits{TextOnly: true}.withDefaults()) })
+	t.Logf("message %d KB, full %d KB, text-only %d KB", len(msg)>>10, fullAlloc>>10, onlyAlloc>>10)
+	if len(full.Parts) != 1 || len(only.Parts) != 0 {
+		t.Errorf("parts: full %d, text-only %d", len(full.Parts), len(only.Parts))
+	}
+	if !strings.Contains(only.Text, "forwarded words") {
+		t.Errorf("text %.40q", only.Text)
+	}
+	if onlyAlloc > uint64(len(msg))*3/2 {
+		t.Errorf("text-only allocated %d KB for a %d KB message", onlyAlloc>>10, len(msg)>>10)
+	}
+}
+
+func TestAttachmentCopiesASmallPartOutOfALargeMessage(t *testing.T) {
+	src := []byte("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: application/x-a\n\nsmall\n--b\nContent-Type: text/plain\n\n" + strings.Repeat("x", 1<<20) + "\n--b--\n")
+	data, _, err := Attachment(src, "1.1", Limits{})
+	if err != nil || string(data) != "small" {
+		t.Fatalf("data %q err %v", data, err)
+	}
+	src[bytes.Index(src, []byte("small"))] = 'X'
+	if string(data) != "small" {
+		t.Errorf("part still points into the source: %q", data)
 	}
 }

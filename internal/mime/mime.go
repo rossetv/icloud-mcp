@@ -144,7 +144,7 @@ func parseBytes(data []byte, lim Limits) (*Message, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errNoMessage
 	}
-	h, body := splitEntity(data, lim.MaxHeaderBytes)
+	h, body, _ := splitEntity(data, lim.MaxHeaderBytes)
 	fillHeaders(msg, h)
 	w := &walker{lim: lim, msg: msg}
 	w.entity(h, body, "1", 0)
@@ -195,7 +195,7 @@ func Attachment(src []byte, indexPath string, lim Limits) ([]byte, Part, error) 
 	if len(src) > lim.MaxMessageBytes {
 		src = src[:lim.MaxMessageBytes]
 	}
-	h, body := splitEntity(src, lim.MaxHeaderBytes)
+	h, body, _ := splitEntity(src, lim.MaxHeaderBytes)
 	w := &walker{lim: lim, msg: &Message{}, target: indexPath}
 	w.entity(h, body, "1", 0)
 	if w.hit == nil {
@@ -204,10 +204,15 @@ func Attachment(src []byte, indexPath string, lim Limits) ([]byte, Part, error) 
 	if w.hit.part.Missing {
 		return nil, w.hit.part, ErrMissing
 	}
-	if len(w.hit.data) > lim.MaxAttachmentBytes {
+	data := w.hit.data
+	if len(data) > lim.MaxAttachmentBytes {
 		return nil, w.hit.part, ErrTooLarge
 	}
-	return w.hit.data, w.hit.part, nil
+	// A part is often a sub-slice of src; do not let a small one pin the whole message.
+	if len(data) < len(src)/2 {
+		data = bytes.Clone(data)
+	}
+	return data, w.hit.part, nil
 }
 
 type hit struct {
@@ -246,11 +251,13 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	case strings.HasPrefix(ct, "multipart/") && params["boundary"] != "":
 		w.multipart(params["boundary"], body, path, depth)
 	case ct == "message/rfc822":
-		p := w.partInfo(ct, h, path)
 		data := decode(body, h.Get("Content-Transfer-Encoding"))
-		p.Size = len(data)
-		w.record(p, data, false)
-		ih, ib := splitEntity(data, w.lim.MaxHeaderBytes)
+		if !w.lim.TextOnly || w.target != "" {
+			p := w.partInfo(ct, h, path)
+			p.Size = len(data)
+			w.record(p, data, false)
+		}
+		ih, ib, _ := splitEntity(data, w.lim.MaxHeaderBytes)
 		w.entity(ih, ib, path+".1", depth+1)
 	default:
 		if strings.HasPrefix(ct, "multipart/") {
@@ -270,15 +277,21 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 		if found {
 			end = start
 			// The line break before a delimiter belongs to the delimiter.
-			if end > pos && body[end-1] == '\n' {
+		}
+		// The line break before a delimiter belongs to the delimiter; a part
+		// that runs to the end of the body loses its last one too.
+		if end > pos && body[end-1] == '\n' {
+			end--
+			if end > pos && body[end-1] == '\r' {
 				end--
-				if end > pos && body[end-1] == '\r' {
-					end--
-				}
 			}
 		}
+		h, data, complete := splitEntity(body[pos:end:end], w.lim.MaxHeaderBytes)
+		if !complete {
+			// Cut off inside its headers: there is no part to show.
+			break
+		}
 		n++
-		h, data := splitEntity(body[pos:end:end], w.lim.MaxHeaderBytes)
 		w.entity(h, data, path+"."+strconv.Itoa(n), depth+1)
 		if w.msg.Incomplete && w.count > w.lim.MaxParts {
 			break
@@ -410,8 +423,10 @@ func cutRunes(s string, n int) string {
 
 // splitEntity splits an entity into header and body, reading at most
 // maxHeader bytes of header.
-func splitEntity(data []byte, maxHeader int) (textproto.MIMEHeader, []byte) {
-	var hdr, body []byte
+// complete is false when the data ends inside a header line.
+func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byte, complete bool) {
+	var hdr []byte
+	complete = true
 	switch {
 	case bytes.HasPrefix(data, []byte("\r\n")):
 		body = data[2:]
@@ -427,6 +442,9 @@ func splitEntity(data []byte, maxHeader int) (textproto.MIMEHeader, []byte) {
 		hdr = data[:end]
 		if end < len(data) {
 			body = data[end+sep:]
+		} else {
+			// A part whose body is empty ends at its last header's line break.
+			complete = bytes.HasSuffix(data, []byte("\n"))
 		}
 	}
 	if len(hdr) > maxHeader {
@@ -435,11 +453,11 @@ func splitEntity(data []byte, maxHeader int) (textproto.MIMEHeader, []byte) {
 	var b bytes.Buffer
 	b.Write(hdr)
 	b.WriteString("\r\n\r\n")
-	h, _ := textproto.NewReader(bufio.NewReader(&b)).ReadMIMEHeader()
+	h, _ = textproto.NewReader(bufio.NewReader(&b)).ReadMIMEHeader()
 	if h == nil {
 		h = textproto.MIMEHeader{}
 	}
-	return h, body
+	return h, body, complete
 }
 
 func parseType(v string) (string, map[string]string) {
@@ -583,9 +601,9 @@ func decodeBase64(body []byte) []byte {
 	if len(buf)%4 == 1 {
 		buf = buf[:len(buf)-1]
 	}
-	out := make([]byte, len(buf)*3/4+3)
-	n, _ := base64.RawStdEncoding.Decode(out, buf)
-	return out[:n]
+	// The output is shorter than the input, so it can overwrite it.
+	n, _ := base64.RawStdEncoding.Decode(buf, buf)
+	return buf[:n]
 }
 
 // toUTF8 converts body from the named charset to UTF-8, reading at most max bytes.

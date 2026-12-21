@@ -311,3 +311,39 @@ func TestLinkTargetShownAfterManyNestedLinks(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+const mixedHead = "Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nhi\n"
+
+func TestUnterminatedLastPartLosesItsTrailingNewline(t *testing.T) {
+	src := []byte(mixedHead + "--b\nContent-Type: application/x-a\n\nabc\n")
+	m, _ := Parse(bytes.NewReader(src), Limits{})
+	if len(m.Parts) != 1 || m.Parts[0].Size != 3 {
+		t.Fatalf("parts %+v", m.Parts)
+	}
+	data, _, err := Attachment(src, "1.2", Limits{})
+	if err != nil || string(data) != "abc" {
+		t.Errorf("data %q err %v", data, err)
+	}
+	crlf := []byte(strings.ReplaceAll(mixedHead+"--b\nContent-Type: application/x-a\n\nabc\n", "\n", "\r\n"))
+	if data, _, _ := Attachment(crlf, "1.2", Limits{}); string(data) != "abc" {
+		t.Errorf("crlf data %q", data)
+	}
+}
+
+func TestPartCutOffInsideItsHeadersIsDropped(t *testing.T) {
+	for _, tail := range []string{"--b\nContent-Type: tex", "--b\nContent-Type: application/x-a\n"} {
+		m, _ := Parse(strings.NewReader(mixedHead+tail), Limits{})
+		if len(m.Parts) != 0 || m.Text != "hi" {
+			t.Errorf("%q: parts %+v text %q", tail, m.Parts, m.Text)
+		}
+	}
+}
+
+func TestClosingDelimiterWithoutNewlineEndsTheMessage(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: application/x-a\n\nxx\n--b")
+	m, _ := Parse(strings.NewReader(b.String()), Limits{MaxParts: 2})
+	if m.Incomplete || len(m.Parts) != 1 {
+		t.Errorf("incomplete %v parts %+v", m.Incomplete, m.Parts)
+	}
+}
