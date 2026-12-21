@@ -83,12 +83,21 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 end sendDraft
 
 -- A draft is sent with its own sender, so that sender must be one of Mail's addresses.
--- Returns the matching address as Mail lists it, which is what the message is sent from.
+-- pOwn holds those addresses as Mail lists them, and the draft's address is matched to one
+-- ignoring case. Returns the draft's display name with the matching listed address, or that
+-- address alone when the name is empty, the same as the address or not a plain name.
 on requireOwnSender(pSender, pOwn)
-	tell application "Mail" to set a to extract address from pSender
+	tell application "Mail"
+		set a to extract address from pSender
+		set n to extract name from pSender
+	end tell
 	ignoring case
 		repeat with o in pOwn
-			if a is not "" and a is (contents of o) then return (contents of o)
+			if a is not "" and a is (contents of o) then
+				set listed to contents of o
+				if n is "" or n is listed or n contains "<" or n contains ">" then return listed
+				return n & " <" & listed & ">"
+			end if
 		end repeat
 	end ignoring
 	error "sender is not one of Mail's addresses" number 9012

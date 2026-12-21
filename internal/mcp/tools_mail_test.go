@@ -1096,6 +1096,45 @@ func TestMailAnIdAboveTheNewestInTheDatabaseGoesToMail(t *testing.T) {
 	}
 }
 
+func TestMailAnIdFarAboveTheNewestInTheDatabaseIsNotFoundWithoutAskingMail(t *testing.T) {
+	for _, id := range []int{4 + newDraftMargin + 1, 999999999} {
+		r := newMailRig(t)
+		r.store.lookupErr = mail.ErrNotFound
+		r.store.newest = 4
+		res := r.call(t, "mail_mark_read", map[string]any{"id": id, "read": true})
+		if !res.IsError || !strings.Contains(res.text(), "message not found") {
+			t.Errorf("id %d: %+v", id, res)
+		}
+		if len(r.app.calls) != 0 || r.app.asked != 0 {
+			t.Errorf("id %d: Mail was asked: %v", id, r.app.calls)
+		}
+	}
+}
+
+func TestMailAnIdJustInsideTheMarginAboveTheNewestGoesToMail(t *testing.T) {
+	r := newMailRig(t)
+	r.store.lookupErr = mail.ErrNotFound
+	r.store.newest = 4
+	if res := r.call(t, "mail_mark_read", map[string]any{"id": 4 + newDraftMargin, "read": true}); res.IsError {
+		t.Error(res.text())
+	}
+	if len(r.app.calls) == 0 {
+		t.Error("Mail was not asked")
+	}
+}
+
+func TestMailSendDraftGivesMailItsAddressesAsMailListsThem(t *testing.T) {
+	r := newMailRig(t)
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", Addresses: []string{"Alex.Me@Example.com", "other@example.com"}}}
+	r.store.message = mail.Message{Summary: mail.Summary{MailboxID: 1, From: "Alex <alex.me@example.com>"}}
+	if res := r.call(t, "mail_send_draft", map[string]any{"id": 5}); res.IsError {
+		t.Fatal(res.text())
+	}
+	if want := []string{"Alex.Me@Example.com", "other@example.com"}; !slices.Equal(r.app.sentOwn, want) {
+		t.Errorf("sent own %v, want %v", r.app.sentOwn, want)
+	}
+}
+
 func TestMailSendDraftCountsEveryToAndCcRecipient(t *testing.T) {
 	r := newMailRig(t)
 	r.store.recipients = 150

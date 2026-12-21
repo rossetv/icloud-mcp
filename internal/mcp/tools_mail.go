@@ -149,28 +149,31 @@ func (a *accountList) get() ([]mailapp.Account, error) {
 	return a.list, a.err
 }
 
-// ownAddresses is every address Mail sends from, lower-cased.
-func ownAddresses(al *accountList) (map[string]bool, error) {
+// ownAddresses is every address Mail sends from, keyed by its lower-case form and
+// holding the address as Mail lists it.
+func ownAddresses(al *accountList) (map[string]string, error) {
 	accounts, err := al.get()
 	if err != nil {
 		return nil, err
 	}
-	own := map[string]bool{}
+	own := map[string]string{}
 	for _, a := range accounts {
 		for _, addr := range a.Addresses {
-			own[strings.ToLower(addr)] = true
+			if k := strings.ToLower(addr); own[k] == "" {
+				own[k] = addr
+			}
 		}
 	}
 	return own, nil
 }
 
 // checkFrom refuses a sender that is not one of Mail's own addresses.
-func checkFrom(from string, own map[string]bool) error {
+func checkFrom(from string, own map[string]string) error {
 	if from == "" {
 		return nil
 	}
 	a, err := netmail.ParseAddress(from)
-	if err != nil || !own[strings.ToLower(a.Address)] {
+	if err != nil || own[strings.ToLower(a.Address)] == "" {
 		return Problem("from is not an address Mail sends from; leave it out to use the account's own address")
 	}
 	return nil
@@ -195,11 +198,16 @@ type located struct {
 	sum   *mail.Summary
 }
 
+// newDraftMargin is how far above the newest row in the database an id may sit and
+// still go to Mail: a draft Mail made a moment ago is a few ids past what the database
+// has read, while any larger id would only make Mail scan every mailbox for nothing.
+const newDraftMargin = 50
+
 // locate names a message for Mail with the account and mailbox the store has it
 // in, so that Mail looks there before scanning every mailbox. A message the store
-// does not have is not found, without asking Mail, unless its id is above the
-// newest the store holds: a draft Mail has just made may not be there yet. Where the store cannot say
-// otherwise, the ref holds the id alone.
+// does not have is not found, without asking Mail, unless its id is just above the
+// newest the store holds: a draft Mail has just made may not be there yet. Where the
+// store cannot say otherwise, the ref holds the id alone.
 func (m *mailTools) locate(ctx context.Context, id int64, al *accountList) (located, error) {
 	ref, err := mailRef(id)
 	if err != nil {
@@ -208,7 +216,7 @@ func (m *mailTools) locate(ctx context.Context, id int64, al *accountList) (loca
 	l := located{ref: ref}
 	sum, err := m.store.Lookup(ctx, id)
 	if errors.Is(err, mail.ErrNotFound) {
-		if newest, nerr := m.store.NewestID(ctx); nerr == nil && id <= newest {
+		if newest, nerr := m.store.NewestID(ctx); nerr == nil && (id <= newest || id > newest+newDraftMargin) {
 			return l, err
 		}
 		return l, nil
@@ -768,9 +776,9 @@ func (m *mailTools) reply(ctx context.Context, in mailReplyIn, send bool) (maila
 }
 
 // mailAddressedTo is the first of the original's recipients that is one of Mail's own addresses.
-func mailAddressedTo(msg *mime.Message, own map[string]bool) string {
+func mailAddressedTo(msg *mime.Message, own map[string]string) string {
 	for _, a := range append(append([]mime.Address{}, msg.To...), msg.Cc...) {
-		if own[strings.ToLower(a.Address)] {
+		if own[strings.ToLower(a.Address)] != "" {
 			return a.Address
 		}
 	}
@@ -778,11 +786,11 @@ func mailAddressedTo(msg *mime.Message, own map[string]bool) string {
 }
 
 // mailRepliedTo counts the people a reply goes to: the sender, and with all the others on it.
-func mailRepliedTo(msg *mime.Message, own map[string]bool, all bool) int {
+func mailRepliedTo(msg *mime.Message, own map[string]string, all bool) int {
 	who := map[string]bool{}
 	add := func(as []mime.Address) {
 		for _, a := range as {
-			if k := strings.ToLower(a.Address); k != "" && !own[k] {
+			if k := strings.ToLower(a.Address); k != "" && own[k] == "" {
 				who[k] = true
 			}
 		}
@@ -916,17 +924,17 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 
 // draftSenderIsOwn refuses a draft whose sender is plainly not one of Mail's own
 // addresses. A sender it cannot read is left to Mail, which checks the draft itself.
-func draftSenderIsOwn(from string, own map[string]bool) error {
+func draftSenderIsOwn(from string, own map[string]string) error {
 	a, err := netmail.ParseAddress(from)
-	if err != nil || own[strings.ToLower(a.Address)] {
+	if err != nil || own[strings.ToLower(a.Address)] != "" {
 		return nil
 	}
 	return errNotOwnSender
 }
 
-func ownList(own map[string]bool) []string {
+func ownList(own map[string]string) []string {
 	out := make([]string, 0, len(own))
-	for a := range own {
+	for _, a := range own {
 		out = append(out, a)
 	}
 	slices.Sort(out)

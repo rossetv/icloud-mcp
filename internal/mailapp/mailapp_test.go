@@ -551,8 +551,10 @@ func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	if strings.Contains(handlerOf(t, "sendDraft"), "my buildMessage(theSender") {
 		t.Error("sendDraft sends from the raw sender, not the address that was checked")
 	}
-	inOrder(t, "requireOwnSender", "is (contents of o) then return (contents of o)", "number 9012")
-	inOrder(t, "requireOwnSender", "extract address from pSender", "is (contents of o)", "number 9012")
+	inOrder(t, "requireOwnSender", "extract address from pSender", "extract name from pSender", "is (contents of o)", "set listed to contents of o", `return n & " <" & listed & ">"`, "number 9012")
+	if strings.Contains(handlerOf(t, "requireOwnSender"), "return a") {
+		t.Error("requireOwnSender returns the draft's own spelling of the address, not the one Mail lists")
+	}
 
 	f := &fake{ret: []any{int64(0), "S", "", "", true}}
 	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, []string{"me@example.com"}); err != nil {
