@@ -45,11 +45,14 @@ You need macOS 14 or later, a Mac that stays on and signed in to iCloud (the pro
 session), and [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later.
 
 Get a checkout at the release you will install, since the installer refuses a release whose entitlements
-differ from the checkout's:
+differ from the checkout's. Root runs the installer from it, so clone it with `sudo` into a folder only root can
+write; the installer refuses a checkout, or any folder above it, that root does not own or that group or others can write:
 
 ```
-git clone https://github.com/rossetv/icloud-mcp && cd icloud-mcp
-git checkout v1.2.3
+sudo mkdir -p /usr/local/src
+sudo git clone https://github.com/rossetv/icloud-mcp /usr/local/src/icloud-mcp
+cd /usr/local/src/icloud-mcp
+sudo git checkout v1.2.3
 ```
 
 `1.2.3` stands for the release you choose, here and below.
@@ -94,7 +97,7 @@ it is rolled back too. Exit codes, for a caller that sends alerts:
 | --- | --- |
 | 0 | Installed and running. |
 | 2 | Wrong usage: a missing or unknown option. Nothing ran. |
-| 1 | Failed before the running app was touched. Nothing changed. |
+| 1 | Failed before the running app was touched, or a first install failed and was undone. Nothing changed. |
 | 3 | Failed after the stop. The old app was restored and is running. |
 | 5 | The old app did not stop in time. It was started again and nothing changed: safe to retry later. |
 | 4 | Failed after the stop and the old app could not be restored. The service is down: alert at once. |
