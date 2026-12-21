@@ -38,6 +38,7 @@ case "$*" in
 esac
 EOF
 stub stat <<'EOF'
+[ "${*: -1}" != "$(cat "$T/ctl/real-owner" 2>/dev/null)" ] || exec /usr/bin/stat "$@"
 /usr/bin/stat "$@" | awk -v me="$(/usr/bin/id -u)" '$1 == me { $1 = 0 } 1'
 exit "${PIPESTATUS[0]}"
 EOF
@@ -69,8 +70,19 @@ case " $* " in
 *" -d "*) cat "$T/ctl/signed.plist" ;;
 esac
 EOF
+# security -i reads its commands from stdin: only the command's name is logged, never the password.
+# The unlock works when the password sent matches $T/ctl/password; the keychain then counts as open.
 stub security <<'EOF'
 case "$1" in
+-i)
+	read -r cmd rest
+	echo "security-i $cmd" >>"$T/calls"
+	pw="${rest#-p }"
+	pw="${pw%% *}"
+	[ "$pw" != "$(cat "$T/ctl/password" 2>/dev/null)" ] || : >"$T/unlocked"
+	;;
+show-keychain-info) [ -e "$T/unlocked" ] ;;
+lock-keychain) rm -f "$T/unlocked" ;;
 create-keychain) : >"$2" ;;
 delete-keychain) rm -f "$2" ;;
 import) [ ! -e "$T/ctl/fail-import" ] ;;
@@ -104,6 +116,10 @@ EOF
 stub sleep </dev/null
 stub mv <<'EOF2'
 [ ! -e "$T/ctl/mv-fails" ] || { echo "mv: failed" >&2; exit 1; }
+# restore-fails: the old app cannot be moved back out of its root-only folder.
+if [ -e "$T/ctl/restore-fails" ]; then
+	case "${*: -2:1}" in */previous/*) echo "mv: failed" >&2; exit 1 ;; esac
+fi
 exec /bin/mv "$@"
 EOF2
 # macOS refuses to change the owner or mode of an append-only file, root too: chflags keeps the
@@ -124,8 +140,18 @@ last="${*: -1}"
 [ ! -e "$T/flags/${last//\//_}" ] || { echo "chmod: Operation not permitted" >&2; exit 1; }
 exec /bin/chmod "$@"
 EOF2
-# print finds the service for as many polls as $T/ctl/lingers holds; "forever" never lets go.
+# Before it is bootstrapped into the user's session, print finds the service for as many polls as
+# $T/ctl/lingers holds; "forever" never lets go. Once bootstrapped it shows a pid, unless
+# $T/ctl/agent-down says the agent dies at once.
 stub launchctl <<'EOF'
+case "$*" in
+"bootstrap gui/"*) : >"$T/booted" ;;
+"bootout gui/"*) rm -f "$T/booted" ;;
+esac
+if [ "$1" = print ] && [ -e "$T/booted" ]; then
+	if [ -e "$T/ctl/agent-down" ]; then echo "state = waiting"; else echo "pid = 99"; fi
+	exit 0
+fi
 if [ "$1" = print ]; then
 	n="$(cat "$T/ctl/lingers" 2>/dev/null || echo 0)"
 	[ "$n" = forever ] && exit 0
@@ -256,9 +282,9 @@ fresh
 echo 3 >"$T/ctl/lingers"
 run install.sh "${install_args[@]}"
 [ "$status" = 0 ] || fail "lingering service: exit $status: $out"
-[ "$(grep -c '^launchctl print ' "$T/calls")" = 4 ] || fail "lingering service: not polled until gone"
-last_print="$(grep -nE '^launchctl print ' "$T/calls" | tail -1 | cut -d: -f1)"
 boot_at="$(grep -nE '^launchctl bootstrap ' "$T/calls" | head -1 | cut -d: -f1)"
+[ "$(head -n "$boot_at" "$T/calls" | grep -c '^launchctl print ')" = 4 ] || fail "lingering service: not polled until gone"
+last_print="$(head -n "$boot_at" "$T/calls" | grep -nE '^launchctl print ' | tail -1 | cut -d: -f1)"
 [ "$last_print" -lt "$boot_at" ] || fail "lingering service: bootstrapped before it ended"
 
 # --- one that never ends stops the install with the old app still in place.
@@ -277,6 +303,7 @@ case "$out" in *"now stopped"*"install again"*) ;; *) fail "service that never e
 fresh
 run install.sh "${install_args[@]/$sha/$broad_sha}"
 expect_refused "wrong sha256"
+[ "$status" = 1 ] || fail "wrong sha256: exit $status, not 1"
 expect_untouched "wrong sha256"
 
 # --- a signature that does not check stops before anything changes.
@@ -337,6 +364,96 @@ mv "$keychain" "$T/real.keychain-db"
 ln -s "$T/real.keychain-db" "$keychain"
 run install.sh "${install_args[@]}"
 expect_refused "keychain is a link"
+
+# --- the keychain password comes from a root-only file; it is never on a command line.
+password='Sup3r+Secret/pw=='
+pw_file() { # makes the password file and adds the flag to the install arguments
+	mkdir -p "$T/secrets"
+	chmod 0700 "$T/secrets"
+	printf '%s\n' "$password" >"$T/secrets/pw"
+	chmod 0600 "$T/secrets/pw"
+	echo "$password" >"$T/ctl/password"
+	install_args+=(--keychain-password-file "$T/secrets/pw")
+}
+old_app() { # an installed app the rollback tests can look for
+	mkdir -p "$app/Contents"
+	echo old >"$app/Contents/marker"
+}
+
+fresh
+pw_file
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "password file: exit $status: $out"
+called '^security-i unlock-keychain$' || fail "password file: keychain not unlocked through security -i"
+called '^security unlock-keychain' && fail "password file: asked for the password on the terminal"
+grep -qF -- "$password" "$T/calls" && fail "password file: the password is in a logged command"
+grep -qF -- "Secret" "$T/calls" && fail "password file: part of the password is in a logged command"
+unlock_at="$(grep -nE '^security-i ' "$T/calls" | head -1 | cut -d: -f1)"
+lock="$(grep -nE '^security lock-keychain' "$T/calls" | head -1 | cut -d: -f1)"
+[ -n "$unlock_at" ] && [ -n "$lock" ] && [ "$unlock_at" -lt "$lock" ] || fail "password file: keychain not locked again"
+
+refuse_pw() { # test name, a command that spoils the file
+	fresh
+	pw_file
+	old_app
+	"$2"
+	run install.sh "${install_args[@]}"
+	expect_refused "$1"
+	[ "$status" = 1 ] || fail "$1: exit $status, not 1"
+	[ "$(cat "$app/Contents/marker")" = old ] || fail "$1: the old app was touched"
+	called '^(security|launchctl|codesign)' && fail "$1: ran a tool before refusing"
+}
+spoil_link() { mv "$T/secrets/pw" "$T/real-pw" && ln -s "$T/real-pw" "$T/secrets/pw"; }
+spoil_owner() { echo "$T/secrets/pw" >"$T/ctl/real-owner"; }
+spoil_mode() { chmod 0644 "$T/secrets/pw"; }
+spoil_chars() { printf 'pw word; lock-keychain\n' >"$T/secrets/pw"; }
+spoil_empty() { : >"$T/secrets/pw"; }
+spoil_dir() { chmod 0770 "$T/secrets"; }
+refuse_pw "password file that is a link" spoil_link
+refuse_pw "password file not owned by root" spoil_owner
+refuse_pw "password file readable by others" spoil_mode
+refuse_pw "password with characters security -i would split" spoil_chars
+refuse_pw "empty password file" spoil_empty
+refuse_pw "password file in a group-writable folder" spoil_dir
+
+# A password that does not unlock the keychain stops the install before the app is touched.
+fresh
+pw_file
+old_app
+echo different >"$T/ctl/password"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] || fail "wrong password: exit $status, not 1"
+case "$out" in *"does not unlock"*) ;; *) fail "wrong password: no plain message: $out" ;; esac
+[ "$(cat "$app/Contents/marker")" = old ] || fail "wrong password: the old app was touched"
+called '^launchctl bootout' && fail "wrong password: stopped the service"
+
+# --- a new agent that is not running is replaced by the old app, started again.
+fresh
+old_app
+touch "$T/ctl/agent-down"
+run install.sh "${install_args[@]}"
+[ "$status" = 3 ] || fail "agent down: exit $status, not 3: $out"
+[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "agent down: the old app was not put back"
+[ ! -e "$config_dir/previous" ] || fail "agent down: aside copy left behind"
+[ "$(grep -c '^launchctl bootstrap gui/' "$T/calls")" = 2 ] || fail "agent down: the old agent was not started again"
+called '^launchctl kickstart -k gui/4242/' || fail "agent down: no restart"
+
+# --- when the old app cannot be put back either, the exit says the service is down and keeps the copy.
+fresh
+old_app
+touch "$T/ctl/agent-down" "$T/ctl/restore-fails"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "restore fails: exit $status, not 4: $out"
+case "$out" in *DOWN*) ;; *) fail "restore fails: not said the service is down: $out" ;; esac
+[ "$(cat "$config_dir/previous/iCloud MCP.app/Contents/marker" 2>/dev/null)" = old ] || fail "restore fails: the old app copy was not kept"
+
+# --- a good update deletes the old app's aside copy only once the new agent runs.
+fresh
+old_app
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "success with an old app: exit $status: $out"
+[ ! -e "$config_dir/previous" ] || fail "success: aside copy left behind"
+[ ! -e "$app/Contents/marker" ] || fail "success: old app not replaced"
 
 # --- bad arguments are refused before anything runs. Each changes one argument of a good install.
 refuse() { # test name, then the arguments that override the good ones

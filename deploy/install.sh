@@ -5,6 +5,7 @@
 #
 #   sudo deploy/install.sh --version 1.2.3 --sha256 <tarball sha256> --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db --user someone
+#   (add --keychain-password-file PATH to unlock the keychain without a prompt)
 #   sudo deploy/install.sh --make-identity --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db
 #   sudo deploy/install.sh --rotate-audit --user someone
@@ -31,9 +32,16 @@ entitlements="$(dirname "$here")/packaging/icloud-mcp.entitlements"
 usage() {
 	cat >&2 <<'EOF'
 usage: install.sh --version X.Y.Z --sha256 HEX --identity NAME --keychain PATH --user USER
-                  [--label LABEL] [--repo OWNER/REPO]
+                  [--label LABEL] [--repo OWNER/REPO] [--keychain-password-file PATH]
        install.sh --make-identity --identity NAME --keychain PATH
        install.sh --rotate-audit --user USER [--label LABEL]
+
+--keychain-password-file: a regular file owned by root, mode 0600 or stricter, in a folder only
+root can write; its one line is the keychain's password. The keychain name must hold no spaces.
+
+exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
+3 failed after the service was stopped, the old app is back and running;
+4 failed after the service was stopped and the old app could not be put back: the service is down
 EOF
 	exit 2
 }
@@ -54,13 +62,13 @@ wait_unloaded() {
 }
 
 rotate_label="" rotate_plist=""
-mode=install_release version="" sha256="" identity="" keychain="" user=""
+mode=install_release version="" sha256="" identity="" keychain="" user="" pw_file=""
 label="io.github.rossetv.icloud-mcp"
 repo="rossetv/icloud-mcp"
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--version | --sha256 | --identity | --keychain | --user | --label | --repo)
+	--version | --sha256 | --identity | --keychain | --user | --label | --repo | --keychain-password-file)
 		[ $# -ge 2 ] || usage
 		case "$1" in
 		--version) version="$2" ;;
@@ -70,6 +78,7 @@ while [ $# -gt 0 ]; do
 		--user) user="$2" ;;
 		--label) label="$2" ;;
 		--repo) repo="$2" ;;
+		--keychain-password-file) pw_file="$2" ;;
 		esac
 		shift 2
 		;;
@@ -126,6 +135,33 @@ check_keychain() {
 	root_only_dir "$(dirname "$keychain")"
 }
 
+# Sets pw from --keychain-password-file, once, before anything runs.
+read_password_file() {
+	[ -f "$pw_file" ] && [ ! -L "$pw_file" ] || die "--keychain-password-file: no such file"
+	local owner perm
+	read -r owner perm < <(stat -f '%u %Lp' "$pw_file")
+	[ "$owner" = 0 ] && [ $((8#$perm & 8#177)) = 0 ] ||
+		die "--keychain-password-file: must be root's, mode 0600 or stricter"
+	root_only_dir "$(dirname "$pw_file")"
+	case "$keychain" in *[[:space:]]*) die "--keychain: no spaces with --keychain-password-file" ;; esac
+	pw="$(cat "$pw_file")"
+	[[ "$pw" =~ ^[0-9A-Za-z+/=]+$ ]] || die "--keychain-password-file: letters, digits, + / = only"
+}
+
+# The password goes through printf, a shell builtin, and a pipe: never onto a command line.
+# security -i can exit 0 when the unlock failed, so the keychain is asked afterwards.
+unlock_keychain() {
+	if [ -z "$pw_file" ]; then
+		security unlock-keychain "$keychain"
+		keychain_unlocked=1
+		return
+	fi
+	keychain_unlocked=1
+	printf 'unlock-keychain -p %s %s\n' "$pw" "$keychain" | security -i >/dev/null || true
+	security show-keychain-info "$keychain" >/dev/null 2>&1 ||
+		die "the keychain password file does not unlock $keychain"
+}
+
 # The release workflow signs with cosign 3, whose bundle format older versions cannot read.
 check_cosign() {
 	local v
@@ -149,9 +185,37 @@ same_plist() {
 		cmp -s "$work/a.xml" "$work/b.xml"
 }
 
-work="" keychain_unlocked=0 new_keychain=0 trusted=0
+# Once the service is stopped, a failure puts the old app back and starts it again.
+aside="$config_dir/previous"
+work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
+stopped=0 moved_aside=0 final_status=""
+rollback() {
+	local ok=1 agents_plist="$home/Library/LaunchAgents/$label.plist"
+	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+	if [ "$moved_aside" = 1 ]; then
+		rm -rf "$app" && mv -h "$aside/$app_name" "$app" || ok=0
+	fi
+	[ -e "$agents_plist" ] || agents_plist="$prefix/Library/LaunchAgents/$label.plist"
+	if [ "$ok" = 1 ]; then
+		launchctl bootstrap "gui/$uid" "$agents_plist" && launchctl kickstart -k "gui/$uid/$label" || ok=0
+	fi
+	if [ "$ok" = 1 ]; then
+		rm -rf "$aside"
+		echo "install.sh: the install failed; the old app is back and running" >&2
+		final_status=3
+	else
+		echo "install.sh: the install failed and the old app could not be put back: the service is DOWN" >&2
+		[ ! -e "$aside/$app_name" ] || echo "install.sh: the old app is in $aside" >&2
+		final_status=4
+	fi
+}
 cleanup() {
 	local status=$?
+	set +e
+	if [ "$status" != 0 ] && [ "$stopped" = 1 ]; then
+		stopped=0
+		rollback
+	fi
 	if [ "$keychain_unlocked" = 1 ]; then
 		security lock-keychain "$keychain" || true
 	fi
@@ -164,6 +228,9 @@ cleanup() {
 	fi
 	if [ -n "$work" ]; then
 		rm -rf "$work"
+	fi
+	if [ -n "$final_status" ]; then
+		exit "$final_status"
 	fi
 }
 trap cleanup EXIT
@@ -263,9 +330,10 @@ install_release() {
 	[ -f "$entitlements" ] || die "$entitlements not found: run from a checkout of the repository"
 	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo
 	check_keychain
+	[ -z "$pw_file" ] || read_password_file
 	check_cosign
 	no_link "$app" "$new_app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
-		"$config_dir/install.sh" "$rotate_plist"
+		"$config_dir/install.sh" "$rotate_plist" "$aside"
 
 	local arch=amd64
 	if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -301,8 +369,7 @@ install_release() {
 		die "the release asks for other entitlements than $entitlements"
 
 	# 3. Re-sign with this checkout's entitlements; the keychain is unlocked only for this step.
-	security unlock-keychain "$keychain"
-	keychain_unlocked=1
+	unlock_keychain
 	codesign --force --options runtime --timestamp=none \
 		--entitlements "$entitlements" -s "$identity" --keychain "$keychain" "$src/$app_name"
 	security lock-keychain "$keychain"
@@ -319,20 +386,29 @@ install_release() {
 	ditto "$src/$app_name" "$new_app"
 	chown -R root:wheel "$new_app"
 	chmod -R go-w "$new_app"
+	# An earlier failed install that could not restore the app leaves it in $aside: keep it.
+	[ ! -e "$aside" ] || [ -e "$app" ] ||
+		die "$aside holds the old app from a failed install: put it back at $app, or remove it"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
-	# Earlier versions installed the agent here, for every user who logs in.
-	rm -f "$prefix/Library/LaunchAgents/$label.plist"
+	# A first install has no old app to put back.
+	[ ! -e "$app" ] || stopped=1
 	no_link "$app"
-	rm -rf "$app"
+	# The old app waits in a root-only folder until the new one runs; a failure puts it back.
+	mkdir -p "$config_dir"
+	chown root:wheel "$config_dir"
+	chmod 0755 "$config_dir"
+	rm -rf "$aside"
+	mkdir -m 0700 "$aside"
+	if [ -e "$app" ]; then
+		mv -h "$app" "$aside/$app_name"
+		moved_aside=1
+	fi
 	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
 	mv -h "$new_app" "$app"
 	[ ! -L "$app" ] && [ "$(stat -f %u "$app")" = 0 ] || die "$app was changed during the install"
 
 	# 5. Configuration: a root-owned folder; files are created only when absent, never overwritten.
-	mkdir -p "$config_dir"
-	chown root:wheel "$config_dir"
-	chmod 0755 "$config_dir"
 	if [ ! -e "$config" ]; then
 		install -m 0644 -o root -g wheel "$here/config.example.json" "$config"
 	fi
@@ -380,6 +456,19 @@ install_release() {
 	launchctl bootout "system/$rotate_label" 2>/dev/null || true
 	install -m 0644 -o root -g wheel "$work/rotate.plist" "$rotate_plist"
 	launchctl bootstrap system "$rotate_plist"
+
+	# 9. The new agent must stay up; if it does not, the failure puts the old app back.
+	sleep 10
+	local state
+	state="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
+	case "$state" in
+	*"pid = "*) ;;
+	*) die "the new app is not running 10 seconds after it started" ;;
+	esac
+	stopped=0
+	rm -rf "$aside"
+	# Earlier versions installed the agent here, for every user who logs in.
+	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
 }
 
