@@ -393,10 +393,16 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		if fi.IsDir() {
 			return Written{}, errIsFolder
 		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return Written{}, errLinks
+		}
 		if !overwrite {
 			return Written{}, errExists
 		}
-		replaced, mode = true, fi.Mode().Perm()
+		replaced = true
+		if fi.Mode().IsRegular() {
+			mode = fi.Mode().Perm()
+		}
 	}
 	var f *os.File
 	var tmp string
@@ -514,39 +520,54 @@ func (d *Drive) Delete(ctx context.Context, p string) (Deleted, error) {
 	return Deleted{Path: t.show(t.rel), Folder: fi.IsDir(), TrashedTo: dest}, nil
 }
 
-// trashFenced trashes t only while it still sits at its path inside its root.
+// trashFenced trashes t only while it is still the same file it was a moment ago and sits inside its root.
 func (d *Drive) trashFenced(t target) (string, error) {
-	rootPath, err := openPath(t.root, ".")
+	rootPath, _, err := openPath(t.root, ".")
 	if err != nil {
 		return "", mapErr(err)
 	}
-	got, err := openPath(t.root, t.rel)
+	want, err := t.root.Lstat(t.rel)
 	if err != nil {
 		return "", mapErr(err)
 	}
-	// Case may differ on a case-insensitive volume; the path trashed is the one the file really has.
-	if !strings.EqualFold(got, filepath.Join(rootPath, filepath.FromSlash(t.rel))) || !strings.HasPrefix(got, rootPath+"/") {
+	got, opened, err := openPath(t.root, t.rel)
+	if err != nil {
+		return "", mapErr(err)
+	}
+	// Names compare unreliably (case, Unicode form), so the file itself is compared.
+	if !sameFile(want, opened) || !strings.HasPrefix(got, rootPath+"/") {
 		return "", errChanged
 	}
 	return d.trash(got)
 }
 
-// openPath opens rel inside r without following a final link or downloading it, and returns the path the open file really has.
-func openPath(r *os.Root, rel string) (string, error) {
+// sameFile reports whether a and b are the same device and inode.
+func sameFile(a, b fs.FileInfo) bool {
+	x, okA := a.Sys().(*syscall.Stat_t)
+	y, okB := b.Sys().(*syscall.Stat_t)
+	return okA && okB && x.Dev == y.Dev && x.Ino == y.Ino
+}
+
+// openPath opens rel inside r without following a final link or downloading it, and returns the path and identity of the open file.
+func openPath(r *os.Root, rel string) (string, fs.FileInfo, error) {
 	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_EVTONLY, 0)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
 	buf := make([]byte, maxPathBytes+1)
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETPATH, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
-		return "", errno
+		return "", nil, errno
 	}
 	n := bytes.IndexByte(buf, 0)
 	if n < 0 {
-		return "", errors.New("path too long")
+		return "", nil, errors.New("path too long")
 	}
-	return string(buf[:n]), nil
+	return string(buf[:n]), fi, nil
 }
 
 // dataless reports whether fi is an iCloud placeholder whose content is not on this Mac.

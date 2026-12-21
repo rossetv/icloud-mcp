@@ -260,6 +260,25 @@ func TestWriteKeepsPermissions(t *testing.T) {
 	}
 }
 
+func TestWriteRefusesToReplaceALink(t *testing.T) {
+	e := newEnv(t, false)
+	target := filepath.Join(e.base, "real.txt")
+	write(t, target, "keep")
+	link := filepath.Join(e.base, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Write(ctx, "link.txt", []byte("new"), true); err == nil {
+		t.Fatal("replaced a link")
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("link was replaced")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep" {
+		t.Fatalf("target changed: %q", b)
+	}
+}
+
 func TestMakeFolderAndMove(t *testing.T) {
 	e := newEnv(t, true)
 	if _, err := e.d.MakeFolder(ctx, "Projects"); err != nil {
@@ -323,15 +342,36 @@ func TestTrashRefusesAFolderSwappedForALink(t *testing.T) {
 	write(t, filepath.Join(outside, "f.txt"), "secret")
 	write(t, filepath.Join(e.base, "b", "f.txt"), "other")
 	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
-	_ = os.Symlink(filepath.Join(e.base, "b"), filepath.Join(e.base, "in"))
 	// Built by hand: the swap happens after resolve has checked the path.
-	for _, rel := range []string{"out/f.txt", "in/f.txt"} {
-		if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: rel}); err == nil {
-			t.Errorf("trashed %s", rel)
-		}
+	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "out/f.txt"}); err == nil {
+		t.Error("trashed a file outside the root")
 	}
 	if len(e.trashed) != 0 {
 		t.Fatalf("trash called with %v", e.trashed)
+	}
+}
+
+func TestTrashFollowsALinkThatStaysInsideTheRoot(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "b", "f.txt"), "x")
+	_ = os.Symlink("b", filepath.Join(e.base, "in"))
+	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "in/f.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.trashed) != 1 || filepath.Base(e.trashed[0]) != "f.txt" {
+		t.Fatalf("trashed %v", e.trashed)
+	}
+}
+
+func TestDeleteFindsANameStoredInAnotherUnicodeForm(t *testing.T) {
+	e := newEnv(t, false)
+	nfd, nfc := "cafe\u0301.txt", "caf\u00e9.txt"
+	write(t, filepath.Join(e.base, nfd), "x")
+	if _, err := e.d.Delete(ctx, nfc); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.trashed) != 1 {
+		t.Fatalf("trashed %v", e.trashed)
 	}
 }
 
