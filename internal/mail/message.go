@@ -1,7 +1,6 @@
 package mail
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -339,29 +338,23 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	if err != nil {
 		return nil, mime.Part{}, err
 	}
-	msg, err := mime.Parse(bytes.NewReader(raw), mime.Limits{})
-	if err != nil {
+	msg, data, err := mime.ParseAttachment(raw, mime.Limits{}, index)
+	if err != nil && !errors.Is(err, mime.ErrTooLarge) {
 		return nil, mime.Part{}, err
 	}
 	if index < 0 || index >= len(msg.Parts) {
 		return nil, mime.Part{}, ErrNoAttachment
 	}
 	part := msg.Parts[index]
-	var data []byte
 	if partial {
 		if p, _, ok := partialFile(path, msgID, msg.Parts, index); ok {
 			if b, err := os.ReadFile(p); err == nil {
-				data = b
+				return b, part, nil
 			}
 		}
 	}
-	if data == nil {
-		data, _, err = mime.Attachment(raw, part.Index, mime.Limits{})
-		if errors.Is(err, mime.ErrMissing) {
-			data = nil
-		} else if err != nil {
-			return nil, mime.Part{}, err
-		}
+	if err != nil {
+		return nil, mime.Part{}, err
 	}
 	return data, part, nil
 }

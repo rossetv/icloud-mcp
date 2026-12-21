@@ -1,7 +1,9 @@
 package mail
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -842,5 +844,31 @@ func TestNewSinceDeliversMailAnAccountSyncedHoursLate(t *testing.T) {
 	p, err := f2.open().NewSince(ctx, markers, 10)
 	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
 		t.Fatalf("after = %v %v", ids(p.Items), err)
+	}
+}
+
+func TestOpeningALargeAttachmentDecodesTheMessageOnce(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 2<<20/16)
+	enc := base64.StdEncoding.EncodeToString(payload)
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "big", raw: mixedHead +
+		"Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"a.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + enc + "\r\n--b--\r\n"})
+	s := f.open()
+	ctx := context.Background()
+	var data []byte
+	var err error
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	data, _, err = s.AttachmentBytes(ctx, 1, 0)
+	runtime.ReadMemStats(&after)
+	if err != nil || !bytes.Equal(data, payload) {
+		t.Fatalf("got %d bytes, %v", len(data), err)
+	}
+	got := after.TotalAlloc - before.TotalAlloc
+	t.Logf("allocated %d KB for a %d KB message", got>>10, len(enc)>>10)
+	// The file once, its decoded part once, and the small amount left over.
+	if limit := uint64(len(enc)+len(payload)) * 3 / 2; got > limit {
+		t.Errorf("allocated %d KB, want under %d KB", got>>10, limit>>10)
 	}
 }
