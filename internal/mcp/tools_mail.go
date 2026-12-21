@@ -269,6 +269,7 @@ type mailMessageOut struct {
 	Text          string              `json:"text"`
 	Truncated     bool                `json:"truncated,omitempty"`
 	BodyAvailable bool                `json:"body_available"`
+	Note          string              `json:"note,omitempty" jsonschema:"why text is empty when the message is downloaded"`
 	Attachments   []mailAttachmentOut `json:"attachments"`
 }
 
@@ -286,6 +287,12 @@ func (m *mailTools) read(ctx context.Context, in mailIdIn) (mailMessageOut, erro
 	out.To = msg.To
 	for _, a := range msg.Attachments {
 		out.Attachments = append(out.Attachments, mailAttachmentOut{a.Index, a.Name, a.Type, a.Size, a.Available})
+	}
+	if out.BodyAvailable && out.Text == "" {
+		out.Note = "the message has no text"
+		if len(out.Attachments) > 0 {
+			out.Note += "; its content is in its attachments or images"
+		}
 	}
 	return out, nil
 }

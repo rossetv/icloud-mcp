@@ -381,6 +381,23 @@ func TestMailReadListsAttachmentsByNameTypeAndSize(t *testing.T) {
 	}
 }
 
+func TestMailReadSaysWhyADownloadedMessageHasNoText(t *testing.T) {
+	r := newMailRig(t)
+	r.store.message = mail.Message{
+		Summary:       mail.Summary{ID: 5},
+		BodyAvailable: true,
+		Attachments:   []mail.AttachmentInfo{{Index: 0, Name: "photo.jpg", Type: "image/jpeg"}},
+	}
+	res := r.call(t, "mail_read", map[string]any{"id": 5})
+	if s := string(res.StructuredContent); res.IsError || !strings.Contains(s, `"note":"the message has no text`) {
+		t.Errorf("got %s", s)
+	}
+	r.store.message.BodyAvailable = false
+	if s := string(r.call(t, "mail_read", map[string]any{"id": 5}).StructuredContent); strings.Contains(s, `"note"`) {
+		t.Errorf("note on a message not downloaded: %s", s)
+	}
+}
+
 func TestMailOpenAttachmentReturnsImagesAsImagesAndTextAsText(t *testing.T) {
 	r := newMailRig(t)
 	r.store.opened = attach.Result{Kind: attach.Image, Bytes: []byte{1, 2, 3}, MIME: "image/png", Name: "p.png", Size: 3}
