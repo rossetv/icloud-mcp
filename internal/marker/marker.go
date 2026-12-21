@@ -27,6 +27,26 @@ type Position struct {
 type Store struct {
 	dir string
 	mu  sync.Mutex
+
+	lockMu sync.Mutex
+	locks  map[string]*sync.Mutex
+}
+
+// Lock holds the name's lock until the returned function is called, so that
+// one caller's read, query and write of a position finish before another's start.
+func (s *Store) Lock(name string) (unlock func()) {
+	s.lockMu.Lock()
+	if s.locks == nil {
+		s.locks = map[string]*sync.Mutex{}
+	}
+	l := s.locks[name]
+	if l == nil {
+		l = new(sync.Mutex)
+		s.locks[name] = l
+	}
+	s.lockMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // getuid is replaced in tests.

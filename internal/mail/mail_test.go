@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -687,5 +688,42 @@ func TestEachPartOpensItsOwnStoredFile(t *testing.T) {
 	}
 	if data, _, err := s.AttachmentBytes(ctx, 3, 0); err != nil || string(data) != "only" {
 		t.Errorf("single part: %q %v", data, err)
+	}
+}
+
+func TestOverlappingNewSinceCallsNeverRepeatAMessage(t *testing.T) {
+	f := newFixture(t, true)
+	for i := int64(1); i <= 30; i++ {
+		f.add(msg{id: i, subject: "m", date: noon.Add(-time.Duration(40-i) * time.Minute)})
+	}
+	s := f.open()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	seen := map[int64]int{}
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			for {
+				p, err := s.NewSince(context.Background(), markers, 1)
+				if err != nil || len(p.Items) == 0 {
+					return
+				}
+				mu.Lock()
+				seen[p.Items[0].ID]++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if len(seen) != 30 {
+		t.Fatalf("saw %d of 30", len(seen))
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Fatalf("message %d returned %d times", id, n)
+		}
 	}
 }

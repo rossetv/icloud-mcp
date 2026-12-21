@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -352,6 +353,43 @@ func TestSendValidatesBeforeTouchingMessages(t *testing.T) {
 	for _, p := range []string{"relative.txt", "/nonexistent/x", filepath.Dir(file), file + "/../f.txt"} {
 		if _, err := sender.SendFile(ctx, ok, p); err == nil {
 			t.Fatalf("accepted file %q", p)
+		}
+	}
+}
+
+func TestOverlappingNewSinceCallsNeverRepeatAMessage(t *testing.T) {
+	var all []msg
+	for i := 1; i <= 30; i++ {
+		all = append(all, msg{id: i, chat: 1, handle: 1, text: "m", at: base.Add(time.Duration(i) * time.Minute)})
+	}
+	s := open(t, newHome(t, 1_000_000_000, "", all...))
+	mk, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	seen := map[int64]int{}
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			for {
+				ms, _, err := s.NewSince(context.Background(), mk, 1)
+				if err != nil || len(ms) == 0 {
+					return
+				}
+				mu.Lock()
+				seen[ms[0].ID]++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if len(seen) != 30 {
+		t.Fatalf("saw %d of 30", len(seen))
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Fatalf("message %d returned %d times", id, n)
 		}
 	}
 }
