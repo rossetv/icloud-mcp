@@ -678,12 +678,15 @@ func TestASmallRequestRunsBesideALargeOneWhileTheBoundHasRoom(t *testing.T) {
 		started.Add(1)
 		<-release
 	})
+	// 990 held leaves room for one large request, then for a small one only
+	// if the small one is charged its real size and not the limit.
+	e.h.(*front).acquire(context.Background(), 990)
 	var wg sync.WaitGroup
-	for _, size := range []int{1000, 10} {
+	for i, size := range []int{1000, 10} {
 		wg.Add(1)
 		go func() { defer wg.Done(); e.do(bigReq(size)) }()
+		waitFor(t, func() bool { return started.Load() == int32(i+1) })
 	}
-	waitFor(t, func() bool { return started.Load() == 2 })
 	close(release)
 	wg.Wait()
 }
@@ -691,8 +694,15 @@ func TestASmallRequestRunsBesideALargeOneWhileTheBoundHasRoom(t *testing.T) {
 func TestAWaitingRequestIsAnsweredBusyBeforeTheReadTimeout(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = 20 * time.Millisecond })
 	e.h.(*front).acquire(context.Background(), 2000)
-	w := e.do(bigReq(1000))
-	if w.Code != http.StatusServiceUnavailable || e.calls != 0 || w.Header().Get("Retry-After") == "" {
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- e.do(bigReq(1000)) }()
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a waiting request was not answered busy")
+	}
+	if w.Code != http.StatusServiceUnavailable || e.calls != 0 || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("code %d, calls %d, retry-after %q", w.Code, e.calls, w.Header().Get("Retry-After"))
 	}
 	if !strings.Contains(e.logs.String(), "outcome=busy") {
@@ -733,7 +743,7 @@ func TestWeightFollowsTheRealSizeOfTheBody(t *testing.T) {
 }
 
 func TestAnEmptyBodyIsNotHeldUpByAFullBound(t *testing.T) {
-	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Minute })
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Second })
 	e.h.(*front).acquire(context.Background(), 2000)
 	w := e.do(req(func(r *http.Request) { r.Body = http.NoBody; r.ContentLength = 0 }))
 	if w.Code != http.StatusOK {
@@ -742,7 +752,7 @@ func TestAnEmptyBodyIsNotHeldUpByAFullBound(t *testing.T) {
 }
 
 func TestARequestOverTheLimitIsRefusedAtOnce(t *testing.T) {
-	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Minute })
+	e := newEnv(t, func(o *Options) { o.MaxRequestBytes = 1000; o.busyWait = time.Second })
 	e.h.(*front).acquire(context.Background(), 2000)
 	w := e.do(bigReq(1001))
 	if w.Code != http.StatusRequestEntityTooLarge || e.calls != 0 {

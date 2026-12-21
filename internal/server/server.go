@@ -305,7 +305,7 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	if weight > 0 {
 		if !f.acquire(req.Context(), weight) {
-			rec.Header().Set("Retry-After", "5")
+			rec.Header().Set("Retry-After", strconv.Itoa(max(1, int((f.opts.busyWait+time.Second-1)/time.Second))))
 			rec.refuse(http.StatusServiceUnavailable, "busy")
 			return
 		}
