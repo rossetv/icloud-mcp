@@ -183,6 +183,27 @@ type Message struct {
 	Text           string
 	HasAttachments bool
 	Attachments    []Attachment
+	Status         string // for a message from me: one of the Status values; empty otherwise
+}
+
+// The states of a message sent from this Mac, as Messages records them.
+const (
+	StatusPending   = "pending"
+	StatusSent      = "sent"
+	StatusDelivered = "delivered"
+	StatusFailed    = "failed"
+)
+
+func statusOf(sent, delivered, code int64) string {
+	switch {
+	case code != 0:
+		return StatusFailed
+	case delivered != 0:
+		return StatusDelivered
+	case sent != 0:
+		return StatusSent
+	}
+	return StatusPending
 }
 
 // MessagePage is a page of messages, newest first. More says an older page exists.
@@ -192,7 +213,8 @@ type MessagePage struct {
 }
 
 const msgSelect = `SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, COALESCE(h.id,''),
- COALESCE(m.cache_has_attachments,0), COALESCE((SELECT chat_id FROM chat_message_join WHERE message_id=m.ROWID LIMIT 1),0)
+ COALESCE(m.cache_has_attachments,0), COALESCE((SELECT chat_id FROM chat_message_join WHERE message_id=m.ROWID LIMIT 1),0),
+ COALESCE(m.is_sent,0), COALESCE(m.is_delivered,0), COALESCE(m.error,0)
 FROM message m LEFT JOIN handle h ON h.ROWID=m.handle_id WHERE COALESCE(m.associated_message_type,0)=0 AND m.item_type=0 `
 
 // Messages returns up to limit messages of a chat older than before (or the newest when nil).
@@ -223,15 +245,15 @@ func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		var m Message
-		var date, fromMe, hasAtt int64
+		var date, fromMe, hasAtt, sent, delivered, code int64
 		var text sqlite.NullString
 		var body []byte
-		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID); err != nil {
+		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID, &sent, &delivered, &code); err != nil {
 			return nil, err
 		}
 		m.Date, m.HasAttachments = s.toTime(date), hasAtt != 0
 		if fromMe != 0 {
-			m.From = "me"
+			m.From, m.Status = "me", statusOf(sent, delivered, code)
 		}
 		m.Text = text.String
 		if !text.Valid || m.Text == "" {

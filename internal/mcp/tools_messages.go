@@ -21,6 +21,7 @@ type MessageStore interface {
 	Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error)
 	NewSince(ctx context.Context, markers *marker.Store, limit int) ([]messages.Message, bool, error)
 	Attachment(ctx context.Context, id int64) (attach.Result, error)
+	Outgoing(ctx context.Context, to messages.Target, since time.Time) (messages.Message, bool, error)
 }
 
 // MessageSender sends through the Messages app; *messages.Sender is one.
@@ -69,12 +70,13 @@ type messageInfo struct {
 	From        string           `json:"from" jsonschema:"the sender's phone number or email, or me"`
 	Text        string           `json:"text,omitempty"`
 	Attachments []attachmentInfo `json:"attachments,omitempty"`
+	Status      string           `json:"status,omitempty" jsonschema:"for a message from me: pending, sent, delivered or failed"`
 }
 
 func toMessageInfos(ms []messages.Message) []messageInfo {
 	out := make([]messageInfo, 0, len(ms))
 	for _, m := range ms {
-		mi := messageInfo{ID: m.ID, ChatID: m.ChatID, Date: m.Date, From: m.From, Text: m.Text}
+		mi := messageInfo{ID: m.ID, ChatID: m.ChatID, Date: m.Date, From: m.From, Text: m.Text, Status: m.Status}
 		for _, a := range m.Attachments {
 			mi.Attachments = append(mi.Attachments, attachmentInfo{ID: a.ID, Name: a.Name, Type: a.MIME, Size: a.Size, Available: a.Available})
 		}
@@ -141,11 +143,13 @@ type sendFileIn struct {
 }
 
 type messageSentOut struct {
-	To    string `json:"to" jsonschema:"the phone number, email address or conversation guid it went to"`
-	Chat  bool   `json:"chat,omitempty" jsonschema:"true when to is a conversation"`
-	Chars int    `json:"chars,omitempty"`
-	File  string `json:"file,omitempty"`
-	Bytes int    `json:"bytes"`
+	To     string `json:"to" jsonschema:"the phone number, email address or conversation guid it went to"`
+	Chat   bool   `json:"chat,omitempty" jsonschema:"true when to is a conversation"`
+	Chars  int    `json:"chars,omitempty"`
+	File   string `json:"file,omitempty"`
+	Bytes  int    `json:"bytes"`
+	ID     int64  `json:"id,omitempty" jsonschema:"the sent message's id in the conversation"`
+	Status string `json:"status" jsonschema:"delivered; sent (not yet confirmed delivered); pending (not yet sent); or unknown (not yet in the Messages history)"`
 }
 
 func (o messageSentOut) Audit() audit.Entry {
@@ -269,19 +273,25 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 		Destructive(ts, Tool{
 			Name: "messages_send_text",
 			Description: "SEND a text message through the Messages app to a person (phone number or email) or an existing conversation. " +
+				"It waits up to 10 seconds to report whether Messages sent and delivered it; a message Messages marks as failed is an error. " +
 				"A sent message cannot be recalled by this server.",
 			OpenWorld: true,
 		}, func(ctx context.Context, in sendTextIn) (messageSentOut, error) {
 			if len([]rune(in.Text)) > maxMessageChars {
 				return messageSentOut{}, Problem("the message is too long")
 			}
-			sent, err := snd.SendText(ctx, target(in.To, in.Chat), in.Text)
-			return toMessageSentOut(sent, ""), messagesTimeout(err)
+			to, start := target(in.To, in.Chat), time.Now()
+			sent, err := snd.SendText(ctx, to, in.Text)
+			if err != nil {
+				return messageSentOut{}, messagesTimeout(err)
+			}
+			return confirmSend(ctx, s, to, start, toMessageSentOut(sent, ""))
 		})
 
 		Destructive(ts, Tool{
 			Name: "messages_send_file",
 			Description: "SEND a file (base64 content up to 10 MB) through the Messages app to a person (phone number or email) or an existing conversation. " +
+				"It waits up to 10 seconds to report whether Messages sent and delivered it; a file Messages marks as failed is an error. " +
 				"A sent file cannot be recalled by this server.",
 			OpenWorld: true,
 		}, func(ctx context.Context, in sendFileIn) (messageSentOut, error) {
@@ -300,8 +310,12 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			if err != nil {
 				return messageSentOut{}, errors.Join(Problem("could not prepare the file"), err)
 			}
-			sent, err := snd.SendFile(ctx, target(in.To, in.Chat), path)
-			return toMessageSentOut(sent, in.Name), messagesTimeout(err)
+			to, start := target(in.To, in.Chat), time.Now()
+			sent, err := snd.SendFile(ctx, to, path)
+			if err != nil {
+				return messageSentOut{}, messagesTimeout(err)
+			}
+			return confirmSend(ctx, s, to, start, toMessageSentOut(sent, in.Name))
 		})
 	}
 }
@@ -312,6 +326,46 @@ func messagesTimeout(err error) error {
 		return fmt.Errorf("%w: %w", &osa.Error{Kind: osa.KindTimeout, App: "Messages"}, err)
 	}
 	return err
+}
+
+const (
+	sendWait      = 10 * time.Second
+	sendPoll      = 250 * time.Millisecond
+	statusUnknown = "unknown"
+)
+
+var errSendFailed = Problem("Messages marked the message as not sent; check the conversation on the Mac before trying again")
+
+// confirmSend reads back what Messages recorded for a send, waiting a little
+// for it to be delivered, so a failed send is not reported as a success.
+// The wait takes at most half the time left, leaving room for the reply.
+func confirmSend(ctx context.Context, s MessageStore, to messages.Target, start time.Time, out messageSentOut) (messageSentOut, error) {
+	wait := sendWait
+	if dl, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(dl)/2)
+	}
+	end := time.Now().Add(wait)
+	out.Status = statusUnknown
+	for {
+		if m, ok, err := s.Outgoing(ctx, to, start); err == nil && ok {
+			out.ID, out.Status = m.ID, m.Status
+			switch m.Status {
+			case messages.StatusFailed:
+				return messageSentOut{}, errSendFailed
+			case messages.StatusDelivered:
+				return out, nil
+			}
+		}
+		left := time.Until(end)
+		if left <= 0 {
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return out, nil
+		case <-time.After(min(sendPoll, left)):
+		}
+	}
 }
 
 func target(to, chat string) messages.Target { return messages.Target{Handle: to, Chat: chat} }

@@ -138,6 +138,14 @@ func (m lazyMessages) Attachment(ctx context.Context, id int64) (attach.Result, 
 	return use(m.lazy, func(s *messages.Store) (attach.Result, error) { return s.Attachment(ctx, id) })
 }
 
+func (m lazyMessages) Outgoing(ctx context.Context, to messages.Target, since time.Time) (messages.Message, bool, error) {
+	s, err := m.get()
+	if err != nil {
+		return messages.Message{}, false, err
+	}
+	return s.Outgoing(ctx, to, since)
+}
+
 type lazyDrive struct{ *lazy[*drive.Drive] }
 
 func (d lazyDrive) List(ctx context.Context, p string, limit int, cursor string) (drive.Page, error) {

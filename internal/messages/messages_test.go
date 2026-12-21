@@ -56,7 +56,8 @@ const schema = `
 create table handle(ROWID integer primary key, id text);
 create table chat(ROWID integer primary key, guid text, display_name text, service_name text, chat_identifier text);
 create table message(ROWID integer primary key, text text, attributedBody blob, handle_id integer, date integer,
-  is_from_me integer, is_read integer default 1, cache_has_attachments integer default 0, associated_message_type integer default 0, item_type integer default 0);
+  is_from_me integer, is_read integer default 1, cache_has_attachments integer default 0,
+  is_sent integer default 0, is_delivered integer default 0, error integer default 0, associated_message_type integer default 0, item_type integer default 0);
 create table chat_message_join(chat_id integer, message_id integer);
 create table chat_handle_join(chat_id integer, handle_id integer);
 create table attachment(ROWID integer primary key, filename text, transfer_name text, mime_type text, total_bytes integer);
@@ -73,6 +74,8 @@ type msg struct {
 	at               time.Time
 	fromMe, unread   bool
 	att              bool
+	sent, delivered  bool
+	code             int
 }
 
 // newHome builds a home folder with a fixture chat.db whose dates use unit ticks per second.
@@ -100,8 +103,8 @@ func newHome(t *testing.T, unit int64, extra string, msgs ...msg) string {
 			}
 			return 0
 		}
-		fmt.Fprintf(&sb, "insert into message(ROWID,text,attributedBody,handle_id,date,is_from_me,is_read,cache_has_attachments) values (%d,%s,%s,%d,%d,%d,%d,%d);\ninsert into chat_message_join values (%d,%d);\n",
-			m.id, text, body, m.handle, ticks(m.at, unit), b(m.fromMe), b(!m.unread), b(m.att), m.chat, m.id)
+		fmt.Fprintf(&sb, "insert into message(ROWID,text,attributedBody,handle_id,date,is_from_me,is_read,cache_has_attachments,is_sent,is_delivered,error) values (%d,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d);\ninsert into chat_message_join values (%d,%d);\n",
+			m.id, text, body, m.handle, ticks(m.at, unit), b(m.fromMe), b(!m.unread), b(m.att), b(m.sent), b(m.delivered), m.code, m.chat, m.id)
 	}
 	cmd := exec.Command("/usr/bin/sqlite3", filepath.Join(dir, "chat.db"))
 	cmd.Stdin = strings.NewReader(sb.String())
@@ -418,5 +421,63 @@ func TestOverlappingNewSinceCallsNeverRepeatAMessage(t *testing.T) {
 		if n != 1 {
 			t.Fatalf("message %d returned %d times", id, n)
 		}
+	}
+}
+
+func TestMessagesFromMeCarryTheirStatus(t *testing.T) {
+	s := open(t, newHome(t, 1_000_000_000, "",
+		msg{id: 1, chat: 2, handle: 1, text: "theirs", at: base},
+		msg{id: 2, chat: 2, text: "queued", at: base.Add(1 * time.Minute), fromMe: true},
+		msg{id: 3, chat: 2, text: "out", at: base.Add(2 * time.Minute), fromMe: true, sent: true},
+		msg{id: 4, chat: 2, text: "arrived", at: base.Add(3 * time.Minute), fromMe: true, sent: true, delivered: true},
+		msg{id: 5, chat: 2, text: "bounced", at: base.Add(4 * time.Minute), fromMe: true, sent: true, code: 22},
+	))
+	p, err := s.Messages(context.Background(), 2, nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]string{}
+	for _, m := range p.Messages {
+		got[m.ID] = m.Status
+	}
+	want := map[int64]string{1: "", 2: StatusPending, 3: StatusSent, 4: StatusDelivered, 5: StatusFailed}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestOutgoingFindsTheFirstMessageSentToTheTargetSinceTheSend(t *testing.T) {
+	extra := "insert into chat values (3,'iMessage;-;ann@example.com','','iMessage','ann@example.com');\n"
+	s := open(t, newHome(t, 1_000_000_000, extra,
+		msg{id: 1, chat: 2, text: "before the send", at: base.Add(-time.Minute), fromMe: true, sent: true},
+		msg{id: 2, chat: 2, handle: 1, text: "a reply", at: base},
+		msg{id: 3, chat: 1, text: "to the group", at: base, fromMe: true},
+		msg{id: 4, chat: 2, text: "this send", at: base, fromMe: true, sent: true},
+		msg{id: 5, chat: 2, text: "a later send", at: base.Add(time.Second), fromMe: true},
+		msg{id: 6, chat: 3, text: "to ann", at: base, fromMe: true, delivered: true},
+	))
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		to     Target
+		wantID int64
+		status string
+	}{
+		{"by handle", Target{Handle: "+15555550101"}, 4, StatusSent},
+		{"by chat guid", Target{Chat: "iMessage;+;chat1"}, 3, StatusPending},
+		{"email handle in another case", Target{Handle: "ANN@example.com"}, 6, StatusDelivered},
+		{"a wildcard in the handle matches only itself", Target{Handle: "a_n@example.com"}, 0, ""},
+		{"a group is not a one-to-one chat", Target{Handle: "chat1"}, 0, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, ok, err := s.Outgoing(ctx, c.to, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != (c.wantID != 0) || m.ID != c.wantID || m.Status != c.status {
+				t.Errorf("got %v id %d %q, want id %d %q", ok, m.ID, m.Status, c.wantID, c.status)
+			}
+		})
 	}
 }
