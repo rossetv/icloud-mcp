@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ledongthuc/pdf"
+	"github.com/rossetv/icloud-mcp/internal/pdf"
 )
 
 // pdfSlots bounds concurrent parses; a timed-out parse keeps its slot until it ends.
