@@ -81,8 +81,8 @@ func MailTools(store MailStore, app MailApp, markers *marker.Store, stageDir str
 
 		Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 		Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
-		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account. Mail gives it a new id, so search again to find it."}, m.move)
-		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox. Mail gives it a new id, so search again to find it."}, m.archive)
+		Write(ts, Tool{Name: "mail_move", OpenWorld: true, Description: "Move a message to another mailbox of its account; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.move)
+		Write(ts, Tool{Name: "mail_archive", OpenWorld: true, Description: "Move a message to its account's Archive mailbox; a message already there is left alone and the call says so. Mail gives it a new id, so search again to find it."}, m.archive)
 		Destructive(ts, Tool{Name: "mail_move_to_trash", OpenWorld: true, Description: "Move a message or a draft to its account's Trash. It stays there and can be moved back; this is not a permanent delete. Nothing here erases mail permanently: that is done in the Mail app."}, m.moveToTrash)
 	}
 }
@@ -93,6 +93,7 @@ var mailErrors = []plainError{
 	{mailapp.ErrSendFailed, "Mail could not send it; check Sent before trying again"},
 	{mailapp.ErrNoTrash, "this account has no Trash mailbox, so nothing was moved"},
 	{mailapp.ErrInTrash, "already in Trash, so nothing was changed; it can be erased there, in the Mail app"},
+	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
 	{mailapp.ErrNotFound, "message not found: it may have been moved or deleted; search again"},

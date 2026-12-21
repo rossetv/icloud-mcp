@@ -32,6 +32,7 @@ var sentinelWords = map[string]map[error]string{
 		mailapp.ErrSendFailed:  "Mail could not send it; check Sent before trying again",
 		mailapp.ErrNoTrash:     "this account has no Trash mailbox, so nothing was moved",
 		mailapp.ErrInTrash:     "already in Trash, so nothing was changed; it can be erased there, in the Mail app",
+		mailapp.ErrInMailbox:   "already in that mailbox, so nothing was changed",
 		mailapp.ErrNoMailbox:   "no such mailbox in this message's account; list the mailboxes first",
 		mailapp.ErrNoArchive:   "this account has no Archive mailbox",
 		mailapp.ErrNotFound:    "message not found: it may have been moved or deleted; search again",

@@ -557,6 +557,23 @@ func TestMailMoveAndArchiveGiveNoNewIDAndAreAuditedByTheOldOne(t *testing.T) {
 	}
 }
 
+func TestMailMoveAndArchiveOfAMessageAlreadyThereChangeNothingAndSayWhy(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"mail_move":    {"id": 7, "mailbox": "Receipts"},
+		"mail_archive": {"id": 7},
+	} {
+		r := newMailRig(t)
+		r.app.err = mailapp.ErrInMailbox
+		res := r.call(t, tool, args)
+		if !res.IsError || !strings.Contains(res.text(), "already in that mailbox, so nothing was changed") {
+			t.Errorf("%s: %q", tool, res.text())
+		}
+		if e := r.lastAudit(t); e.Outcome != audit.OutcomeRefused || !slices.Equal(e.ItemIDs, []string{"7"}) {
+			t.Errorf("%s audit %+v", tool, e)
+		}
+	}
+}
+
 func TestMailMarkAndFlagPassTheValueGiven(t *testing.T) {
 	r := newMailRig(t)
 	r.app.acted = mailapp.Acted{ID: 3, Subject: "S", Mailbox: "INBOX"}

@@ -104,6 +104,7 @@ on moveMessage(pId, pAcct, pBox, pTarget)
 			set acct to account of (mailbox of m)
 			set tgt to my findMailbox(acct, pTarget)
 			if tgt is missing value then error "mailbox not found" number 9002
+			my refuseSame(item 3 of d, tgt)
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -120,6 +121,7 @@ on archiveMessage(pId, pAcct, pBox)
 			set acct to account of (mailbox of m)
 			set tgt to my findMailbox(acct, "Archive")
 			if tgt is missing value then error "no archive mailbox" number 9003
+			my refuseSame(item 3 of d, tgt)
 			move m to tgt
 			set item 3 of d to my pathOf(tgt)
 		end tell
@@ -127,6 +129,13 @@ on archiveMessage(pId, pAcct, pBox)
 		return d
 	end timeout
 end archiveMessage
+
+-- A message already in its target is left alone.
+on refuseSame(pPath, tgt)
+	considering case
+		if pPath is my pathOf(tgt) then error "already in the mailbox" number 9007
+	end considering
+end refuseSame
 
 on deleteMessage(pId, pAcct, pBox)
 	with timeout of 120 seconds

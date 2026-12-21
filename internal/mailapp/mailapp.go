@@ -90,6 +90,7 @@ const (
 	errSendFail  = 9004
 	errNoTrash   = 9005
 	errInTrash   = 9006
+	errInTarget  = 9007
 )
 
 var (
@@ -100,6 +101,7 @@ var (
 	ErrNoArchive   = errors.New("this account has no archive mailbox")
 	ErrSendFailed  = errors.New("mail could not send it")
 	ErrInTrash     = errors.New("already in Trash")
+	ErrInMailbox   = errors.New("already in that mailbox")
 	ErrNoTrash     = errors.New("this account has no trash mailbox")
 	// ErrNotSent means the send never began, so nothing was sent.
 	ErrNotSent = errors.New("not sent: Mail was busy; try again")
@@ -127,6 +129,8 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrNoTrash
 		case errInTrash:
 			return nil, ErrInTrash
+		case errInTarget:
+			return nil, ErrInMailbox
 		}
 	}
 	return v, err
@@ -269,7 +273,8 @@ func (m *Mailer) SetFlagged(ctx context.Context, ref Ref, flagged bool) (Acted, 
 	return acted(v, err)
 }
 
-// Move files a message in a mailbox of its own account.
+// Move files a message in a mailbox of its own account. One already there is left
+// alone, with ErrInMailbox.
 func (m *Mailer) Move(ctx context.Context, ref Ref, mailbox string) (Acted, error) {
 	if mailbox == "" {
 		return Acted{}, ErrNoMailbox
@@ -278,7 +283,8 @@ func (m *Mailer) Move(ctx context.Context, ref Ref, mailbox string) (Acted, erro
 	return acted(v, err)
 }
 
-// Archive moves a message to its account's Archive mailbox.
+// Archive moves a message to its account's Archive mailbox. One already there is left
+// alone, with ErrInMailbox.
 func (m *Mailer) Archive(ctx context.Context, ref Ref) (Acted, error) {
 	v, err := m.call(ctx, "archiveMessage", ref.ID, ref.Account, ref.Mailbox)
 	return acted(v, err)

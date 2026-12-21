@@ -202,6 +202,21 @@ func TestMessageAlreadyInTrashIsLeftAlone(t *testing.T) {
 	}
 }
 
+func TestMessageAlreadyInItsTargetIsLeftAlone(t *testing.T) {
+	for _, handler := range []string{"moveMessage", "archiveMessage"} {
+		_, body, _ := strings.Cut(source, "on "+handler+"(")
+		body, _, _ = strings.Cut(body, "end "+handler)
+		check, move := strings.Index(body, "my refuseSame("), strings.Index(body, "move m to")
+		if check < 0 || move < check {
+			t.Errorf("%s moves a message without checking where it is", handler)
+		}
+	}
+	_, body, _ := strings.Cut(source, "on refuseSame(")
+	if !strings.Contains(body, "number 9007") {
+		t.Error("refuseSame does not raise the same-mailbox error")
+	}
+}
+
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 	f := &fake{err: context.DeadlineExceeded}
 	_, err := New(f).SetRead(context.Background(), Ref{ID: 1}, true)
@@ -217,7 +232,7 @@ func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
-	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash} {
+	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
 			t.Errorf("%d: %v", num, err)
