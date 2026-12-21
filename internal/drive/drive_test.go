@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -194,6 +195,12 @@ func TestReadRefusals(t *testing.T) {
 	}
 	if _, err := e.d.Read(ctx, "missing"); err == nil || err.Error() != "not found" {
 		t.Fatalf("got %v", err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(e.base, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Read(ctx, "pipe"); err == nil || err.Error() != "not a regular file" {
+		t.Fatalf("read a pipe: %v", err)
 	}
 	big := filepath.Join(e.base, "big")
 	f, _ := os.Create(big)

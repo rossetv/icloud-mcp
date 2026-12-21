@@ -44,6 +44,7 @@ var (
 	errRoot      = errors.New("that is a top-level folder and cannot be changed")
 	errCross     = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
 	errDownload  = errors.New("still downloading from iCloud; try again shortly")
+	errNotFile   = errors.New("not a regular file")
 	errChanged   = errors.New("the path changed while in use; try again")
 )
 
@@ -321,6 +322,9 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 	if fi.IsDir() {
 		return attach.Result{}, errIsFolder
 	}
+	if !fi.Mode().IsRegular() {
+		return attach.Result{}, errNotFile
+	}
 	if fi.Size() > maxFileBytes {
 		return attach.Result{}, errTooBig
 	}
@@ -333,11 +337,15 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 
 func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, error) {
 	load := func() ([]byte, error) {
-		f, err := t.root.Open(t.rel)
+		// Non-blocking so a pipe swapped in after the check cannot hang the open.
+		f, err := t.root.OpenFile(t.rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return nil, mapErr(err)
 		}
 		defer func() { _ = f.Close() }()
+		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+			return nil, errNotFile
+		}
 		b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 		if err == nil && len(b) > maxFileBytes {
 			err = errTooBig
