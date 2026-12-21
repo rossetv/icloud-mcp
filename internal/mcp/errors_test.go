@@ -13,6 +13,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/messages"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
 )
 
@@ -185,6 +186,16 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 					t.Errorf("got %+v, want error %q", res, want)
 				}
 			})
+		}
+	}
+}
+
+func TestAMissingScriptItemReachesClaudeAsNotFound(t *testing.T) {
+	// -1728 is "no such object"; -1719 is what "first note whose id is …" gives for an unknown id.
+	for _, num := range []int{-1728, -1719} {
+		err := fmt.Errorf("read: %w", &osa.Error{Kind: osa.KindScript, App: "Notes", Number: num})
+		if got := message(err, false); got != "that item no longer exists; list or search again" {
+			t.Errorf("%d: got %q", num, got)
 		}
 	}
 }

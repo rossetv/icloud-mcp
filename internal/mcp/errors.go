@@ -39,8 +39,12 @@ type plainError struct {
 // knownErrors is every condition the tools report to Claude in plain words.
 var knownErrors = slices.Concat(mailErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors)
 
-// osaNotFound is the AppleScript error number for an item that does not exist.
-const osaNotFound = -1728
+// AppleScript error numbers for an item that does not exist: no such object, and
+// no such index, which a "first … whose" lookup gives when nothing matches.
+const (
+	osaNotFound   = -1728
+	osaNoSuchItem = -1719
+)
 
 // problemOf finds the plain words for err: a Problem it already is, or a known
 // condition. Anything else may hold the owner's data and has no words.
@@ -64,7 +68,7 @@ func problemOf(err error) (Problem, bool) {
 		return Problem(cv), true
 	case errors.As(err, &oe) && oe.Kind == osa.KindUnavailable:
 		return Problem(oe.App + " is not available: open it and set it up, then try again"), true
-	case errors.As(err, &oe) && oe.Number == osaNotFound:
+	case errors.As(err, &oe) && (oe.Number == osaNotFound || oe.Number == osaNoSuchItem):
 		return "that item no longer exists; list or search again", true
 	}
 	return "", false
