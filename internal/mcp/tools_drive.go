@@ -124,6 +124,9 @@ type driveWriteOut struct {
 	Path     string `json:"path"`
 	Size     int    `json:"size"`
 	Replaced bool   `json:"replaced"`
+	// TrashedTo and Note say where the old version of a replaced file went.
+	TrashedTo string `json:"trashed_to,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 func (o driveWriteOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.Path}} }
@@ -221,8 +224,8 @@ func DriveTools(d DriveStore) Register {
 
 		Destructive(ts, Tool{
 			Name: "drive_replace_file",
-			Description: "Overwrite a file in iCloud Drive with new text or base64 content up to 10 MB. " +
-				"The old content is gone and is not moved to the Trash.",
+			Description: "Replace a file in iCloud Drive with new text or base64 content up to 10 MB. " +
+				"The old version is moved to iCloud Drive's Trash first, so it can be put back from there; if it cannot be moved, nothing is changed.",
 		}, func(ctx context.Context, in driveWriteIn) (driveWriteOut, error) {
 			return writeDriveFile(ctx, d, in, true)
 		})
@@ -294,7 +297,11 @@ func writeDriveFile(ctx context.Context, d DriveStore, in driveWriteIn, overwrit
 	if err != nil {
 		return driveWriteOut{}, err
 	}
-	return driveWriteOut{Path: w.Path, Size: w.Size, Replaced: w.Replaced}, nil
+	out := driveWriteOut{Path: w.Path, Size: w.Size, Replaced: w.Replaced, TrashedTo: w.TrashedTo}
+	if w.Replaced {
+		out.Note = "the old version is in the Trash"
+	}
+	return out, nil
 }
 
 var errTooLarge = Problem("the content is larger than 10 MB")
@@ -334,4 +341,7 @@ var driveErrors = []plainError{
 	{drive.ErrChanged, "the path changed while in use; try again"},
 	{drive.ErrBadCursor, "invalid cursor; list again from the start"},
 	{drive.ErrNoName, "give part of a name to look for"},
+	{drive.ErrNoTrash, "the old file could not be moved to the Trash, so nothing was changed"},
+	{drive.ErrTaken, "the old file is in the Trash, but something else appeared at that path and the new content was not saved"},
+	{drive.ErrNotPlaced, "the old file is in the Trash, and the new content could not be saved in its place"},
 }

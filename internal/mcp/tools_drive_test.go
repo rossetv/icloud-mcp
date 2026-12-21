@@ -47,7 +47,11 @@ func (f *fakeDrive) Read(_ context.Context, p string) (attach.Result, error) {
 func (f *fakeDrive) Write(_ context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
 	f.calls = append(f.calls, "write")
 	f.path, f.data, f.overwrite = p, data, overwrite
-	return drive.Written{Path: p, Size: len(data), Replaced: overwrite}, f.err
+	w := drive.Written{Path: p, Size: len(data), Replaced: overwrite}
+	if overwrite {
+		w.TrashedTo = ".Trash/" + p
+	}
+	return w, f.err
 }
 
 func (f *fakeDrive) MakeFolder(_ context.Context, p string) (string, error) {
@@ -218,14 +222,15 @@ func TestDriveReplaceOverwritesAndIsAudited(t *testing.T) {
 	f := &fakeDrive{}
 	a, call := driveHandler(t, f)
 	r := call("drive_replace_file", map[string]any{"path": "a.txt", "text": "new"})
-	if r.IsError || !f.overwrite || !strings.Contains(string(r.StructuredContent), `"replaced":true`) {
+	s := string(r.StructuredContent)
+	if r.IsError || !f.overwrite || !strings.Contains(s, `"replaced":true`) || !strings.Contains(s, "the old version is in the Trash") || !strings.Contains(s, `"trashed_to":".Trash/a.txt"`) {
 		t.Fatalf("result %+v overwrite %v", r, f.overwrite)
 	}
 	if e := lastAudit(a); e.Tool != "drive_replace_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" {
 		t.Errorf("audit %+v", e)
 	}
 	for _, tool := range listTools(t, DriveTools(f)) {
-		if tool.Name == "drive_replace_file" && !strings.Contains(tool.Description, "Overwrite") {
+		if tool.Name == "drive_replace_file" && !strings.Contains(tool.Description, "Trash") {
 			t.Errorf("description %q", tool.Description)
 		}
 	}

@@ -62,6 +62,9 @@ var sentinelWords = map[string]map[error]string{
 		drive.ErrChanged:      "the path changed while in use; try again",
 		drive.ErrBadCursor:    "invalid cursor; list again from the start",
 		drive.ErrNoName:       "give part of a name to look for",
+		drive.ErrNoTrash:      "the old file could not be moved to the Trash, so nothing was changed",
+		drive.ErrTaken:        "the old file is in the Trash, but something else appeared at that path and the new content was not saved",
+		drive.ErrNotPlaced:    "the old file is in the Trash, and the new content could not be saved in its place",
 	},
 	"messages": {
 		messages.ErrNoTarget:     "give either a chat or a handle",
