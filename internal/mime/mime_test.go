@@ -400,6 +400,9 @@ func TestToUTF8KeepsUTF8AndRepairsOrConvertsTheRest(t *testing.T) {
 		{"utf-8 label", "UTF-8", []byte("héllo"), 100, "héllo"},
 		{"invalid byte", "utf-8", []byte("a\xffb"), 100, "a\uFFFDb"},
 		{"cut inside a rune", "utf-8", []byte("aé"), 2, "a\uFFFD"},
+		{"invalid run under a utf-8 label", "utf-8", []byte("a\xff\xfe\xfdb"), 100, "a\uFFFD\uFFFD\uFFFDb"},
+		{"surrogate under a utf-8 label", "UTF8", []byte("x\xed\xa0\x80y"), 100, "x\uFFFD\uFFFD\uFFFDy"},
+		{"invalid run with no label collapses", "", []byte("a\xff\xfe\xfdb"), 100, "a\uFFFDb"},
 		{"latin-1", "iso-8859-1", []byte("caf\xe9"), 100, "café"},
 	}
 	for _, c := range cases {
@@ -432,7 +435,14 @@ func TestParseEMLXReuseMatchesParseEMLXAndKeepsNothingFromTheBuffer(t *testing.T
 		t.Fatal(err)
 	}
 	want2, _ := ParseEMLX(strings.NewReader(second), lim)
-	if !reflect.DeepEqual(m1, want1) || !reflect.DeepEqual(m2, want2) {
-		t.Errorf("reused parse differs: %+v / %+v", m1.Text[:10], m2.Text)
+	// A file shorter than its count, after a longer one, must not show the longer one's bytes.
+	short := "400\nSubject: three\r\nContent-Type: text/plain\r\n\r\nthird\r\n"
+	m3, err := ParseEMLXReuse(strings.NewReader(short), lim, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want3, _ := ParseEMLX(strings.NewReader(short), lim)
+	if !reflect.DeepEqual(m1, want1) || !reflect.DeepEqual(m2, want2) || !reflect.DeepEqual(m3, want3) || m3.Text != "third" {
+		t.Errorf("reused parse differs: %+v / %+v / %+v", m1.Text[:10], m2.Text, m3.Text)
 	}
 }

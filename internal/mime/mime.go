@@ -697,13 +697,16 @@ func decodeBase64(body []byte) []byte {
 
 // toUTF8 converts body from the named charset to UTF-8, reading at most max bytes.
 func toUTF8(data []byte, label string, max int) string {
+	// Valid UTF-8 needs no reader and no growing buffer. A named charset keeps the
+	// decoder for invalid bytes, which it repairs one replacement per byte.
 	if l := strings.ToLower(strings.TrimSpace(label)); l == "" || l == "utf-8" || l == "utf8" {
-		// Already UTF-8: no reader, no growing buffer.
-		data = data[:min(len(data), max)]
-		if utf8.Valid(data) {
-			return string(data)
+		d := data[:min(len(data), max)]
+		if utf8.Valid(d) {
+			return string(d)
 		}
-		return string(bytes.ToValidUTF8(data, []byte("\uFFFD")))
+		if l == "" {
+			return string(bytes.ToValidUTF8(d, []byte("\uFFFD")))
+		}
 	}
 	var r io.Reader = bytes.NewReader(data)
 	if label != "" {
