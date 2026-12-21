@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,5 +156,24 @@ func TestLazyStoreRetriesUntilItOpens(t *testing.T) {
 	}
 	if opens != 3 {
 		t.Fatalf("opened %d times, want 3: a store that opened is kept", opens)
+	}
+}
+
+func TestTemporaryFilesGoToTheContainerUnderTheSandbox(t *testing.T) {
+	// Sandbox set-up changes TMPDIR too late for Go to see it, so Go's copy names a folder the sandbox forbids.
+	container := t.TempDir()
+	t.Setenv("TMPDIR", "/var/folders/forbidden")
+	if err := useContainerTemp("/Users/example", container); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.TempDir(); got != filepath.Join(container, "tmp") {
+		t.Errorf("sandboxed: %q", got)
+	}
+	t.Setenv("TMPDIR", "/var/folders/own")
+	if err := useContainerTemp("/Users/example", "/Users/example"); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.TempDir(); got != "/var/folders/own" {
+		t.Errorf("not sandboxed: %q", got)
 	}
 }

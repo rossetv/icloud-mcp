@@ -35,6 +35,15 @@ const (
 	writeSlack = readTimeout + server.CallMargin + 5*time.Second
 )
 
+// useContainerTemp makes os.TempDir the container's own folder. App Sandbox set-up
+// changes TMPDIR too late for Go to see it, and Go's copy names a forbidden folder.
+func useContainerTemp(realHome, dataHome string) error {
+	if dataHome == realHome {
+		return nil
+	}
+	return os.Setenv("TMPDIR", filepath.Join(dataHome, "tmp"))
+}
+
 func serve(ctx context.Context, configPath string, log *slog.Logger) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -51,6 +60,10 @@ func serve(ctx context.Context, configPath string, log *slog.Logger) error {
 	// Under the App Sandbox these are the app's own container.
 	dataHome, err := os.UserHomeDir()
 	if err != nil {
+		return err
+	}
+
+	if err := useContainerTemp(home, dataHome); err != nil {
 		return err
 	}
 
