@@ -573,3 +573,15 @@ func TestMessageFileWalkStopsWithContext(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestAttachmentStoredBesideMessageListsItsFileSize(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 2, subject: "partial", partial: true, raw: mixedHead +
+		"Content-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\r\n--b--\r\n"})
+	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data")
+	f.write(filepath.Join(dir, "Attachments", "2", "2", "a.pdf"), "%PDF-1.4 stand-in")
+	m, err := f.open().Message(context.Background(), 2)
+	if err != nil || len(m.Attachments) != 1 || !m.Attachments[0].Available || m.Attachments[0].Size != len("%PDF-1.4 stand-in") {
+		t.Errorf("attachments = %+v %v", m.Attachments, err)
+	}
+}
