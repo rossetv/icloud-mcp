@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/mcp"
 )
 
 const (
@@ -398,5 +402,63 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	}
 	if !strings.Contains(logs, "tools/call mail_search") || !strings.Contains(logs, "status=200") {
 		t.Errorf("log lacks method and tool:\n%s", logs)
+	}
+}
+
+type nopAudit struct{}
+
+func (nopAudit) Record(audit.Entry) error { return nil }
+
+type blockIn struct {
+	Query string `json:"query"`
+}
+
+type blockOut struct {
+	Done bool `json:"done"`
+}
+
+func TestTimedOutCallReachesClaudeThroughTheFront(t *testing.T) {
+	const timeout = 50 * time.Millisecond
+	block := func(ctx context.Context, _ blockIn) (blockOut, error) {
+		<-ctx.Done()
+		return blockOut{}, ctx.Err()
+	}
+	core, err := mcp.New(mcp.Deps{
+		Version: "test", Audit: nopAudit{}, CallTimeout: timeout, MaxRequestBytes: 1 << 16,
+		Tools: []mcp.Register{func(ts *mcp.Toolset) {
+			mcp.Write(ts, mcp.Tool{Name: "slow_write", Description: "writes slowly"}, block)
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &bytes.Buffer{}
+	o := baseOpts(logs, &clock{time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)})
+	o.CallTimeout, o.MaxResponseBytes = timeout, 1<<16
+	h, err := New(o, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://"+host+"/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow_write","arguments":{"query":"x"}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", "Bearer "+goodToken)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var resp struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("status %d, body %q: %v", w.Code, w.Body, err)
+	}
+	if !resp.Result.IsError || len(resp.Result.Content) == 0 ||
+		!strings.Contains(resp.Result.Content[0].Text, "check whether it was done") {
+		t.Fatalf("result %+v", resp.Result)
 	}
 }
