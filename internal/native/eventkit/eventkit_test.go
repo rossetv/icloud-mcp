@@ -47,8 +47,8 @@ func TestMissingPermissionIsNamedAndNothingElseRuns(t *testing.T) {
 	for _, st := range []string{`{"result":{"events":0,"reminders":2}}`, `{"result":{"events":2,"reminders":4}}`} {
 		f, s := newFake(nil)
 		f.status = st
-		_, calErr := s.Calendars()
-		_, remErr := s.ReminderLists()
+		_, calErr := s.Calendars(t.Context())
+		_, remErr := s.ReminderLists(t.Context())
 		var cal, rem *PermissionError
 		if !errors.As(calErr, &cal) && !errors.As(remErr, &rem) {
 			t.Fatalf("no permission error for %s", st)
@@ -75,10 +75,10 @@ func TestRequestAccessNamesTheDeniedPermission(t *testing.T) {
 
 func TestBridgeErrorsAndGarbageBecomeShortErrors(t *testing.T) {
 	_, s := newFake(map[string]string{"calendars": `{"error":"event not found"}`, "reminderLists": `not json`})
-	if _, err := s.Calendars(); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Calendars(t.Context()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := s.ReminderLists(); err == nil {
+	if _, err := s.ReminderLists(t.Context()); err == nil {
 		t.Error("garbage reply was accepted")
 	}
 }
@@ -150,7 +150,7 @@ func TestCreateEventRefusesBadInputWithoutCallingTheBridge(t *testing.T) {
 		"count + until": {Title: "x", Start: day(3, 1, 9), Recurrence: &Recurrence{Frequency: "daily", Count: 2, Until: &time.Time{}}},
 	}
 	for name, in := range bad {
-		if _, err := s.CreateEvent(in); err == nil {
+		if _, err := s.CreateEvent(t.Context(), in); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -162,7 +162,7 @@ func TestCreateEventRefusesBadInputWithoutCallingTheBridge(t *testing.T) {
 func TestCreateEventSendsRecurrenceAlarmsAndAllDayDates(t *testing.T) {
 	f, s := newFake(map[string]string{"createEvent": `{"result":{"id":"n","title":"Trip"}}`})
 	until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	_, err := s.CreateEvent(EventInput{Title: "Trip", Start: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), AllDay: true,
+	_, err := s.CreateEvent(t.Context(), EventInput{Title: "Trip", Start: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), AllDay: true,
 		Recurrence: &Recurrence{Frequency: "Monthly", Until: &until}, Alarms: []int{15, 60}})
 	if err != nil {
 		t.Fatal(err)
@@ -182,17 +182,17 @@ func TestCreateEventSendsRecurrenceAlarmsAndAllDayDates(t *testing.T) {
 
 func TestUpdateEventSendsOnlyWhatChangedAndRefusesEmptyPatches(t *testing.T) {
 	f, s := newFake(map[string]string{"updateEvent": `{"result":{"id":"e"}}`})
-	if _, err := s.UpdateEvent("e", nil, EventPatch{}, ThisEvent); err == nil {
+	if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{}, ThisEvent); err == nil {
 		t.Error("empty patch accepted")
 	}
-	if _, err := s.UpdateEvent("e", nil, EventPatch{Title: ptr(" ")}, ThisEvent); err == nil {
+	if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr(" ")}, ThisEvent); err == nil {
 		t.Error("blank title accepted")
 	}
-	if _, err := s.UpdateEvent("e", nil, EventPatch{Title: ptr("x")}, Span("forever")); err == nil {
+	if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, Span("forever")); err == nil {
 		t.Error("bad span accepted")
 	}
 	occ := day(3, 8, 9)
-	if _, err := s.UpdateEvent("e", &occ, EventPatch{Location: ptr("")}, FutureEvents); err != nil {
+	if _, err := s.UpdateEvent(t.Context(), "e", &occ, EventPatch{Location: ptr("")}, FutureEvents); err != nil {
 		t.Fatal(err)
 	}
 	a := f.args["updateEvent"]
@@ -206,11 +206,11 @@ func TestUpdateEventSendsOnlyWhatChangedAndRefusesEmptyPatches(t *testing.T) {
 
 func TestDeleteEventReturnsWhatWasDeleted(t *testing.T) {
 	_, s := newFake(map[string]string{"deleteEvent": `{"result":{"id":"e","title":"Old","start":"2026-03-01T09:00:00Z","end":"2026-03-01T10:00:00Z"}}`})
-	e, err := s.DeleteEvent("e", nil, ThisEvent)
+	e, err := s.DeleteEvent(t.Context(), "e", nil, ThisEvent)
 	if err != nil || e.Title != "Old" {
 		t.Fatalf("%+v %v", e, err)
 	}
-	if _, err := s.DeleteEvent("", nil, ThisEvent); err == nil {
+	if _, err := s.DeleteEvent(t.Context(), "", nil, ThisEvent); err == nil {
 		t.Error("empty id accepted")
 	}
 }
@@ -261,32 +261,32 @@ func TestRemindersFilterSortAndLimit(t *testing.T) {
 
 func TestReminderInputIsChecked(t *testing.T) {
 	f, s := newFake(map[string]string{"createReminder": `{"result":{"id":"r"}}`, "updateReminder": `{"result":{"id":"r"}}`})
-	if _, err := s.CreateReminder(ReminderInput{Title: ""}); err == nil {
+	if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: ""}); err == nil {
 		t.Error("empty title accepted")
 	}
-	if _, err := s.CreateReminder(ReminderInput{Title: "x", Priority: 10}); err == nil {
+	if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", Priority: 10}); err == nil {
 		t.Error("priority 10 accepted")
 	}
-	if _, err := s.UpdateReminder("r", ReminderPatch{}); err == nil {
+	if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{}); err == nil {
 		t.Error("empty patch accepted")
 	}
 	if len(f.ops) != 0 {
 		t.Errorf("bridge ran %v", f.ops)
 	}
 	due := time.Date(2026, 3, 5, 0, 0, 0, 0, time.Local)
-	if _, err := s.CreateReminder(ReminderInput{Title: "x", Due: &due, DueAllDay: true}); err != nil {
+	if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", Due: &due, DueAllDay: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.args["createReminder"]["due"]; got != "2026-03-05" {
 		t.Errorf("due = %v", got)
 	}
-	if _, err := s.CompleteReminder("r", false); err != nil {
+	if _, err := s.CompleteReminder(t.Context(), "r", false); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := f.args["updateReminder"]["completed"]; !ok || got != false {
 		t.Errorf("completing to false was not sent: %v", f.args["updateReminder"])
 	}
-	if _, err := s.UpdateReminder("r", ReminderPatch{ClearDue: true}); err != nil {
+	if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{ClearDue: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := f.args["updateReminder"]["due"]; !ok || got != "" {
@@ -314,7 +314,7 @@ func TestLiveListsCalendars(t *testing.T) {
 	if os.Getenv("ICLOUD_MCP_LIVE") != "1" {
 		t.Skip("set ICLOUD_MCP_LIVE=1 to read the real calendar list")
 	}
-	cs, err := New().Calendars()
+	cs, err := New().Calendars(t.Context())
 	var pe *PermissionError
 	if errors.As(err, &pe) {
 		t.Skipf("grant %s access first", pe.MissingPermission())
@@ -333,8 +333,43 @@ func TestBridgeConditionsAreSentinels(t *testing.T) {
 		"unknown calendar":      ErrNoCalendar,
 	} {
 		_, s := newFake(map[string]string{"calendars": `{"error":"` + msg + `"}`})
-		if _, err := s.Calendars(); !errors.Is(err, want) {
+		if _, err := s.Calendars(t.Context()); !errors.Is(err, want) {
 			t.Errorf("%q: err = %v", msg, err)
+		}
+	}
+}
+
+func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	s := &Store{invoke: func(raw string) string {
+		if strings.Contains(raw, `"status"`) {
+			return allowed
+		}
+		<-release
+		return `{"result":null}`
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := day(3, 1, 9)
+	ops := map[string]func() error{
+		"calendars":    func() error { _, err := s.Calendars(ctx); return err },
+		"event":        func() error { _, err := s.Event(ctx, "e", nil); return err },
+		"create event": func() error { _, err := s.CreateEvent(ctx, EventInput{Title: "x", Start: start}); return err },
+		"update event": func() error {
+			_, err := s.UpdateEvent(ctx, "e", nil, EventPatch{Title: ptr("y")}, ThisEvent)
+			return err
+		},
+		"delete event":   func() error { _, err := s.DeleteEvent(ctx, "e", nil, ThisEvent); return err },
+		"reminder lists": func() error { _, err := s.ReminderLists(ctx); return err },
+		"create rem":     func() error { _, err := s.CreateReminder(ctx, ReminderInput{Title: "x"}); return err },
+		"update rem":     func() error { _, err := s.UpdateReminder(ctx, "r", ReminderPatch{Title: ptr("y")}); return err },
+		"complete rem":   func() error { _, err := s.CompleteReminder(ctx, "r", true); return err },
+		"delete rem":     func() error { _, err := s.DeleteReminder(ctx, "r"); return err },
+	}
+	for name, op := range ops {
+		if err := op(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

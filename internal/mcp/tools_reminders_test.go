@@ -25,7 +25,7 @@ type fakeReminders struct {
 	returned  eventkit.Reminder
 }
 
-func (f *fakeReminders) ReminderLists() ([]eventkit.ReminderList, error) {
+func (f *fakeReminders) ReminderLists(_ context.Context) ([]eventkit.ReminderList, error) {
 	return []eventkit.ReminderList{{ID: "l1", Title: "Errands"}}, f.err
 }
 
@@ -34,22 +34,22 @@ func (f *fakeReminders) Reminders(_ context.Context, _ []string, text string, do
 	return f.found, f.err
 }
 
-func (f *fakeReminders) CreateReminder(in eventkit.ReminderInput) (eventkit.Reminder, error) {
+func (f *fakeReminders) CreateReminder(_ context.Context, in eventkit.ReminderInput) (eventkit.Reminder, error) {
 	f.gotCreate = in
 	return f.returned, f.err
 }
 
-func (f *fakeReminders) UpdateReminder(id string, p eventkit.ReminderPatch) (eventkit.Reminder, error) {
+func (f *fakeReminders) UpdateReminder(_ context.Context, id string, p eventkit.ReminderPatch) (eventkit.Reminder, error) {
 	f.gotID, f.gotPatch = id, p
 	return f.returned, f.err
 }
 
-func (f *fakeReminders) CompleteReminder(id string, done bool) (eventkit.Reminder, error) {
+func (f *fakeReminders) CompleteReminder(_ context.Context, id string, done bool) (eventkit.Reminder, error) {
 	f.gotID, f.gotFlag = id, &done
 	return f.returned, f.err
 }
 
-func (f *fakeReminders) DeleteReminder(id string) (eventkit.Reminder, error) {
+func (f *fakeReminders) DeleteReminder(_ context.Context, id string) (eventkit.Reminder, error) {
 	f.gotID = id
 	return f.returned, f.err
 }

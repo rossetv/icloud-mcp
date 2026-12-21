@@ -66,18 +66,18 @@ type reminderArgs struct {
 	Completed *bool   `json:"completed,omitempty"`
 }
 
-func (s *Store) oneReminder(op string, args any) (Reminder, error) {
+func (s *Store) oneReminder(ctx context.Context, op string, args any) (Reminder, error) {
 	var w wireReminder
-	if err := s.do(context.Background(), permReminders, op, args, &w); err != nil {
+	if err := s.do(ctx, permReminders, op, args, &w); err != nil {
 		return Reminder{}, err
 	}
 	return w.reminder()
 }
 
 // ReminderLists lists the reminder lists.
-func (s *Store) ReminderLists() ([]ReminderList, error) {
+func (s *Store) ReminderLists(ctx context.Context) ([]ReminderList, error) {
 	var ls []ReminderList
-	if err := s.do(context.Background(), permReminders, "reminderLists", nil, &ls); err != nil {
+	if err := s.do(ctx, permReminders, "reminderLists", nil, &ls); err != nil {
 		return nil, err
 	}
 	return ls, nil
@@ -144,7 +144,7 @@ func checkPriority(p int) error {
 }
 
 // CreateReminder adds a reminder.
-func (s *Store) CreateReminder(in ReminderInput) (Reminder, error) {
+func (s *Store) CreateReminder(ctx context.Context, in ReminderInput) (Reminder, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return Reminder{}, errField("title")
 	}
@@ -161,7 +161,7 @@ func (s *Store) CreateReminder(in ReminderInput) (Reminder, error) {
 	if in.URL != "" {
 		a.URL = &in.URL
 	}
-	return s.oneReminder("createReminder", a)
+	return s.oneReminder(ctx, "createReminder", a)
 }
 
 // ReminderPatch changes a reminder; nil fields stay, and an empty string clears
@@ -177,7 +177,7 @@ type ReminderPatch struct {
 }
 
 // UpdateReminder changes a reminder.
-func (s *Store) UpdateReminder(id string, p ReminderPatch) (Reminder, error) {
+func (s *Store) UpdateReminder(ctx context.Context, id string, p ReminderPatch) (Reminder, error) {
 	if id == "" {
 		return Reminder{}, errField("reminder id")
 	}
@@ -199,21 +199,21 @@ func (s *Store) UpdateReminder(id string, p ReminderPatch) (Reminder, error) {
 	if a == (reminderArgs{ID: id}) {
 		return Reminder{}, Invalid("nothing to change")
 	}
-	return s.oneReminder("updateReminder", a)
+	return s.oneReminder(ctx, "updateReminder", a)
 }
 
 // CompleteReminder marks a reminder done, or not done.
-func (s *Store) CompleteReminder(id string, done bool) (Reminder, error) {
+func (s *Store) CompleteReminder(ctx context.Context, id string, done bool) (Reminder, error) {
 	if id == "" {
 		return Reminder{}, errField("reminder id")
 	}
-	return s.oneReminder("updateReminder", reminderArgs{ID: id, Completed: &done})
+	return s.oneReminder(ctx, "updateReminder", reminderArgs{ID: id, Completed: &done})
 }
 
 // DeleteReminder removes a reminder and returns what was removed.
-func (s *Store) DeleteReminder(id string) (Reminder, error) {
+func (s *Store) DeleteReminder(ctx context.Context, id string) (Reminder, error) {
 	if id == "" {
 		return Reminder{}, errField("reminder id")
 	}
-	return s.oneReminder("deleteReminder", reminderArgs{ID: id})
+	return s.oneReminder(ctx, "deleteReminder", reminderArgs{ID: id})
 }

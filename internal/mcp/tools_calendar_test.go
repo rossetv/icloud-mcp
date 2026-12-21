@@ -27,7 +27,7 @@ type fakeCalendar struct {
 	returnedEv eventkit.Event
 }
 
-func (f *fakeCalendar) Calendars() ([]eventkit.Calendar, error) {
+func (f *fakeCalendar) Calendars(_ context.Context) ([]eventkit.Calendar, error) {
 	return []eventkit.Calendar{{ID: "cal1", Title: "Home"}}, f.err
 }
 
@@ -36,22 +36,22 @@ func (f *fakeCalendar) Events(_ context.Context, from, to time.Time, _ []string,
 	return f.events, f.err
 }
 
-func (f *fakeCalendar) Event(id string, occ *time.Time) (eventkit.Event, error) {
+func (f *fakeCalendar) Event(_ context.Context, id string, occ *time.Time) (eventkit.Event, error) {
 	f.gotID, f.gotOcc = id, occ
 	return f.returnedEv, f.err
 }
 
-func (f *fakeCalendar) CreateEvent(in eventkit.EventInput) (eventkit.Event, error) {
+func (f *fakeCalendar) CreateEvent(_ context.Context, in eventkit.EventInput) (eventkit.Event, error) {
 	f.gotCreate = in
 	return f.returnedEv, f.err
 }
 
-func (f *fakeCalendar) UpdateEvent(id string, occ *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error) {
+func (f *fakeCalendar) UpdateEvent(_ context.Context, id string, occ *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error) {
 	f.gotID, f.gotOcc, f.gotPatch, f.gotSpan = id, occ, p, span
 	return f.returnedEv, f.err
 }
 
-func (f *fakeCalendar) DeleteEvent(id string, occ *time.Time, span eventkit.Span) (eventkit.Event, error) {
+func (f *fakeCalendar) DeleteEvent(_ context.Context, id string, occ *time.Time, span eventkit.Span) (eventkit.Event, error) {
 	f.gotID, f.gotOcc, f.gotSpan = id, occ, span
 	return f.returnedEv, f.err
 }

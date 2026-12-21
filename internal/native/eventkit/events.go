@@ -193,18 +193,18 @@ func (s *Store) events(ctx context.Context, op string, args any) ([]Event, error
 	return out, nil
 }
 
-func (s *Store) oneEvent(op string, args any) (Event, error) {
+func (s *Store) oneEvent(ctx context.Context, op string, args any) (Event, error) {
 	var w wireEvent
-	if err := s.do(context.Background(), permCalendars, op, args, &w); err != nil {
+	if err := s.do(ctx, permCalendars, op, args, &w); err != nil {
 		return Event{}, err
 	}
 	return w.event()
 }
 
 // Calendars lists the event calendars.
-func (s *Store) Calendars() ([]Calendar, error) {
+func (s *Store) Calendars(ctx context.Context) ([]Calendar, error) {
 	var cs []Calendar
-	if err := s.do(context.Background(), permCalendars, "calendars", nil, &cs); err != nil {
+	if err := s.do(ctx, permCalendars, "calendars", nil, &cs); err != nil {
 		return nil, err
 	}
 	return cs, nil
@@ -240,11 +240,11 @@ func (s *Store) Events(ctx context.Context, from, to time.Time, calendarIDs []st
 }
 
 // Event reads one event; occurrence picks one occurrence of a repeating event.
-func (s *Store) Event(id string, occurrence *time.Time) (Event, error) {
+func (s *Store) Event(ctx context.Context, id string, occurrence *time.Time) (Event, error) {
 	if id == "" {
 		return Event{}, errField("event id")
 	}
-	return s.oneEvent("event", eventArgs{ID: id, Occurrence: occurrenceArg(occurrence)})
+	return s.oneEvent(ctx, "event", eventArgs{ID: id, Occurrence: occurrenceArg(occurrence)})
 }
 
 // EventInput describes a new event. A zero End means one hour, or the start day
@@ -263,7 +263,7 @@ type EventInput struct {
 }
 
 // CreateEvent adds an event, in the default calendar when CalendarID is empty.
-func (s *Store) CreateEvent(in EventInput) (Event, error) {
+func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return Event{}, errField("title")
 	}
@@ -300,7 +300,7 @@ func (s *Store) CreateEvent(in EventInput) (Event, error) {
 	if len(in.Alarms) > 0 {
 		a.Alarms = &in.Alarms
 	}
-	return s.oneEvent("createEvent", a)
+	return s.oneEvent(ctx, "createEvent", a)
 }
 
 // EventPatch changes an event; nil fields stay as they are, and an empty string
@@ -320,7 +320,7 @@ type EventPatch struct {
 
 // UpdateEvent changes an event, or one occurrence of a repeating one; span says
 // whether later occurrences follow.
-func (s *Store) UpdateEvent(id string, occurrenceStart *time.Time, p EventPatch, span Span) (Event, error) {
+func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *time.Time, p EventPatch, span Span) (Event, error) {
 	if id == "" {
 		return Event{}, errField("event id")
 	}
@@ -352,17 +352,17 @@ func (s *Store) UpdateEvent(id string, occurrenceStart *time.Time, p EventPatch,
 	if b == (eventArgs{}) {
 		return Event{}, Invalid("nothing to change")
 	}
-	return s.oneEvent("updateEvent", a)
+	return s.oneEvent(ctx, "updateEvent", a)
 }
 
 // DeleteEvent removes an event, or one occurrence and optionally later ones, and
 // returns what was removed.
-func (s *Store) DeleteEvent(id string, occurrenceStart *time.Time, span Span) (Event, error) {
+func (s *Store) DeleteEvent(ctx context.Context, id string, occurrenceStart *time.Time, span Span) (Event, error) {
 	if id == "" {
 		return Event{}, errField("event id")
 	}
 	if _, err := ParseSpan(string(span)); err != nil {
 		return Event{}, fmt.Errorf("%w", err)
 	}
-	return s.oneEvent("deleteEvent", eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span})
+	return s.oneEvent(ctx, "deleteEvent", eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span})
 }
