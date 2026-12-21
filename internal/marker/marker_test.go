@@ -1,0 +1,66 @@
+package marker
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestPositionSurvivesReopen(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "markers")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Get("mail"); ok || err != nil {
+		t.Fatalf("unset: %v %v", ok, err)
+	}
+	want := Position{Time: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC), ID: 42}
+	if err := s.Set("mail", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("mail", Position{Time: want.Time, ID: 43}); err != nil {
+		t.Fatal(err)
+	}
+	s2, _ := Open(dir)
+	got, ok, err := s2.Get("mail")
+	if err != nil || !ok || got.ID != 43 || !got.Time.Equal(want.Time) {
+		t.Fatalf("got %v %v %v", got, ok, err)
+	}
+	fi, _ := os.Stat(dir)
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", fi.Mode())
+	}
+	es, _ := os.ReadDir(dir)
+	if len(es) != 1 {
+		t.Fatalf("leftover files: %v", es)
+	}
+	info, _ := es[0].Info()
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v", info.Mode())
+	}
+}
+
+func TestInvalidNamesAreRefused(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	for _, n := range []string{"", "../x", "a/b", "Mail", "a.b", "a_b"} {
+		if err := s.Set(n, Position{}); err == nil {
+			t.Errorf("Set(%q) accepted", n)
+		}
+		if _, _, err := s.Get(n); err == nil {
+			t.Errorf("Get(%q) accepted", n)
+		}
+	}
+}
+
+func TestCorruptFileIsAnErrorNotAReset(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := Open(dir)
+	if err := os.WriteFile(filepath.Join(dir, "mail.json"), []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Get("mail"); err == nil {
+		t.Fatal("corrupt file read as ok")
+	}
+}
