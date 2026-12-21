@@ -13,14 +13,17 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
@@ -33,6 +36,7 @@ const (
 	defaultLimit = 100
 	maxLimit     = 500
 	sfDataless   = 0x40000000
+	staleTemp    = 10 * time.Minute
 )
 
 // The conditions the tools report to Claude in plain words.
@@ -43,13 +47,17 @@ var (
 	ErrExists    = errors.New("already exists; set overwrite to replace it")
 	ErrIsFolder  = errors.New("that is a folder")
 	ErrNotFolder = errors.New("the parent is not a folder")
-	ErrTooBig    = errors.New("file is larger than 30 MB")
-	ErrRoot      = errors.New("that is a top-level folder and cannot be changed")
-	ErrCross     = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
-	ErrDownload  = errors.New("still downloading from iCloud; try again shortly")
-	ErrNotFile   = errors.New("not a regular file")
-	ErrChanged   = errors.New("the path changed while in use; try again")
-	ErrBadCursor = errors.New("bad cursor")
+	// ErrNotAFolder means a folder was asked for and a file was given.
+	ErrNotAFolder = errors.New("that is not a folder")
+	// ErrIntoItself means a folder was asked to move inside itself.
+	ErrIntoItself = errors.New("a folder can't be moved into itself")
+	ErrTooBig     = errors.New("file is larger than 30 MB")
+	ErrRoot       = errors.New("that is a top-level folder and cannot be changed")
+	ErrCross      = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
+	ErrDownload   = errors.New("still downloading from iCloud; try again shortly")
+	ErrNotFile    = errors.New("not a regular file")
+	ErrChanged    = errors.New("the path changed while in use; try again")
+	ErrBadCursor  = errors.New("bad cursor")
 	// ErrNoTrash means the old file could not be moved to the Trash, so a replacement changed nothing.
 	ErrNoTrash = errors.New("the old file could not be moved to the Trash, so nothing was changed")
 	// ErrTaken means the old file is in the Trash but something else took its place, so the new content was not saved.
@@ -73,31 +81,59 @@ func (*PermissionError) MissingPermission() string { return "Full Disk Access" }
 
 // Drive is the fenced view of iCloud Drive.
 type Drive struct {
-	roots map[string]*os.Root // "" is iCloud Drive; "Desktop" and "Documents" when synced
+	home, base string
+	main       *os.Root // iCloud Drive itself
+
+	mu     sync.Mutex
+	synced map[string]*os.Root // "Desktop" and "Documents", once found linked to the home folders
+
+	// downloads bounds reads waiting on iCloud; a timed-out read keeps its slot until it ends.
+	downloads chan struct{}
+
 	trash func(string) (string, error)
 	// rename is renameExclusive, replaced in tests.
 	rename func(r *os.Root, from, to string) error
 }
 
 // New opens iCloud Drive under home. Desktop and Documents are separate roots
-// only when iCloud Drive's entries of those names link exactly to the home folders.
+// only when iCloud Drive's entries of those names link exactly to the home folders;
+// that is looked at on each call until found, so turning the sync on needs no restart.
 func New(home string) (*Drive, error) {
 	base := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
 	drive, err := os.OpenRoot(base)
 	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, &PermissionError{}
+		}
 		return nil, fmt.Errorf("iCloud Drive not available: %w", err)
 	}
-	d := &Drive{roots: map[string]*os.Root{"": drive}, trash: files.Trash, rename: renameExclusive}
-	for _, name := range []string{"Desktop", "Documents"} {
-		want := filepath.Join(home, name)
-		if dest, err := os.Readlink(filepath.Join(base, name)); err != nil || dest != want {
-			continue
-		}
-		if r, err := os.OpenRoot(want); err == nil {
-			d.roots[name] = r
-		}
+	return &Drive{
+		home: home, base: base, main: drive, synced: map[string]*os.Root{},
+		downloads: make(chan struct{}, 4), trash: files.Trash, rename: renameExclusive,
+	}, nil
+}
+
+// syncedRoot returns the home folder iCloud Drive links name to, or nil when it does not.
+// The error is a permission one when macOS refuses the folder.
+func (d *Drive) syncedRoot(name string) (*os.Root, error) {
+	if name != "Desktop" && name != "Documents" {
+		return nil, nil
 	}
-	return d, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r, ok := d.synced[name]; ok {
+		return r, nil
+	}
+	want := filepath.Join(d.home, name)
+	if dest, err := os.Readlink(filepath.Join(d.base, name)); err != nil || dest != want {
+		return nil, nil
+	}
+	r, err := os.OpenRoot(want)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	d.synced[name] = r
+	return r, nil
 }
 
 // Entry describes one file or folder.
@@ -155,7 +191,7 @@ func (t target) show(rel string) string {
 // resolve fences p. With allowEmpty, "" means iCloud Drive itself.
 func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 	if p == "" && allowEmpty {
-		return target{root: d.roots[""], rel: "."}, nil
+		return target{root: d.main, rel: "."}, nil
 	}
 	if p == "" || len(p) > maxPathBytes || strings.ContainsRune(p, 0) || strings.HasPrefix(p, "/") {
 		return target{}, ErrBadPath
@@ -173,8 +209,12 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 	if len(parts) == 0 {
 		return target{}, ErrBadPath
 	}
-	t := target{root: d.roots[""]}
-	if r, ok := d.roots[parts[0]]; ok {
+	t := target{root: d.main}
+	r, err := d.syncedRoot(parts[0])
+	if err != nil {
+		return target{}, err
+	}
+	if r != nil {
 		t = target{root: r, prefix: parts[0]}
 		parts = parts[1:]
 	}
@@ -188,7 +228,7 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 			break
 		}
 		if err != nil {
-			return target{}, err
+			return target{}, mapErr(err)
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
 			return target{}, ErrLinks
@@ -231,7 +271,10 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	defer func() { _ = dir.Close() }()
 	ents, err := dir.ReadDir(-1)
 	if err != nil {
-		return Page{}, ErrNotFolder
+		if errors.Is(err, fs.ErrPermission) {
+			return Page{}, mapErr(err)
+		}
+		return Page{}, ErrNotAFolder
 	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	limit = clamp(limit)
@@ -243,8 +286,11 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 		}
 		rel, ct := path.Join(t.rel, de.Name()), t
 		if de.Type()&fs.ModeSymlink != 0 {
-			r, ok := d.roots[de.Name()]
-			if !ok || t.prefix != "" || t.rel != "." {
+			if t.prefix != "" || t.rel != "." {
+				continue
+			}
+			r, _ := d.syncedRoot(de.Name())
+			if r == nil {
 				continue
 			}
 			rel, ct = ".", target{root: r, prefix: de.Name()}
@@ -275,7 +321,8 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 
 // Search finds names containing nameContains (case-insensitive) below under ("" is everything).
 func (d *Drive) Search(ctx context.Context, nameContains, under string, limit int) (Found, error) {
-	needle := strings.ToLower(nameContains)
+	fold := func(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+	needle := fold(nameContains)
 	if needle == "" {
 		return Found{}, ErrNoName
 	}
@@ -283,18 +330,21 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 	if err != nil {
 		return Found{}, err
 	}
+	var out Found
 	starts := []target{t}
 	if under == "" {
 		for _, n := range []string{"Desktop", "Documents"} {
-			if r, ok := d.roots[n]; ok {
+			r, err := d.syncedRoot(n)
+			if err != nil {
+				out.Partial = true
+			} else if r != nil {
 				starts = append(starts, target{root: r, prefix: n, rel: "."})
 			}
 		}
 	}
 	limit = clamp(limit)
-	var out Found
 	visited := 0
-	for _, st := range starts {
+	for k, st := range starts {
 		stop := errors.New("stop")
 		err := fs.WalkDir(st.root.FS(), st.rel, func(rel string, de fs.DirEntry, err error) error {
 			if cerr := ctx.Err(); cerr != nil {
@@ -302,6 +352,11 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 				return stop
 			}
 			if err != nil {
+				// A folder that cannot be read is skipped; the one the search starts in is the answer.
+				if rel == st.rel && k == 0 {
+					return mapErr(err)
+				}
+				out.Partial = true
 				return nil
 			}
 			if de.Type()&fs.ModeSymlink != 0 {
@@ -311,7 +366,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 				out.Partial = true
 				return stop
 			}
-			if rel != "." && strings.Contains(strings.ToLower(de.Name()), needle) {
+			if rel != "." && strings.Contains(fold(de.Name()), needle) {
 				if len(out.Entries) == limit {
 					out.Partial = true
 					return stop
@@ -323,7 +378,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 			return nil
 		})
 		if err != nil && !errors.Is(err, stop) {
-			return out, err
+			return Found{}, err
 		}
 		if out.Partial {
 			break
@@ -385,8 +440,13 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 		b   []byte
 		err error
 	}
+	select {
+	case d.downloads <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ErrDownload
+	}
 	ch := make(chan res, 1)
-	go func() { b, err := load(); ch <- res{b, err} }()
+	go func() { defer func() { <-d.downloads }(); b, err := load(); ch <- res{b, err} }()
 	select {
 	case r := <-ch:
 		return r.b, r.err
@@ -432,6 +492,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 			mode = fi.Mode().Perm()
 		}
 	}
+	removeStaleTemps(t.root, dir)
 	var f *os.File
 	var tmp string
 	for i := 0; ; i++ {
@@ -480,6 +541,27 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		return Written{}, fmt.Errorf("%w: %w", ErrNotPlaced, err)
 	}
 	return Written{Path: t.show(t.rel), Size: len(data), Replaced: true, TrashedTo: trashedTo}, nil
+}
+
+var tempName = regexp.MustCompile(`^\.icloud-mcp-\d+-\d+(-ready)?\.tmp$`)
+
+// removeStaleTemps deletes what an interrupted write left in dir: regular files of the temporary
+// name that are over ten minutes old. Links and folders are never touched.
+func removeStaleTemps(r *os.Root, dir string) {
+	f, err := r.Open(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	ents, _ := f.ReadDir(-1)
+	for _, de := range ents {
+		if !de.Type().IsRegular() || !tempName.MatchString(de.Name()) {
+			continue
+		}
+		if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > staleTemp {
+			_ = r.Remove(path.Join(dir, de.Name()))
+		}
+	}
 }
 
 // renameExclusive renames from to to inside r and fails if anything is at to, in one step. There is
@@ -537,6 +619,9 @@ func (d *Drive) Move(ctx context.Context, from, to string) (Written, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return Written{}, err
+	}
+	if s, t := strings.ToLower(src.rel)+"/", strings.ToLower(dst.rel)+"/"; len(t) > len(s) && strings.HasPrefix(t, s) {
+		return Written{}, ErrIntoItself
 	}
 	sfi, err := src.root.Lstat(src.rel)
 	if err != nil {

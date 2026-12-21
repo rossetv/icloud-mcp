@@ -515,7 +515,7 @@ func TestTrashRefusesAFolderSwappedForALink(t *testing.T) {
 	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
 	// Built by hand: the swap happens after resolve has checked the path.
 	want, _ := os.Lstat(filepath.Join(outside, "f.txt"))
-	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "out/f.txt"}, want); err == nil {
+	if _, err := e.d.trashFenced(target{root: e.d.main, rel: "out/f.txt"}, want); err == nil {
 		t.Error("trashed a file outside the root")
 	}
 	if len(e.trashed) != 0 {
@@ -528,7 +528,7 @@ func TestTrashFollowsALinkThatStaysInsideTheRoot(t *testing.T) {
 	write(t, filepath.Join(e.base, "b", "f.txt"), "x")
 	_ = os.Symlink("b", filepath.Join(e.base, "in"))
 	want, _ := os.Lstat(filepath.Join(e.base, "b", "f.txt"))
-	if _, err := e.d.trashFenced(target{root: e.d.roots[""], rel: "in/f.txt"}, want); err != nil {
+	if _, err := e.d.trashFenced(target{root: e.d.main, rel: "in/f.txt"}, want); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.trashed) != 1 || filepath.Base(e.trashed[0]) != "f.txt" {
@@ -555,5 +555,149 @@ func TestCancelledContext(t *testing.T) {
 	<-c.Done()
 	if _, err := e.d.Write(c, "a", nil, false); err == nil {
 		t.Fatal("wrote after cancel")
+	}
+}
+
+func isPermission(err error) bool {
+	var p interface{ MissingPermission() string }
+	return errors.As(err, &p) && p.MissingPermission() == "Full Disk Access"
+}
+
+func denied(t *testing.T, p string) {
+	t.Helper()
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
+}
+
+func TestListingAFileSaysItIsNotAFolder(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "f.txt"), "x")
+	if _, err := e.d.List(ctx, "f.txt", 0, ""); !errors.Is(err, ErrNotAFolder) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAFolderCannotMoveIntoItself(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a", "b", "f.txt"), "x")
+	for _, to := range []string{"a/b/a", "A/c"} {
+		if _, err := e.d.Move(ctx, "a", to); !errors.Is(err, ErrIntoItself) {
+			t.Errorf("%s: got %v", to, err)
+		}
+	}
+}
+
+func TestDeniedFoldersNameThePermission(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "locked", "f.txt"), "x")
+	denied(t, filepath.Join(e.base, "locked"))
+	if _, err := e.d.Read(ctx, "locked/f.txt"); !isPermission(err) {
+		t.Errorf("read: %v", err)
+	}
+	if _, err := e.d.List(ctx, "locked", 0, ""); !isPermission(err) {
+		t.Errorf("list: %v", err)
+	}
+	if _, err := e.d.Search(ctx, "f", "locked", 0); !isPermission(err) {
+		t.Errorf("search: %v", err)
+	}
+}
+
+func TestSearchMarksPartialWhenASubfolderCannotBeRead(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "ok", "match.txt"), "x")
+	write(t, filepath.Join(e.base, "locked", "match2.txt"), "x")
+	denied(t, filepath.Join(e.base, "locked"))
+	f, err := e.d.Search(ctx, "match", "", 0)
+	if err != nil || !f.Partial || len(f.Entries) != 1 {
+		t.Fatalf("%v %+v", err, f)
+	}
+}
+
+func TestNewNamesTheMissingPermission(t *testing.T) {
+	home := t.TempDir()
+	lib := filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	denied(t, filepath.Join(home, "Library", "Mobile Documents"))
+	if _, err := New(home); !isPermission(err) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDesktopSyncTurnedOnAfterStartIsNoticed(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.home, "Desktop", "n.txt"), "hi")
+	if err := os.Symlink(filepath.Join(e.home, "Desktop"), filepath.Join(e.base, "Desktop")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.d.Read(ctx, "Desktop/n.txt"); err != nil || r.Text != "hi" {
+		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+func TestDeniedDesktopNamesThePermission(t *testing.T) {
+	e := newEnv(t, true)
+	denied(t, filepath.Join(e.home, "Desktop"))
+	if _, err := e.d.Read(ctx, "Desktop/n.txt"); !isPermission(err) {
+		t.Fatalf("got %v", err)
+	}
+	// The rest of the drive is still listed.
+	if _, err := e.d.List(ctx, "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSearchFindsANameInAnotherUnicodeForm(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "Cafe\u0301.txt"), "x") // decomposed
+	f, err := e.d.Search(ctx, "caf\u00e9", "", 0)          // composed
+	if err != nil || len(f.Entries) != 1 {
+		t.Fatalf("%v %+v", err, f)
+	}
+}
+
+func TestWriteRemovesOnlyOldLeftoverTempFiles(t *testing.T) {
+	e := newEnv(t, false)
+	old := time.Now().Add(-time.Hour)
+	mk := func(name string, mod time.Time) string {
+		p := filepath.Join(e.base, name)
+		write(t, p, "x")
+		_ = os.Chtimes(p, mod, mod)
+		return p
+	}
+	stale := mk(".icloud-mcp-1-0.tmp", old)
+	staleReady := mk(".icloud-mcp-1-0-ready.tmp", old)
+	fresh := mk(".icloud-mcp-2-0.tmp", time.Now())
+	other := mk(".icloud-mcp-x.tmp", old)
+	target := filepath.Join(t.TempDir(), "keep")
+	write(t, target, "x")
+	link := filepath.Join(e.base, ".icloud-mcp-3-0.tmp")
+	_ = os.Symlink(target, link)
+	if _, err := e.d.Write(ctx, "new.txt", []byte("y"), false); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{stale: false, staleReady: false, fresh: true, other: true, target: true} {
+		if _, err := os.Lstat(p); (err == nil) != want {
+			t.Errorf("%s: exists=%v want %v", filepath.Base(p), err == nil, want)
+		}
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Error("link removed")
+	}
+}
+
+func TestCloudReadsWaitForADownloadSlotOnlyAsLongAsTheCall(t *testing.T) {
+	e := newEnv(t, false)
+	for range cap(e.d.downloads) {
+		e.d.downloads <- struct{}{}
+	}
+	c, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	_, err := e.d.readFile(c, target{root: e.d.main, rel: "x"}, true)
+	if !errors.Is(err, ErrDownload) {
+		t.Fatalf("got %v", err)
 	}
 }
