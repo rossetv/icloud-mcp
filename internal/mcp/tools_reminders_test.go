@@ -24,10 +24,15 @@ type fakeReminders struct {
 	gotID      string
 	gotFlag    *bool
 	returned   eventkit.Reminder
+	lists      []eventkit.ReminderList // nil means one writable list, l1
+	created    int
 }
 
 func (f *fakeReminders) ReminderLists(_ context.Context) ([]eventkit.ReminderList, error) {
-	return []eventkit.ReminderList{{ID: "l1", Title: "Errands"}}, f.err
+	if f.lists == nil {
+		return []eventkit.ReminderList{{ID: "l1", Title: "Errands", Writable: true}}, f.err
+	}
+	return f.lists, f.err
 }
 
 func (f *fakeReminders) FindReminders(_ context.Context, _ []string, text string, done *bool, from, to *time.Time, limit int) ([]eventkit.Reminder, bool, error) {
@@ -37,6 +42,7 @@ func (f *fakeReminders) FindReminders(_ context.Context, _ []string, text string
 
 func (f *fakeReminders) CreateReminder(_ context.Context, in eventkit.ReminderInput) (eventkit.Reminder, error) {
 	f.gotCreate = in
+	f.created++
 	return f.returned, f.err
 }
 
@@ -162,5 +168,40 @@ func TestFindRemindersSaysWhenTheStoreCutTheMatchesShort(t *testing.T) {
 	decode(t, res, &out)
 	if out.More || out.Note != "" {
 		t.Errorf("a complete answer carries more %v, note %q", out.More, out.Note)
+	}
+}
+
+func TestCreateReminderWithoutAListNeedsExactlyOneWritableList(t *testing.T) {
+	readOnly := eventkit.ReminderList{ID: "shared", Title: "Shared", Writable: false}
+	cases := []struct {
+		name    string
+		lists   []eventkit.ReminderList
+		listID  string
+		wantID  string
+		wantErr string
+	}{
+		{"the only writable list is used", []eventkit.ReminderList{readOnly, {ID: "l1", Writable: true}}, "", "l1", ""},
+		{"several writable lists must be chosen from", []eventkit.ReminderList{{ID: "l1", Writable: true}, {ID: "l2", Writable: true}}, "", "", "more than one reminder list"},
+		{"no writable list", []eventkit.ReminderList{readOnly}, "", "", "no reminder list"},
+		{"a list given is used as it is", []eventkit.ReminderList{{ID: "l1", Writable: true}, {ID: "l2", Writable: true}}, "l2", "l2", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeReminders{lists: c.lists, returned: eventkit.Reminder{ID: "r1"}}
+			args := map[string]any{"title": "Milk"}
+			if c.listID != "" {
+				args["listId"] = c.listID
+			}
+			res, _ := callWith(t, ReminderTools(f), "reminder_create", args)
+			if c.wantErr != "" {
+				if !res.IsError || !strings.Contains(res.text(), c.wantErr) || f.created != 0 {
+					t.Errorf("result %q, created %d", res.text(), f.created)
+				}
+				return
+			}
+			if res.IsError || f.gotCreate.ListID != c.wantID {
+				t.Errorf("result %q, list %q", res.text(), f.gotCreate.ListID)
+			}
+		})
 	}
 }
