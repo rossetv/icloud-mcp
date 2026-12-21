@@ -52,6 +52,7 @@ type buffer struct {
 	useAES      bool
 	objptr      objptr
 	depth       int // current object nesting depth
+	entries     int // icloud-mcp: array and dictionary entries read, against maxObjectEntries
 }
 
 // newBuffer returns a new buffer reading from r at the given offset.
@@ -91,7 +92,7 @@ func (b *buffer) reload() bool {
 			b.eof = true
 			return false
 		}
-		b.errorf("malformed PDF: reading at offset %d: %v", b.offset, err)
+		b.errorf("malformed PDF: reading at offset %d: %w", b.offset, err) // icloud-mcp: %w keeps a limit error recognisable
 		return false
 	}
 	b.offset += int64(n)
@@ -500,9 +501,18 @@ func (b *buffer) readArray() object {
 			break
 		}
 		b.unreadToken(tok)
+		b.countEntry()
 		x = append(x, b.readObject())
 	}
 	return x
+}
+
+// icloud-mcp: countEntry bounds the entries of the objects one buffer reads:
+// each takes far more memory than the two bytes that can write it.
+func (b *buffer) countEntry() {
+	if b.entries++; b.entries > maxObjectEntries {
+		b.errorf("malformed PDF: object past %d entries", maxObjectEntries)
+	}
 }
 
 func (b *buffer) readDict() object {
@@ -523,6 +533,7 @@ func (b *buffer) readDict() object {
 			b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok)
 			continue
 		}
+		b.countEntry()
 		x[n] = b.readObject()
 	}
 

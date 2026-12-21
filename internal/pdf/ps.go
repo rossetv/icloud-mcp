@@ -5,9 +5,20 @@
 package pdf
 
 import (
+	"errors"
 	"io"
 	"runtime"
 )
+
+// icloud-mcp: maxStack bounds the operands Interpret holds, and maxDicts the
+// dictionaries begun and not ended: both grow with the stream, and every
+// operator is looked up in each dictionary begun.
+const (
+	maxStack = 1 << 13
+	maxDicts = 64
+)
+
+var errStackOverflow = errors.New("malformed PDF: operand stack too deep")
 
 // A Stack represents a stack of values.
 type Stack struct {
@@ -19,6 +30,9 @@ func (stk *Stack) Len() int {
 }
 
 func (stk *Stack) Push(v Value) {
+	if len(stk.stack) >= maxStack { // icloud-mcp
+		panic(errStackOverflow)
+	}
 	stk.stack = append(stk.stack, v)
 }
 
@@ -58,11 +72,7 @@ func Interpret(strm Value, do func(stk *Stack, op string)) {
 	var dicts []dict
 	var rd io.Reader
 	if strm.Kind() == Array {
-		readers := make([]io.Reader, 0, strm.Len())
-		for i := 0; i < strm.Len(); i++ {
-			readers = append(readers, strm.Index(i).Reader())
-		}
-		rd = io.MultiReader(readers...)
+		rd = &streamsReader{strm: strm} // icloud-mcp
 	} else {
 		rd = strm.Reader()
 	}
@@ -105,6 +115,9 @@ Reading:
 				d := stk.Pop()
 				if d.Kind() != Dict {
 					panic("cannot begin non-dict")
+				}
+				if len(dicts) >= maxDicts { // icloud-mcp
+					panic(errStackOverflow)
 				}
 				dicts = append(dicts, d.data.(dict))
 				continue
@@ -151,6 +164,36 @@ Reading:
 	}
 }
 
+// icloud-mcp: streamsReader reads the streams of the array strm one after
+// another, opening each only once it is reached: a page can name the same
+// stream many thousands of times, and each one open holds a decoder.
+type streamsReader struct {
+	strm Value
+	next int
+	rd   io.Reader
+}
+
+func (s *streamsReader) Read(p []byte) (int, error) {
+	for {
+		if s.rd == nil {
+			if s.next >= s.strm.Len() {
+				return 0, io.EOF
+			}
+			s.rd = s.strm.Index(s.next).Reader()
+			s.next++
+		}
+		n, err := s.rd.Read(p)
+		if err == io.EOF {
+			s.rd = nil
+			if n == 0 {
+				continue
+			}
+			err = nil
+		}
+		return n, err
+	}
+}
+
 // readObjectRecover reads one object, recovering a panic from malformed
 // input rather than letting it escape Interpret.
 //
@@ -177,5 +220,6 @@ func readObjectRecover(b *buffer) (obj object, ok bool) {
 			obj, ok = nil, false
 		}
 	}()
+	b.entries = 0 // icloud-mcp: the bound is per operand, not per stream
 	return b.readObject(), true
 }

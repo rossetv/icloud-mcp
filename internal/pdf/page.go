@@ -300,7 +300,7 @@ func (f Font) getEncoder() TextEncoding {
 func (f *Font) charmapEncoding() TextEncoding {
 	toUnicode := f.V.Key("ToUnicode")
 	if toUnicode.Kind() == Stream {
-		m := readCmap(toUnicode)
+		m := toUnicode.r.cmap(toUnicode) // icloud-mcp
 		if m == nil {
 			return &nopEncoder{}
 		}
@@ -416,12 +416,32 @@ type cmap struct {
 	space   [4][]byteRange // codespace range
 	bfrange []bfrange
 	bfchar  []bfchar
+	r       *Reader // icloud-mcp: for its context
 }
+
+// icloud-mcp: maxPageText bounds the text one page yields, in bytes, and one
+// Decode call, in runes: a map can turn each code into a long string.
+const maxPageText = 1 << 20
+
+var errPageTextTooLong = fmt.Errorf("malformed PDF: page text past %d bytes", maxPageText)
 
 func (m *cmap) Decode(raw string) (text string) {
 	var r []rune
+	// icloud-mcp: every code is looked up in every entry, so a large map makes
+	// a long string slow to decode; stop once the reader's context ends.
+	cost := 1 + len(m.bfchar) + len(m.bfrange) + len(m.space[0]) + len(m.space[1]) + len(m.space[2]) + len(m.space[3])
+	work := 0
 Parse:
 	for len(raw) > 0 {
+		if len(r) > maxPageText { // icloud-mcp
+			break
+		}
+		if work += cost; work > 1<<20 { // icloud-mcp
+			work = 0
+			if m.r.ctxErr() != nil {
+				break
+			}
+		}
 		for n := 1; n <= 4 && n <= len(raw); n++ { // number of digits in character replacement (1-4 possible)
 			for _, space := range m.space[n-1] { // find matching codespace Ranges for number of digits
 				if space.low <= raw[:n] && raw[:n] <= space.high { // see if value is in range
@@ -482,6 +502,34 @@ Parse:
 // than measured, so an entry count is only credible if the operands to fill it
 // were actually supplied. Without this check a count of a few digits makes the
 // loops below append hundreds of millions of empty entries.
+// icloud-mcp: cmapKey names a stream's data. The object alone does not: a
+// dictionary nested in an object, followed by "stream", is read as a stream.
+type cmapKey struct {
+	ptr    objptr
+	offset int64
+}
+
+// icloud-mcp: cmap reads the ToUnicode map toUnicode once per document, so it
+// is decoded and charged once however many pages use it.
+func (r *Reader) cmap(toUnicode Value) *cmap {
+	key := cmapKey{toUnicode.ptr, toUnicode.data.(stream).offset}
+	r.cmapMu.Lock()
+	m, ok := r.cmaps[key]
+	r.cmapMu.Unlock()
+	if ok {
+		return m
+	}
+	// Not under the lock: reading the map can resolve other objects.
+	m = readCmap(toUnicode)
+	r.cmapMu.Lock()
+	defer r.cmapMu.Unlock()
+	if r.cmaps == nil {
+		r.cmaps = make(map[cmapKey]*cmap)
+	}
+	r.cmaps[key] = m
+	return m
+}
+
 func hasOperands(stk *Stack, n, per int) bool {
 	return n <= stk.Len()/per
 }
@@ -492,12 +540,17 @@ func readCmap(toUnicode Value) (result *cmap) {
 	// not escape into callers such as Page.Content, which cannot report it.
 	defer func() {
 		if r := recover(); r != nil {
+			// icloud-mcp: a map cut short by a bound leaves the page
+			// unreadable, not merely without a map.
+			if isLimit(r) {
+				panic(r)
+			}
 			result = nil
 		}
 	}()
 
 	n := -1
-	var m cmap
+	m := cmap{r: toUnicode.r}
 	ok := true
 	Interpret(toUnicode, func(stk *Stack, op string) {
 		if !ok {
@@ -698,9 +751,12 @@ func (p Page) GetPlainText(fonts map[string]*Font) (result string, err error) {
 	var textBuilder bytes.Buffer
 	showText := func(s string) {
 		textBuilder.WriteString(s)
+		if textBuilder.Len() > maxPageText { // icloud-mcp
+			panic(errPageTextTooLong)
+		}
 	}
 	showEncodedText := func(s string) {
-		textBuilder.WriteString(decodeText(enc, s))
+		showText(decodeText(enc, s)) // icloud-mcp
 	}
 
 	Interpret(strm, func(stk *Stack, op string) {

@@ -77,8 +77,10 @@ system, which could hold your data; a missing macOS permission is named.
 - `github.com/golang-jwt/jwt/v5`: checks Cloudflare Access tokens.
 - `github.com/ledongthuc/pdf`, copied into `internal/pdf`: reads text from PDF attachments and files. PDFs
   come from other people, and a few hundred KB of one can expand to gigabytes in places its API cannot reach, so
-  the copy caps what all of a document's streams expand to (32 MiB) where every stream is read. Each page's
-  expanded content (4 MiB) and the total text are also capped, and a PDF is read by one of a few at a time.
+  the copy caps what reading all of a document's streams costs (32 MiB, the bytes passed between filters included)
+  where every stream is read, and bounds each object, each page's text and the parser's stacks. Each page's
+  streams (4 MiB) and the total text are also capped, a PDF is read by one of a few at a time, and its reading
+  stops when the call times out.
 - `golang.org/x/image`: decodes WebP images and shrinks images before they are shown to Claude.
 - `golang.org/x/net`: HTML parsing and character sets for mail text.
 - `golang.org/x/sys`: the exclusive rename that keeps a Drive move from overwriting a file.

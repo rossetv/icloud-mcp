@@ -263,21 +263,14 @@ func flateStream(head, chunk string, rawLen int) string {
 	return fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", z.Len(), z.Bytes())
 }
 
-// onePagePDF builds a one-page PDF with the given resources dictionary. objs
-// are numbered from 4, and the first is the page's content stream.
-func onePagePDF(resources string, objs ...string) []byte {
+// pdfFile builds a PDF of objs, numbered from 1; the first is the catalog.
+func pdfFile(objs ...string) []byte {
 	var out bytes.Buffer
-	var offs []int
-	obj := func(body string) {
-		offs = append(offs, out.Len())
-		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offs), body)
-	}
+	offs := make([]int, len(objs))
 	out.WriteString("%PDF-1.4\n")
-	obj("<< /Type /Catalog /Pages 2 0 R >>")
-	obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-	obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources " + resources + " >>")
-	for _, o := range objs {
-		obj(o)
+	for i, o := range objs {
+		offs[i] = out.Len()
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
 	xref := out.Len()
 	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
@@ -286,6 +279,16 @@ func onePagePDF(resources string, objs ...string) []byte {
 	}
 	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offs)+1, xref)
 	return out.Bytes()
+}
+
+// onePagePDF builds a one-page PDF with the given resources dictionary. objs
+// are numbered from 4, and the first is the page's content stream.
+func onePagePDF(resources string, objs ...string) []byte {
+	return pdfFile(append([]string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources " + resources + " >>",
+	}, objs...)...)
 }
 
 // bombPDF builds a one-page PDF whose content stream is rawLen bytes of text
@@ -454,6 +457,15 @@ func TestPackedPageBombStaysBounded(t *testing.T) {
 	bounded(t, data)
 }
 
+// A packed object of a few MB parses into millions of values, each taking
+// far more memory than the two bytes that wrote it.
+func TestPackedArrayBombStaysBounded(t *testing.T) {
+	data := packedPDF(
+		[]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		[]packed{{head: "<< /Type /Page /Parent 2 0 R /Junk [" + strings.Repeat("[0 0 0 0] ", 1<<20) + "] >>"}})
+	bounded(t, data)
+}
+
 // An xref stream of a few KB can describe millions of entries.
 func TestXrefStreamBombStaysBounded(t *testing.T) {
 	const n = 4 << 20
@@ -504,5 +516,135 @@ func TestLongPackedPDFReadsInFull(t *testing.T) {
 		if !strings.Contains(res.Text, fmt.Sprintf("Page %d.", i+1)) {
 			t.Fatalf("page %d missing from %q", i+1, res.Text)
 		}
+	}
+}
+
+// type0Font is a font object whose codes are mapped to text by the ToUnicode
+// stream object toUnicode.
+func type0Font(toUnicode int) string {
+	return fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /Made /Encoding /Identity-H /ToUnicode %d 0 R >>", toUnicode)
+}
+
+// bfcharBlocks is a ToUnicode map over one-byte codes whose blocks of 100
+// entries map code to uni, repeated until the map is at least rawLen bytes;
+// there is always one block.
+func bfcharBlocks(code, uni string, rawLen int) string {
+	const head = "1 begincodespacerange <00> <ff> endcodespacerange\n"
+	return flateStream(head, "100 beginbfchar\n"+strings.Repeat("<"+code+"> <"+uni+">\n", 100)+"endbfchar\n", max(rawLen, len(head)+1))
+}
+
+// Flate expands to whitespace that ASCII85 drops: the page's output is
+// empty, but the bytes passed between the filters must still count.
+func TestFilterChainWhitespaceBombStaysBounded(t *testing.T) {
+	strm := flateStream("", strings.Repeat(" ", 1<<16), 16<<20)
+	strm = strings.Replace(strm, "/Filter /FlateDecode", "/Filter [/FlateDecode /ASCII85Decode]", 1)
+	bounded(t, onePagePDF("<< >>", strm))
+}
+
+func TestOperandStackBombStaysBounded(t *testing.T) {
+	bounded(t, onePagePDF("<< >>", flateStream("", "0 ", 3900<<10)))
+}
+
+// Every operator is looked up in each dictionary begun, so their number must
+// stay small.
+func TestDictionaryStackBombStaysBounded(t *testing.T) {
+	const n = 20000
+	head := strings.Repeat("0 dict begin\n", n)
+	bounded(t, onePagePDF("<< >>", flateStream(head, "x\n", len(head)+2*n)))
+}
+
+// Each stream a page's contents name is opened as it is reached, not all at
+// once, and opening one costs something even when it is empty.
+func TestContentsArrayBombStaysBounded(t *testing.T) {
+	bounded(t, onePagePDF("<< >>", "["+strings.Repeat("5 0 R ", 20000)+"]", flateStream(" ", " ", 0)))
+}
+
+// One code mapped to a long string, shown many times, must not expand the
+// page's text without bound.
+func TestFontMapTextAmplificationStaysBounded(t *testing.T) {
+	cmap := flateStream("1 begincodespacerange <00> <ff> endcodespacerange\n1 beginbfchar\n<01> <"+strings.Repeat("0041", 32<<10)+">\nendbfchar\n", " ", 0)
+	content := flateStream("BT /F0 12 Tf <"+strings.Repeat("01", 1000)+"> Tj ET\n", " ", 0)
+	bounded(t, onePagePDF("<< /Font << /F0 5 0 R >> >>", content, type0Font(6), cmap))
+}
+
+// A parse that outlives its call must stop soon after, so that it gives back
+// its slot. Each code here is checked against every entry of a large map.
+func TestTimedOutPDFGivesBackItsSlot(t *testing.T) {
+	content := flateStream("BT /F0 12 Tf ("+strings.Repeat("\x01", 500<<10)+") Tj ET\n", " ", 0)
+	data := onePagePDF("<< /Font << /F0 5 0 R >> >>", content, type0Font(6), bfcharBlocks("02", "0041", 2400<<10))
+	lim := DefaultLimits()
+	lim.DecodeTimeout = 100 * time.Millisecond
+	res, err := open(t, data, "slow.pdf", lim)
+	if err != nil || !res.Truncated {
+		t.Fatalf("%+v %v", res, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(pdfSlots) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the parse still holds its slot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// longPDF builds a PDF of pages pages, each drawing fill bytes of lines and
+// showing a code in font F1, whose map is shared, and its number in F2.
+func longPDF(pages, fill, mapLen int) []byte {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", ""}
+	font := 3 + 2*pages
+	var kids strings.Builder
+	for i := range pages {
+		fmt.Fprintf(&kids, "%d 0 R ", 3+2*i)
+		objs = append(objs,
+			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents %d 0 R /Resources << /Font << /F1 %d 0 R /F2 %d 0 R >> >> >>", 4+2*i, font, font+2),
+			flateStream(fmt.Sprintf("BT /F1 12 Tf <01> Tj /F2 12 Tf (Page %d.) Tj ET\n", i+1), "0 0 m 1 1 l S\n", fill))
+	}
+	objs[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids.String(), pages)
+	return pdfFile(append(objs, type0Font(font+1), bfcharBlocks("01", "0041", mapLen),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")...)
+}
+
+// A long document whose pages each carry a few hundred KB of streams reads in
+// full: no page's streams are charged twice, and a map shared by every page
+// is read once.
+func TestLongPDFWithSharedFontMapReadsInFull(t *testing.T) {
+	const pages = 50
+	res, err := open(t, longPDF(pages, 250<<10, 100<<10), "long.pdf", DefaultLimits())
+	if err != nil || res.Truncated {
+		t.Fatalf("%v %v %q", err, res.Truncated, res.Note)
+	}
+	for i := range pages {
+		if !strings.Contains(res.Text, fmt.Sprintf("Page %d.", i+1)) {
+			t.Fatalf("page %d missing", i+1)
+		}
+	}
+	if n := strings.Count(res.Text, "A"); n != pages {
+		t.Fatalf("%d codes decoded, want %d", n, pages)
+	}
+}
+
+// A map every page uses is read, and charged, once for the document.
+func TestFontMapSharedByEveryPageIsReadOnce(t *testing.T) {
+	const pages = 50
+	res, err := open(t, longPDF(pages, 0, 700<<10), "long.pdf", DefaultLimits())
+	if err != nil || res.Truncated || strings.Count(res.Text, "A") != pages {
+		t.Fatalf("%v %v %q", err, res.Truncated, res.Note)
+	}
+}
+
+// Font names belong to a page: /F1 on one page and /F1 on the next can be
+// different fonts with different maps.
+func TestSameFontNameOnTwoPagesKeepsEachMap(t *testing.T) {
+	page := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 5 0 R /Resources << /Font << /F1 %d 0 R >> >> >>"
+	data := pdfFile(
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		fmt.Sprintf(page, 6), fmt.Sprintf(page, 8),
+		flateStream("BT /F1 12 Tf <01> Tj ET\n", " ", 0),
+		type0Font(7), bfcharBlocks("01", "0041", 0),
+		type0Font(9), bfcharBlocks("01", "0042", 0))
+	res, err := open(t, data, "a.pdf", DefaultLimits())
+	if err != nil || !strings.Contains(res.Text, "A") || !strings.Contains(res.Text, "B") {
+		t.Fatalf("%+v %v", res, err)
 	}
 }

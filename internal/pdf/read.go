@@ -62,11 +62,13 @@ package pdf
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
 	"crypto/rc4"
 	"encoding/ascii85"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -92,6 +94,9 @@ type Reader struct {
 	decoded    atomic.Int64 // icloud-mcp: stream bytes read so far, against maxDecoded
 	objStmMu   sync.Mutex   // icloud-mcp: guards objStms
 	objStms    map[objptr][]byte
+	ctx        context.Context // icloud-mcp: reads fail once it ends
+	cmapMu     sync.Mutex      // icloud-mcp: guards cmaps
+	cmaps      map[cmapKey]*cmap
 }
 
 type xref struct {
@@ -150,20 +155,44 @@ const (
 	// add to the file's size, which maxXrefEntries alone does not: a few KB of
 	// compressed stream can describe millions of entries.
 	xrefStreamBytesPerEntry = 16
+
+	// icloud-mcp: streamOpenCost is charged for each stream opened, empty or
+	// not: a page can name the same small stream many thousands of times, and
+	// setting up its filters costs tens of KB each time.
+	streamOpenCost = 4 << 10
+
+	// icloud-mcp: maxObjectEntries bounds the array and dictionary entries,
+	// nested ones included, read for one object or content stream operand.
+	maxObjectEntries = 1 << 18
 )
 
 // errDecodedTooLarge is returned by stream readers once the document has
 // spent its maxDecoded budget.
 var errDecodedTooLarge = fmt.Errorf("malformed PDF: streams expand past %d bytes", maxDecoded)
 
-// budgetReader charges what it reads to its document's maxDecoded budget.
+// icloud-mcp: isLimit reports whether e, a recovered panic, means a read was
+// stopped by a bound or by its context rather than by malformed data.
+func isLimit(e any) bool {
+	err, ok := e.(error)
+	return ok && (errors.Is(err, errDecodedTooLarge) || errors.Is(err, errStackOverflow) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
+
+// budgetReader charges what it reads to used, against limit: its document's
+// maxDecoded budget, or a caller's own. It fails once the reader's context
+// ends.
 type budgetReader struct {
-	rd   io.Reader
-	used *atomic.Int64
+	rd    io.Reader
+	used  *atomic.Int64
+	limit int64
+	r     *Reader
 }
 
 func (b *budgetReader) Read(p []byte) (int, error) {
-	left := maxDecoded - b.used.Load()
+	if err := b.r.ctxErr(); err != nil {
+		return 0, err
+	}
+	left := b.limit - b.used.Load()
 	if left <= 0 {
 		// Only data past the budget is an error, not a stream ending on it.
 		if n, err := b.rd.Read(make([]byte, 1)); n == 0 && err != nil {
@@ -291,11 +320,29 @@ func NewReader(f io.ReaderAt, size int64) (*Reader, error) {
 	return NewReaderEncrypted(f, size, nil)
 }
 
+// icloud-mcp: NewReaderContext is NewReader for a reader whose reads fail,
+// often by panicking, once ctx ends, opening included.
+func NewReaderContext(ctx context.Context, f io.ReaderAt, size int64) (*Reader, error) {
+	return newReader(ctx, f, size, nil)
+}
+
+// icloud-mcp: ctxErr reports why the reader's context ended, if it has.
+func (r *Reader) ctxErr() error {
+	if r == nil || r.ctx == nil {
+		return nil
+	}
+	return r.ctx.Err()
+}
+
 // NewReaderEncrypted opens a file for reading, using the data in f with the given total size.
 // If the PDF is encrypted, NewReaderEncrypted calls pw repeatedly to obtain passwords
 // to try. If pw returns the empty string, NewReaderEncrypted stops trying to decrypt
 // the file and returns an error.
 func NewReaderEncrypted(f io.ReaderAt, size int64, pw func() string) (r *Reader, err error) {
+	return newReader(context.Background(), f, size, pw)
+}
+
+func newReader(ctx context.Context, f io.ReaderAt, size int64, pw func() string) (r *Reader, err error) {
 	defer func() {
 		if x := recover(); x != nil {
 			r = nil
@@ -340,6 +387,7 @@ func NewReaderEncrypted(f io.ReaderAt, size int64, pw func() string) (r *Reader,
 	r = &Reader{
 		f:   f,
 		end: end,
+		ctx: ctx,
 	}
 	pos := end - chunk + int64(i)
 	b := newBuffer(io.NewSectionReader(f, pos, end-pos), pos)
@@ -999,6 +1047,11 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 // Value.depth for why it travels on the Value.
 func (r *Reader) resolveAt(parent objptr, x interface{}, depth int) Value {
 	if ptr, ok := x.(objptr); ok {
+		// icloud-mcp: a file can make looking objects up take as long as it
+		// likes, so the lookups stop once the reader's context ends.
+		if err := r.ctxErr(); err != nil {
+			panic(err)
+		}
 		xref := r.xref.get(ptr.id)
 		if xref.ptr != ptr || !xref.inStream && xref.offset == 0 {
 			return Value{}
@@ -1149,6 +1202,37 @@ func (v Value) Reader() io.ReadCloser {
 	if !ok {
 		return &errorReadCloser{fmt.Errorf("stream not present")}
 	}
+	// icloud-mcp: every stream decode, object and xref streams included, is
+	// charged to the document's budget here.
+	return v.reader(x, &v.r.decoded, maxDecoded)
+}
+
+// icloud-mcp: Measure reads the stream v through and returns what that cost,
+// charged as Reader charges it but to a budget of limit of its own rather than
+// to the document's. Past limit it returns limit+1.
+func (v Value) Measure(limit int64) int64 {
+	x, ok := v.data.(stream)
+	if !ok {
+		return 0
+	}
+	var used atomic.Int64
+	if _, err := io.Copy(io.Discard, v.reader(x, &used, limit)); err == errDecodedTooLarge {
+		return limit + 1
+	}
+	return used.Load()
+}
+
+// icloud-mcp: reader decodes x, charging used, against limit, for opening it
+// and for the bytes entering each filter as well as those leaving the last:
+// a filter can expand data that the next one drops, which charging the
+// output alone never sees.
+func (v Value) reader(x stream, used *atomic.Int64, limit int64) io.ReadCloser {
+	if used.Add(streamOpenCost) > limit {
+		return &errorReadCloser{errDecodedTooLarge}
+	}
+	charge := func(rd io.Reader) io.Reader {
+		return &budgetReader{rd: rd, used: used, limit: limit, r: v.r}
+	}
 	streamLen := v.Key("Length").Int64()
 	// Handle empty streams - return empty reader without applying filters.
 	// This avoids zlib "unexpected EOF" errors on 0-length FlateDecode streams.
@@ -1160,6 +1244,7 @@ func (v Value) Reader() io.ReadCloser {
 	if v.r.key != nil {
 		rd = decryptStream(v.r.key, v.r.useAES, x.ptr, rd)
 	}
+	rd = charge(rd)
 	filter := v.Key("Filter")
 	param := v.Key("DecodeParms")
 	switch filter.Kind() {
@@ -1168,15 +1253,13 @@ func (v Value) Reader() io.ReadCloser {
 	case Null:
 		// ok
 	case Name:
-		rd = applyFilter(rd, filter.Name(), param)
+		rd = charge(applyFilter(rd, filter.Name(), param))
 	case Array:
 		for i := 0; i < filter.Len(); i++ {
-			rd = applyFilter(rd, filter.Index(i).Name(), param.Index(i))
+			rd = charge(applyFilter(rd, filter.Index(i).Name(), param.Index(i)))
 		}
 	}
-
-	// icloud-mcp: every stream decode, object and xref streams included, ends here.
-	return io.NopCloser(&budgetReader{rd: rd, used: &v.r.decoded})
+	return io.NopCloser(rd)
 }
 
 func applyFilter(rd io.Reader, name string, param Value) io.Reader {
