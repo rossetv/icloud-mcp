@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -38,11 +37,15 @@ func (e *PermissionError) MissingPermission() string { return e.Permission }
 // Store reads and writes calendars and reminders.
 type Store struct {
 	invoke func(request string) string
-	mu     sync.Mutex // one call in the event store at a time
+	slot   chan struct{} // holds a token while a call is in the event store: one at a time
 }
 
 // New returns a Store backed by the real EventKit store.
-func New() *Store { return &Store{invoke: nativeInvoke} }
+func New() *Store { return newStore(nativeInvoke) }
+
+func newStore(invoke func(request string) string) *Store {
+	return &Store{invoke: invoke, slot: make(chan struct{}, 1)}
+}
 
 type request struct {
 	Op   string `json:"op"`
@@ -60,14 +63,22 @@ func (s *Store) call(ctx context.Context, op string, args, out any) error {
 	if err != nil {
 		return err
 	}
+	held := op != "status" // status never blocks, and must not wait behind a permission prompt
+	if held {
+		select {
+		case s.slot <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if ctx.Err() != nil { // the caller is told this timed out, so it must not run
+			<-s.slot
+			return ctx.Err()
+		}
+	}
 	done := make(chan string, 1)
 	go func() {
-		if op != "status" { // status never blocks, and must not wait behind a permission prompt
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if ctx.Err() != nil { // the caller was told this timed out, so it must not run later
-				return
-			}
+		if held { // freed only when the bridge returns, even if the caller gave up
+			defer func() { <-s.slot }()
 		}
 		done <- s.invoke(string(body))
 	}()

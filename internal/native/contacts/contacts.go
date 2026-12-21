@@ -8,7 +8,6 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -240,23 +239,29 @@ func one(ctx context.Context, op string, req any) (Contact, error) {
 	return *c, nil
 }
 
-// bridgeMu keeps one call in the contact store at a time, so a call abandoned
-// when its context ended cannot overlap the next one.
-var bridgeMu sync.Mutex
+// bridgeSlot lets one call into the contact store at a time, so a call abandoned
+// when its context ended cannot overlap the next one. A caller waiting for the
+// slot gives up when its own context ends.
+var bridgeSlot = make(chan struct{}, 1)
 
-// callSerial runs the bridge call off this goroutine and stops waiting when ctx ends.
+// callSerial waits for the slot, runs the bridge call off this goroutine and stops waiting when ctx ends.
 func callSerial(ctx context.Context, op string, body []byte) ([]byte, error) {
+	select {
+	case bridgeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil { // select picks at random when both are ready
+		<-bridgeSlot
+		return nil, err
+	}
 	type result struct {
 		raw []byte
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		bridgeMu.Lock()
-		defer bridgeMu.Unlock()
-		if ctx.Err() != nil { // the caller was told this timed out, so it must not run later
-			return
-		}
+		defer func() { <-bridgeSlot }()
 		raw, err := callFn(op, body)
 		done <- result{raw, err}
 	}()

@@ -62,6 +62,7 @@ type reminderQuery struct {
 	DueFrom   *string  `json:"dueFrom,omitempty"`
 	DueTo     *string  `json:"dueTo,omitempty"`
 	Text      string   `json:"text,omitempty"`
+	Limit     int      `json:"limit"`
 }
 
 // reminderPage is what the bridge returns: the matches, cut short at its cap.
@@ -107,7 +108,7 @@ func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string
 		return nil, false, Invalid("the due range ends before it starts")
 	}
 	var page reminderPage
-	q := reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false), Text: strings.TrimSpace(text)}
+	q := reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false), Text: strings.TrimSpace(text), Limit: capLimit(limit) + 1}
 	if err := s.do(ctx, permReminders, "reminders", q, &page); err != nil {
 		return nil, false, err
 	}

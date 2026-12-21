@@ -39,7 +39,8 @@ var (
 	ErrNoFile      = errors.New("file not found")
 )
 
-func (t Target) validate() error {
+// Validate reports whether t names exactly one well-formed destination.
+func (t Target) Validate() error {
 	switch {
 	case (t.Chat == "") == (t.Handle == ""):
 		return ErrNoTarget
@@ -87,7 +88,7 @@ func (s *Sender) send(ctx context.Context, to Target, what, kind string, res Sen
 
 // SendText sends text to a chat or a handle.
 func (s *Sender) SendText(ctx context.Context, to Target, text string) (Sent, error) {
-	if err := to.validate(); err != nil {
+	if err := to.Validate(); err != nil {
 		return Sent{}, err
 	}
 	if strings.TrimSpace(text) == "" {
@@ -98,7 +99,7 @@ func (s *Sender) SendText(ctx context.Context, to Target, text string) (Sent, er
 
 // SendFile sends the file at path, an absolute path the caller staged, to a chat or a handle.
 func (s *Sender) SendFile(ctx context.Context, to Target, path string) (Sent, error) {
-	if err := to.validate(); err != nil {
+	if err := to.Validate(); err != nil {
 		return Sent{}, err
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {

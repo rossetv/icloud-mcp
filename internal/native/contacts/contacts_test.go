@@ -362,3 +362,43 @@ func TestValidBirthdayRefusesImpossibleDates(t *testing.T) {
 		}
 	}
 }
+
+func TestACallWaitingForTheBridgeGivesUpWhenItsContextEnds(t *testing.T) {
+	f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{}` }}
+	install(t, f)
+	var ran atomic.Int32
+	callFn = func(string, []byte) ([]byte, error) { ran.Add(1); return []byte(`{}`), nil }
+	bridgeSlot <- struct{}{} // a stuck call holds the slot
+	defer func() { <-bridgeSlot }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := Get(ctx, "x"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	if ran.Load() != 0 {
+		t.Fatal("the abandoned call ran anyway")
+	}
+}
+
+func TestACallWithAnEndedContextNeverRunsEvenWhenTheSlotIsFree(t *testing.T) {
+	var ran atomic.Int32
+	f := &fakeBridge{status: Authorized, reply: func(string, map[string]any) string { return `{}` }}
+	install(t, f)
+	callFn = func(string, []byte) ([]byte, error) { ran.Add(1); return []byte(`{}`), nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 {
+		if _, err := callSerial(ctx, "delete", nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if ran.Load() != 0 {
+		t.Fatalf("the bridge ran %d times for an ended context", ran.Load())
+	}
+	select {
+	case bridgeSlot <- struct{}{}:
+		<-bridgeSlot
+	default:
+		t.Fatal("the slot was not given back")
+	}
+}

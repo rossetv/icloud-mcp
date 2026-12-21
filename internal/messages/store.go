@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
@@ -29,6 +31,8 @@ type Store struct {
 	home string
 	unit int64 // database ticks per second
 	now  func() time.Time
+
+	queries atomic.Int64 // attachment queries run, for tests
 }
 
 // Open opens <home>/Library/Messages/chat.db read-only.
@@ -71,8 +75,11 @@ func (s *Store) toTime(v int64) time.Time {
 	return time.Unix(appleBase+v, 0).UTC()
 }
 
+// fromTime converts t to database ticks, clamping dates too far out to
+// represent so the multiplication cannot overflow into a wrong date.
 func (s *Store) fromTime(t time.Time) int64 {
-	return (t.Unix() - appleBase) * s.unit
+	lim := math.MaxInt64 / s.unit
+	return max(-lim, min(lim, t.Unix()-appleBase)) * s.unit
 }
 
 func clamp(limit int) int {
@@ -267,34 +274,43 @@ func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
 	return msgs, rows.Err()
 }
 
+// fillAttachments loads the attachments of every message that has some in one query.
 func (s *Store) fillAttachments(ctx context.Context, msgs []Message) error {
+	at := make(map[int64]int, len(msgs))
+	var args []any
 	for i := range msgs {
-		if !msgs[i].HasAttachments {
-			continue
+		if msgs[i].HasAttachments {
+			at[msgs[i].ID] = i
+			args = append(args, msgs[i].ID)
 		}
-		rows, err := s.db.Query(ctx, `SELECT a.ROWID, COALESCE(a.transfer_name,''), COALESCE(a.mime_type,''), COALESCE(a.total_bytes,0), COALESCE(a.filename,'')
-FROM attachment a JOIN message_attachment_join j ON j.attachment_id=a.ROWID WHERE j.message_id=? ORDER BY a.ROWID`, msgs[i].ID)
-		if err != nil {
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	s.queries.Add(1)
+	rows, err := s.db.Query(ctx, `SELECT j.message_id, a.ROWID, COALESCE(a.transfer_name,''), COALESCE(a.mime_type,''), COALESCE(a.total_bytes,0), COALESCE(a.filename,'')
+FROM attachment a JOIN message_attachment_join j ON j.attachment_id=a.ROWID
+WHERE j.message_id IN (?`+strings.Repeat(",?", len(args)-1)+`) ORDER BY a.ROWID`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Attachment
+		var mid int64
+		var filename string
+		if err := rows.Scan(&mid, &a.ID, &a.Name, &a.MIME, &a.Size, &filename); err != nil {
 			return err
 		}
-		for rows.Next() {
-			var a Attachment
-			var filename string
-			if err := rows.Scan(&a.ID, &a.Name, &a.MIME, &a.Size, &filename); err != nil {
-				rows.Close()
-				return err
-			}
-			if a.Name == "" {
-				a.Name = filepath.Base(filename)
-			}
-			a.Available = s.exists(filename)
-			msgs[i].Attachments = append(msgs[i].Attachments, a)
+		if a.Name == "" {
+			a.Name = filepath.Base(filename)
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return fmt.Errorf("attachments: %w", err)
-		}
+		a.Available = s.exists(filename)
+		i := at[mid]
+		msgs[i].Attachments = append(msgs[i].Attachments, a)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("attachments: %w", err)
 	}
 	return nil
 }

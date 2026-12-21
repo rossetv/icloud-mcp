@@ -478,3 +478,19 @@ func TestMessagesReadShowsTheStatusOfMyMessages(t *testing.T) {
 		t.Errorf("%+v %s", r, r.StructuredContent)
 	}
 }
+
+func TestMessagesSendFileChecksTheTargetBeforeStaging(t *testing.T) {
+	rig := newMessagesRig(t)
+	for name, args := range map[string]map[string]any{
+		"no target":  {"name": "p.png", "base64": "AQID"},
+		"bad handle": {"to": "not a handle", "name": "p.png", "base64": "AQID"},
+		"both":       {"to": "a@example.com", "chat": "iMessage;+;chat1", "name": "p.png", "base64": "AQID"},
+	} {
+		if r := rig.call("messages_send_file", args); !r.IsError {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if rig.stage.name != "" || len(rig.sender.calls) != 0 {
+		t.Errorf("staged %q, sent %v", rig.stage.name, rig.sender.calls)
+	}
+}

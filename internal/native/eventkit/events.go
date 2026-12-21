@@ -260,7 +260,8 @@ func (s *Store) Events(ctx context.Context, from, to time.Time, calendarIDs []st
 	if to.Sub(from) > maxRange {
 		return nil, Invalid("the range is longer than 366 days")
 	}
-	all, err := s.events(ctx, "events", map[string]any{"from": wireTime(from, false), "to": wireTime(to, false), "calendarIds": calendarIDs})
+	all, err := s.events(ctx, "events", map[string]any{"from": wireTime(from, false), "to": wireTime(to, false), "calendarIds": calendarIDs,
+		"text": strings.TrimSpace(text), "limit": capLimit(limit) + 1})
 	if err != nil {
 		return nil, err
 	}
