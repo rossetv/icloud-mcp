@@ -331,7 +331,7 @@ static NSUInteger addAttendees(EKEvent *e, NSArray *people) {
 		[e addAttendee:attendee];
 		added++;
 	}
-	if (added == 0) fail(e.hasRecurrenceRules ? @"everyone given is already invited to this occurrence; for later ones, start from the next occurrence" : @"everyone given is already invited");
+	if (added == 0) fail(e.hasRecurrenceRules || e.isDetached ? @"everyone given is already invited to this occurrence; for later ones, start from the next occurrence" : @"everyone given is already invited");
 	return added;
 }
 
