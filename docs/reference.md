@@ -16,8 +16,13 @@ since for one someone else shared it cannot be shown to be restorable: delete it
 Mail refuses a few things: `from` must be one of Mail's own addresses; `mail_move` files anywhere except Trash (Junk is
 allowed; use `mail_move_to_trash` to remove); messages in On My Mac mailboxes are not supported. The forward tools take
 `attachments` and `attach_from` like the new and reply ones. A file sent with `messages_send_file` stays in a
-temporary folder for up to two hours, since Messages may read it later; it is swept hourly once it is over an hour old. `calendar_update_event`
-and `calendar_delete_event` with `span` `this` on a repeating event need `occurrence`; `all` means that occurrence and every later one.
+temporary folder for up to two hours, since Messages may read it later; it is swept hourly once it is over an hour old. `calendar_update_event`,
+`calendar_add_attendees` and `calendar_delete_event` with `span` `this` on a repeating event need `occurrence`; `all` means that occurrence and every later one.
+
+`calendar_add_attendees` invites up to 20 people at once, in a calendar that sends invitations.
+It refuses an event someone else organises. An event with no attendees has no organiser yet, so one that
+someone else made in a calendar they share with you is not refused. Apple has no public way to add attendees, so it uses EventKit calls Apple does not document;
+if a macOS update removes them, the tool says so and changes nothing.
 
 `notes_find` reads note text one note at a time for up to 20 seconds, so with more than about 1,400 notes
 it may return only notes whose names match, marked partial.

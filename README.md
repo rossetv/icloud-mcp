@@ -11,7 +11,7 @@ Keychain and Home are not included.
 | | Looks | Adds or changes | Sends, overwrites, trashes or deletes |
 |---|---|---|---|
 | Mail `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
-| Calendars `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `delete_event` |
+| Calendars `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attendees` `delete_event` |
 | Reminders `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | Contacts `contact_` | `search` `read` | `create` | `update` `delete` |
 | Notes `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
