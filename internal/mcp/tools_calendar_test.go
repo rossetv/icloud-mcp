@@ -54,9 +54,9 @@ func (f *fakeCalendar) UpdateEvent(_ context.Context, id string, occ *time.Time,
 	return f.returnedEv, f.err
 }
 
-func (f *fakeCalendar) AddAttendees(_ context.Context, id string, occ *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, error) {
+func (f *fakeCalendar) AddAttendees(_ context.Context, id string, occ *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, int, error) {
 	f.gotID, f.gotOcc, f.gotPeople, f.gotSpan = id, occ, people, span
-	return f.returnedEv, f.err
+	return f.returnedEv, 1, f.err
 }
 
 func (f *fakeCalendar) DeleteEvent(_ context.Context, id string, occ *time.Time, span eventkit.Span) (eventkit.Event, error) {
@@ -249,7 +249,7 @@ func TestUpdateEventRefusesABadSpan(t *testing.T) {
 func TestAddAttendeesReachesTheChosenOccurrenceAndCountsWhoWasInvited(t *testing.T) {
 	args := map[string]any{"id": "ev1", "occurrence": "2026-03-09T09:00:00Z", "span": "all",
 		"attendees": []map[string]any{{"email": "sam@example.com", "name": "Sam Example"}, {"email": "pat@example.org"}}}
-	for _, fail := range []error{nil, errors.New("boom")} {
+	for wantCount, fail := range map[int]error{1: nil, 2: errors.New("boom")} { // only the new ones, or all when it may have gone out
 		f := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}, err: fail}
 		res, entries := callWith(t, CalendarTools(f), "calendar_add_attendees", args)
 		if res.IsError != (fail != nil) {
@@ -260,7 +260,7 @@ func TestAddAttendeesReachesTheChosenOccurrenceAndCountsWhoWasInvited(t *testing
 			f.gotSpan != eventkit.FutureEvents || !slices.Equal(f.gotPeople, want) {
 			t.Errorf("store got %q %v %q %+v", f.gotID, f.gotOcc, f.gotSpan, f.gotPeople)
 		}
-		if len(entries) != 1 || entries[0].Recipients != 2 || entries[0].Span != "all" || !slices.Equal(entries[0].ItemIDs, []string{"ev1"}) {
+		if len(entries) != 1 || entries[0].Recipients != wantCount || entries[0].Span != "all" || !slices.Equal(entries[0].ItemIDs, []string{"ev1"}) {
 			t.Errorf("audit %+v", entries)
 		}
 	}

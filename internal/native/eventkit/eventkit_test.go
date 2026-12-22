@@ -109,8 +109,8 @@ const eventsReply = `{"result":[
  {"id":"a","calendarId":"c1","calendarTitle":"Home","title":"Team lunch","start":"2026-03-01T12:00:00Z","end":"2026-03-01T13:00:00Z","location":"Cafe DENTIST row"},
  {"id":"c","calendarId":"c1","calendarTitle":"Home","title":"Holiday","start":"2026-03-05","end":"2026-03-06","allDay":true,
   "recurrence":{"frequency":"weekly","interval":2,"count":4},
-  "attendees":[{"name":"Sam Example","url":"mailto:sam@example.com","role":"required","status":"accepted"}],
-  "organiser":{"name":"Pat Example","url":"mailto:pat@example.org","role":"chair","status":"accepted"}}]}`
+  "attendees":[{"name":"Sam Example","email":"sam@example.com","role":"required","status":"accepted"}],
+  "organiser":{"name":"Pat Example","email":"pat@example.org","role":"chair","status":"accepted"}}]}`
 
 func TestEventsAreSortedFilteredLimitedAndDecoded(t *testing.T) {
 	_, s := newFake(map[string]string{"events": eventsReply})
@@ -413,11 +413,17 @@ func TestAnUnknownTimeZoneIsRefusedBeforeTheBridge(t *testing.T) {
 }
 
 func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
-	_, s := newFake(map[string]string{"updateEvent": `{"error":"the end is before the start"}`})
-	_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)
-	var inv Invalid
-	if !errors.As(err, &inv) || err.Error() != "the end is before the start" {
-		t.Errorf("err = %v", err)
+	for _, reason := range []string{
+		"the end is before the start", "this version of macOS does not let the program add attendees",
+		"this event does not take new attendees", "everyone given is already invited",
+		"someone else organises this event, so only they can invite people",
+	} {
+		_, s := newFake(map[string]string{"updateEvent": `{"error":"` + reason + `"}`})
+		_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)
+		var inv Invalid
+		if !errors.As(err, &inv) || err.Error() != reason {
+			t.Errorf("%q: err = %v", reason, err)
+		}
 	}
 }
 
@@ -651,7 +657,7 @@ func TestAddAttendeesRefusesBadPeopleBeforeTheBridge(t *testing.T) {
 	for name, people := range cases {
 		f, s := newFake(nil)
 		var inv Invalid
-		if _, err := s.AddAttendees(t.Context(), "ev1", nil, people, ThisEvent); !errors.As(err, &inv) {
+		if _, _, err := s.AddAttendees(t.Context(), "ev1", nil, people, ThisEvent); !errors.As(err, &inv) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 		if len(f.ops) != 0 {
@@ -661,11 +667,11 @@ func TestAddAttendeesRefusesBadPeopleBeforeTheBridge(t *testing.T) {
 }
 
 func TestAddAttendeesSendsEachAddressOnce(t *testing.T) {
-	f, s := newFake(map[string]string{"addAttendees": `{"result":{"id":"ev1","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z",
-	  "attendees":[{"name":"Sam Example","url":"mailto:sam@example.com","role":"unknown","status":"pending"}]}}`})
+	f, s := newFake(map[string]string{"addAttendees": `{"result":{"added":1,"event":{"id":"ev1","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z",
+	  "attendees":[{"name":"Sam Example","email":"sam@example.com","role":"unknown","status":"pending"}]}}}`})
 	occ := day(3, 2, 9)
-	e, err := s.AddAttendees(t.Context(), "ev1", &occ, []Invitee{{Email: " sam@example.com ", Name: "Sam Example"}, {Email: "SAM@example.com"}}, FutureEvents)
-	if err != nil || len(e.Attendees) != 1 || e.Attendees[0].Email != "sam@example.com" {
+	e, added, err := s.AddAttendees(t.Context(), "ev1", &occ, []Invitee{{Email: " sam@example.com ", Name: "Sam Example"}, {Email: "SAM@example.com"}}, FutureEvents)
+	if err != nil || added != 1 || len(e.Attendees) != 1 || e.Attendees[0].Email != "sam@example.com" {
 		t.Fatalf("event %+v, err %v", e, err)
 	}
 	a := f.args["addAttendees"]

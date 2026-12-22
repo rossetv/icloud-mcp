@@ -133,7 +133,7 @@ func bridgeError(msg string) error {
 	case "the end is before the start", "the event has no start", "the event has no end", "the event has no calendar",
 		"the start is too far ahead", "the event is longer than its repeat", "the alarm is later than its repeat",
 		"this version of macOS does not let the program add attendees", "this event does not take new attendees",
-		"everyone given is already invited",
+		"everyone given is already invited", "someone else organises this event, so only they can invite people",
 		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range", "bad url", "bad recurrence":
 		return Invalid(msg)
 	}

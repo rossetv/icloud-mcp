@@ -11,6 +11,7 @@ static const NSUInteger kMaxReminders = 2000;
 + (id)attendeeWithName:(NSString *)name emailAddress:(NSString *)email;
 - (void)addAttendee:(id)attendee;
 - (BOOL)allowsAttendeesModifications;
+- (NSString *)emailAddress;
 @end
 
 static EKEventStore *store(void) {
@@ -116,8 +117,16 @@ static NSString *partStatus(EKParticipantStatus s) {
 	}
 }
 
+// partEmail is a participant's address; their URL is not always a mailto one.
+static NSString *partEmail(EKParticipant *p) {
+	NSString *email = [p respondsToSelector:@selector(emailAddress)] ? str([(id)p emailAddress]) : nil;
+	if (email.length) return email;
+	NSString *url = p.URL.absoluteString ?: @"";
+	return [url.lowercaseString hasPrefix:@"mailto:"] ? [url substringFromIndex:7] : @"";
+}
+
 static NSDictionary *partDict(EKParticipant *p) {
-	return @{@"name": p.name ?: @"", @"url": p.URL.absoluteString ?: @"", @"role": partRole(p.participantRole), @"status": partStatus(p.participantStatus)};
+	return @{@"name": p.name ?: @"", @"email": partEmail(p), @"role": partRole(p.participantRole), @"status": partStatus(p.participantStatus)};
 }
 
 static NSString *availName(EKEventAvailability a) {
@@ -281,6 +290,17 @@ static void save(EKEvent *e, EKSpan span) {
 	if (![store() saveEvent:e span:span commit:YES error:&err]) fail(saveFailure(err, @"could not save the event"));
 }
 
+// changeAndSave undoes the change when any of it fails: the store lives on, and a later save of the event would keep it.
+static void changeAndSave(EKEvent *e, EKSpan span, void (^change)(void)) {
+	@try {
+		change();
+		save(e, span);
+	} @catch (NSException *ex) {
+		[e rollback];
+		@throw;
+	}
+}
+
 // A repeating event changed or deleted "this only" needs the occurrence, or the first one is hit.
 static void needOccurrence(EKEvent *e, NSDictionary *a) {
 	if (e.hasRecurrenceRules && spanOf(a) == EKSpanThisEvent && parseTime(str(a[@"occurrence"])) == nil)
@@ -288,17 +308,18 @@ static void needOccurrence(EKEvent *e, NSDictionary *a) {
 }
 
 static BOOL isInvited(EKEvent *e, NSString *email) {
-	NSString *url = [@"mailto:" stringByAppendingString:email];
 	for (EKParticipant *p in e.attendees)
-		if ([p.URL.absoluteString caseInsensitiveCompare:url] == NSOrderedSame) return YES;
+		if ([partEmail(p) caseInsensitiveCompare:email] == NSOrderedSame) return YES;
 	return NO;
 }
 
-static void addAttendees(EKEvent *e, NSArray *people) {
+// addAttendees returns how many people it added; the rest were already invited.
+static NSUInteger addAttendees(EKEvent *e, NSArray *people) {
 	Class cls = NSClassFromString(@"EKAttendee");
 	if (![cls respondsToSelector:@selector(attendeeWithName:emailAddress:)] || ![e respondsToSelector:@selector(addAttendee:)] ||
 		![e respondsToSelector:@selector(allowsAttendeesModifications)])
 		fail(@"this version of macOS does not let the program add attendees");
+	if (e.organizer && !e.organizer.isCurrentUser) fail(@"someone else organises this event, so only they can invite people");
 	if (e.calendar.type == EKCalendarTypeLocal || ![e allowsAttendeesModifications]) fail(@"this event does not take new attendees");
 	NSUInteger added = 0;
 	for (NSDictionary *p in people) {
@@ -311,6 +332,7 @@ static void addAttendees(EKEvent *e, NSArray *people) {
 		added++;
 	}
 	if (added == 0) fail(@"everyone given is already invited");
+	return added;
 }
 
 static BOOL containsText(NSString *text, NSString *a, NSString *b, NSString *c) {
@@ -436,28 +458,24 @@ static id run(NSString *op, NSDictionary *a) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		if (str(a[@"calendarId"])) {
-			EKCalendar *c = [store() calendarWithIdentifier:a[@"calendarId"]];
-			if (!c) fail(@"unknown calendar");
-			checkWritable(c);
-			e.calendar = c;
-		}
-		applyEvent(e, a);
-		save(e, spanOf(a));
+		changeAndSave(e, spanOf(a), ^{
+			if (str(a[@"calendarId"])) {
+				EKCalendar *c = [store() calendarWithIdentifier:a[@"calendarId"]];
+				if (!c) fail(@"unknown calendar");
+				checkWritable(c);
+				e.calendar = c;
+			}
+			applyEvent(e, a);
+		});
 		return eventDict(e);
 	}
 	if ([op isEqualToString:@"addAttendees"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		@try {
-			addAttendees(e, [a[@"attendees"] isKindOfClass:NSArray.class] ? a[@"attendees"] : @[]);
-			save(e, spanOf(a));
-		} @catch (NSException *ex) {
-			[e rollback]; // or a later save of this event would send the invitations
-			@throw;
-		}
-		return eventDict(e);
+		__block NSUInteger added = 0;
+		changeAndSave(e, spanOf(a), ^{ added = addAttendees(e, [a[@"attendees"] isKindOfClass:NSArray.class] ? a[@"attendees"] : @[]); });
+		return @{@"event": eventDict(e), @"added": @(added)};
 	}
 	if ([op isEqualToString:@"deleteEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));

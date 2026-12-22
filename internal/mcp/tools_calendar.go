@@ -16,7 +16,7 @@ type CalendarStore interface {
 	Event(ctx context.Context, id string, occurrence *time.Time) (eventkit.Event, error)
 	CreateEvent(ctx context.Context, in eventkit.EventInput) (eventkit.Event, error)
 	UpdateEvent(ctx context.Context, id string, occurrence *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error)
-	AddAttendees(ctx context.Context, id string, occurrence *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, error)
+	AddAttendees(ctx context.Context, id string, occurrence *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, int, error)
 	DeleteEvent(ctx context.Context, id string, occurrence *time.Time, span eventkit.Span) (eventkit.Event, error)
 }
 
@@ -134,13 +134,13 @@ func (o eventOut) Audit() audit.Entry {
 }
 
 type attendeesAddedOut struct {
-	Event      eventkit.Event `json:"event" jsonschema:"the event with everyone now invited"`
-	span       string
-	recipients int
+	Event eventkit.Event `json:"event" jsonschema:"the event with everyone now invited"`
+	Added int            `json:"added" jsonschema:"how many people were newly invited"`
+	span  string
 }
 
 func (o attendeesAddedOut) Audit() audit.Entry {
-	return audit.Entry{ItemIDs: []string{o.Event.ID}, Recipients: o.recipients, Span: o.span}
+	return audit.Entry{ItemIDs: []string{o.Event.ID}, Recipients: o.Added, Span: o.span}
 }
 
 type eventDeletedOut struct {
@@ -230,8 +230,8 @@ func CalendarTools(s CalendarStore) Register {
 				for i, a := range in.Attendees {
 					people[i] = eventkit.Invitee{Email: a.Email, Name: a.Name}
 				}
-				e, err := s.AddAttendees(ctx, in.ID, occ, people, span)
-				return attendeesAddedOut{Event: e, span: spanWord(span), recipients: len(people)}, err
+				e, added, err := s.AddAttendees(ctx, in.ID, occ, people, span)
+				return attendeesAddedOut{Event: e, Added: added, span: spanWord(span)}, err
 			})
 
 		Destructive(ts, Tool{Name: "calendar_delete_event", OpenWorld: true,

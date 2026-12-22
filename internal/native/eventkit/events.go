@@ -105,11 +105,11 @@ type Event struct {
 }
 
 type wireParticipant struct {
-	Name, URL, Role, Status string
+	Name, Email, Role, Status string
 }
 
 func (p wireParticipant) attendee() Attendee {
-	return Attendee{Name: p.Name, Email: strings.TrimPrefix(strings.TrimPrefix(p.URL, "mailto:"), "MAILTO:"), Role: p.Role, Status: p.Status}
+	return Attendee(p)
 }
 
 type wireEvent struct {
@@ -446,20 +446,28 @@ func checkInvitees(people []Invitee) ([]Invitee, error) {
 }
 
 // AddAttendees invites people to an event, or to one occurrence and optionally
-// later ones, and keeps those already invited. The calendar's server sends the invitations.
-func (s *Store) AddAttendees(ctx context.Context, id string, occurrenceStart *time.Time, people []Invitee, span Span) (Event, error) {
+// later ones, keeps those already invited, and says how many were new. The calendar's server sends the invitations.
+func (s *Store) AddAttendees(ctx context.Context, id string, occurrenceStart *time.Time, people []Invitee, span Span) (Event, int, error) {
 	if id == "" {
-		return Event{}, errField("event id")
+		return Event{}, 0, errField("event id")
 	}
 	span, err := ParseSpan(string(span))
 	if err != nil {
-		return Event{}, err
+		return Event{}, 0, err
 	}
 	people, err = checkInvitees(people)
 	if err != nil {
-		return Event{}, err
+		return Event{}, 0, err
 	}
-	return s.oneEvent(ctx, "addAttendees", map[string]any{"id": id, "occurrence": occurrenceArg(occurrenceStart), "span": span, "attendees": people})
+	var r struct {
+		Event wireEvent
+		Added int
+	}
+	if err := s.do(ctx, permCalendars, "addAttendees", map[string]any{"id": id, "occurrence": occurrenceArg(occurrenceStart), "span": span, "attendees": people}, &r); err != nil {
+		return Event{}, 0, err
+	}
+	e, err := r.Event.event()
+	return e, r.Added, err
 }
 
 // DeleteEvent removes an event, or one occurrence and optionally later ones, and
