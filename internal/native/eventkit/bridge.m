@@ -331,7 +331,7 @@ static NSUInteger addAttendees(EKEvent *e, NSArray *people) {
 		[e addAttendee:attendee];
 		added++;
 	}
-	if (added == 0) fail(@"everyone given is already invited");
+	if (added == 0) fail(e.hasRecurrenceRules ? @"everyone given is already invited to this occurrence; for later ones, start from the next occurrence" : @"everyone given is already invited");
 	return added;
 }
 
@@ -534,9 +534,14 @@ static id run(NSString *op, NSDictionary *a) {
 	}
 	if ([op isEqualToString:@"updateReminder"]) {
 		EKReminder *r = findReminder(str(a[@"id"]));
-		applyReminder(r, a);
-		if (a[@"completed"]) r.completed = [a[@"completed"] boolValue];
-		saveReminder(r);
+		@try {
+			applyReminder(r, a);
+			if (a[@"completed"]) r.completed = [a[@"completed"] boolValue];
+			saveReminder(r);
+		} @catch (NSException *ex) {
+			[r rollback];
+			@throw;
+		}
 		return reminderDict(r);
 	}
 	if ([op isEqualToString:@"deleteReminder"]) {

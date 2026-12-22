@@ -416,6 +416,7 @@ func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
 	for _, reason := range []string{
 		"the end is before the start", "this version of macOS does not let the program add attendees",
 		"this event does not take new attendees", "everyone given is already invited",
+		"everyone given is already invited to this occurrence; for later ones, start from the next occurrence",
 		"someone else organises this event, so only they can invite people",
 	} {
 		_, s := newFake(map[string]string{"updateEvent": `{"error":"` + reason + `"}`})
