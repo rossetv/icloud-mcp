@@ -637,3 +637,43 @@ func TestACallWaitingForTheStoreLeavesWhenItsContextEndsAndStartsNothing(t *test
 		t.Errorf("bridge ran %d times, want only the live call", calls.Load())
 	}
 }
+
+func TestAddAttendeesRefusesBadPeopleBeforeTheBridge(t *testing.T) {
+	many := make([]Invitee, maxInvitees+1)
+	for i := range many {
+		many[i].Email = strings.Repeat("a", i+1) + "@example.com"
+	}
+	cases := map[string][]Invitee{
+		"nobody": nil, "no address": {{Name: "Sam"}}, "no domain": {{Email: "sam"}},
+		"mailto header": {{Email: "sam?cc=pat@example.com"}}, "two addresses": {{Email: "sam@example.com,pat@example.com"}},
+		"name with a line break": {{Email: "sam@example.com", Name: "Sam\nExample"}}, "too many": many,
+	}
+	for name, people := range cases {
+		f, s := newFake(nil)
+		var inv Invalid
+		if _, err := s.AddAttendees(t.Context(), "ev1", nil, people, ThisEvent); !errors.As(err, &inv) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if len(f.ops) != 0 {
+			t.Errorf("%s: reached the bridge", name)
+		}
+	}
+}
+
+func TestAddAttendeesSendsEachAddressOnce(t *testing.T) {
+	f, s := newFake(map[string]string{"addAttendees": `{"result":{"id":"ev1","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z",
+	  "attendees":[{"name":"Sam Example","url":"mailto:sam@example.com","role":"unknown","status":"pending"}]}}`})
+	occ := day(3, 2, 9)
+	e, err := s.AddAttendees(t.Context(), "ev1", &occ, []Invitee{{Email: " sam@example.com ", Name: "Sam Example"}, {Email: "SAM@example.com"}}, FutureEvents)
+	if err != nil || len(e.Attendees) != 1 || e.Attendees[0].Email != "sam@example.com" {
+		t.Fatalf("event %+v, err %v", e, err)
+	}
+	a := f.args["addAttendees"]
+	people, _ := a["attendees"].([]any)
+	if a["id"] != "ev1" || a["span"] != "future" || a["occurrence"] != "2026-03-02T09:00:00Z" || len(people) != 1 {
+		t.Fatalf("args %v", a)
+	}
+	if p, _ := people[0].(map[string]any); p["email"] != "sam@example.com" || p["name"] != "Sam Example" {
+		t.Errorf("person %v", p)
+	}
+}

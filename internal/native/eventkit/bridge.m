@@ -5,6 +5,14 @@
 static const NSTimeInterval kFetchTimeout = 30;
 static const NSUInteger kMaxReminders = 2000;
 
+// EventKit can add attendees, but its public headers leave these out. Check each with
+// respondsToSelector: before calling it, since a macOS update may remove it.
+@interface NSObject (EventKitAttendees)
++ (id)attendeeWithName:(NSString *)name emailAddress:(NSString *)email;
+- (void)addAttendee:(id)attendee;
+- (BOOL)allowsAttendeesModifications;
+@end
+
 static EKEventStore *store(void) {
 	static EKEventStore *s;
 	static dispatch_once_t once;
@@ -279,6 +287,32 @@ static void needOccurrence(EKEvent *e, NSDictionary *a) {
 		fail(@"this event repeats; say which occurrence");
 }
 
+static BOOL isInvited(EKEvent *e, NSString *email) {
+	NSString *url = [@"mailto:" stringByAppendingString:email];
+	for (EKParticipant *p in e.attendees)
+		if ([p.URL.absoluteString caseInsensitiveCompare:url] == NSOrderedSame) return YES;
+	return NO;
+}
+
+static void addAttendees(EKEvent *e, NSArray *people) {
+	Class cls = NSClassFromString(@"EKAttendee");
+	if (![cls respondsToSelector:@selector(attendeeWithName:emailAddress:)] || ![e respondsToSelector:@selector(addAttendee:)] ||
+		![e respondsToSelector:@selector(allowsAttendeesModifications)])
+		fail(@"this version of macOS does not let the program add attendees");
+	if (e.calendar.type == EKCalendarTypeLocal || ![e allowsAttendeesModifications]) fail(@"this event does not take new attendees");
+	NSUInteger added = 0;
+	for (NSDictionary *p in people) {
+		NSString *email = str(p[@"email"]), *name = str(p[@"name"]);
+		if (email.length == 0) fail(@"an attendee has no email");
+		if (isInvited(e, email)) continue;
+		id attendee = [cls attendeeWithName:name.length ? name : nil emailAddress:email];
+		if (!attendee) fail(@"could not add the attendee");
+		[e addAttendee:attendee];
+		added++;
+	}
+	if (added == 0) fail(@"everyone given is already invited");
+}
+
 static BOOL containsText(NSString *text, NSString *a, NSString *b, NSString *c) {
 	if (text.length == 0) return YES;
 	for (NSString *f in @[a ?: @"", b ?: @"", c ?: @""])
@@ -410,6 +444,19 @@ static id run(NSString *op, NSDictionary *a) {
 		}
 		applyEvent(e, a);
 		save(e, spanOf(a));
+		return eventDict(e);
+	}
+	if ([op isEqualToString:@"addAttendees"]) {
+		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
+		checkWritable(e.calendar);
+		needOccurrence(e, a);
+		@try {
+			addAttendees(e, [a[@"attendees"] isKindOfClass:NSArray.class] ? a[@"attendees"] : @[]);
+			save(e, spanOf(a));
+		} @catch (NSException *ex) {
+			[e rollback]; // or a later save of this event would send the invitations
+			@throw;
+		}
 		return eventDict(e);
 	}
 	if ([op isEqualToString:@"deleteEvent"]) {

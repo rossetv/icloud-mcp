@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -14,6 +16,7 @@ const (
 	maxAlarmMin = 40320
 	maxCount    = 1000
 	maxInterval = 999
+	maxInvitees = 20
 )
 
 // Span says how far a change to a repeating event reaches.
@@ -405,6 +408,58 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *tim
 		return Event{}, Invalid("nothing to change")
 	}
 	return s.oneEvent(ctx, "updateEvent", a)
+}
+
+// Invitee is someone to invite to an event.
+type Invitee struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+}
+
+// emailPattern allows a plain address only: it goes into a mailto URL, where ?, % and & have a meaning.
+var emailPattern = regexp.MustCompile(`^[A-Za-z0-9._+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+
+// checkInvitees trims the people to invite and drops repeated addresses.
+func checkInvitees(people []Invitee) ([]Invitee, error) {
+	seen := map[string]bool{}
+	var out []Invitee
+	for _, p := range people {
+		p.Email, p.Name = strings.TrimSpace(p.Email), strings.TrimSpace(p.Name)
+		if !emailPattern.MatchString(p.Email) {
+			return nil, Invalid("each attendee needs a plain email address like sam@example.com")
+		}
+		if strings.ContainsFunc(p.Name, unicode.IsControl) {
+			return nil, Invalid("an attendee's name must be one line of text")
+		}
+		if key := strings.ToLower(p.Email); !seen[key] {
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errField("an attendee")
+	}
+	if len(out) > maxInvitees {
+		return nil, Invalid("at most 20 attendees can be added at once")
+	}
+	return out, nil
+}
+
+// AddAttendees invites people to an event, or to one occurrence and optionally
+// later ones, and keeps those already invited. The calendar's server sends the invitations.
+func (s *Store) AddAttendees(ctx context.Context, id string, occurrenceStart *time.Time, people []Invitee, span Span) (Event, error) {
+	if id == "" {
+		return Event{}, errField("event id")
+	}
+	span, err := ParseSpan(string(span))
+	if err != nil {
+		return Event{}, err
+	}
+	people, err = checkInvitees(people)
+	if err != nil {
+		return Event{}, err
+	}
+	return s.oneEvent(ctx, "addAttendees", map[string]any{"id": id, "occurrence": occurrenceArg(occurrenceStart), "span": span, "attendees": people})
 }
 
 // DeleteEvent removes an event, or one occurrence and optionally later ones, and

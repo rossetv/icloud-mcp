@@ -53,7 +53,7 @@ func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 		"messages_send_text", "messages_send_file",
 		"notes_list_folders", "notes_find", "notes_read", "notes_create", "notes_change", "notes_move_to_trash",
 		"calendar_list_calendars", "calendar_find_events", "calendar_read_event", "calendar_create_event",
-		"calendar_update_event", "calendar_delete_event",
+		"calendar_update_event", "calendar_add_attendees", "calendar_delete_event",
 		"drive_list", "drive_search", "drive_read", "drive_create_file", "drive_create_folder", "drive_move", "drive_replace_file", "drive_move_to_trash",
 		"reminder_list_lists", "reminder_find", "reminder_create", "reminder_update", "reminder_complete", "reminder_delete",
 		"contact_search", "contact_read", "contact_create", "contact_update", "contact_delete",

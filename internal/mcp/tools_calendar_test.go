@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ type fakeCalendar struct {
 	gotID      string
 	gotOcc     *time.Time
 	gotSpan    eventkit.Span
+	gotPeople  []eventkit.Invitee
 	returnedEv eventkit.Event
 }
 
@@ -48,6 +51,11 @@ func (f *fakeCalendar) CreateEvent(_ context.Context, in eventkit.EventInput) (e
 
 func (f *fakeCalendar) UpdateEvent(_ context.Context, id string, occ *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error) {
 	f.gotID, f.gotOcc, f.gotPatch, f.gotSpan = id, occ, p, span
+	return f.returnedEv, f.err
+}
+
+func (f *fakeCalendar) AddAttendees(_ context.Context, id string, occ *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, error) {
+	f.gotID, f.gotOcc, f.gotPeople, f.gotSpan = id, occ, people, span
 	return f.returnedEv, f.err
 }
 
@@ -80,7 +88,8 @@ func TestEverySafetyHintMatchesTheToolKind(t *testing.T) {
 	want := map[string]string{
 		"calendar_list_calendars": "read", "calendar_find_events": "read", "calendar_read_event": "read",
 		"calendar_create_event": "write", "calendar_update_event": "destructive", "calendar_delete_event": "destructive",
-		"reminder_list_lists": "read", "reminder_find": "read", "reminder_create": "write",
+		"calendar_add_attendees": "destructive",
+		"reminder_list_lists":    "read", "reminder_find": "read", "reminder_create": "write",
 		"reminder_update": "destructive", "reminder_complete": "destructive", "reminder_delete": "destructive",
 		"contact_search": "read", "contact_read": "read", "contact_create": "write",
 		"contact_update": "destructive", "contact_delete": "destructive",
@@ -234,6 +243,26 @@ func TestUpdateEventRefusesABadSpan(t *testing.T) {
 	res, _ := callWith(t, CalendarTools(f), "calendar_update_event", map[string]any{"id": "ev1", "title": "x", "span": "forever"})
 	if !res.IsError || !strings.Contains(res.text(), "span") || f.gotID != "" {
 		t.Errorf("result %q, store reached %q", res.text(), f.gotID)
+	}
+}
+
+func TestAddAttendeesReachesTheChosenOccurrenceAndCountsWhoWasInvited(t *testing.T) {
+	args := map[string]any{"id": "ev1", "occurrence": "2026-03-09T09:00:00Z", "span": "all",
+		"attendees": []map[string]any{{"email": "sam@example.com", "name": "Sam Example"}, {"email": "pat@example.org"}}}
+	for _, fail := range []error{nil, errors.New("boom")} {
+		f := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}, err: fail}
+		res, entries := callWith(t, CalendarTools(f), "calendar_add_attendees", args)
+		if res.IsError != (fail != nil) {
+			t.Fatalf("error %v: %s", res.IsError, res.text())
+		}
+		want := []eventkit.Invitee{{Email: "sam@example.com", Name: "Sam Example"}, {Email: "pat@example.org"}}
+		if f.gotID != "ev1" || f.gotOcc == nil || !f.gotOcc.Equal(time.Date(2026, 3, 9, 9, 0, 0, 0, time.UTC)) ||
+			f.gotSpan != eventkit.FutureEvents || !slices.Equal(f.gotPeople, want) {
+			t.Errorf("store got %q %v %q %+v", f.gotID, f.gotOcc, f.gotSpan, f.gotPeople)
+		}
+		if len(entries) != 1 || entries[0].Recipients != 2 || entries[0].Span != "all" || !slices.Equal(entries[0].ItemIDs, []string{"ev1"}) {
+			t.Errorf("audit %+v", entries)
+		}
 	}
 }
 
