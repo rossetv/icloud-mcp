@@ -167,8 +167,11 @@ func TestSearchTextPagesGiveEachMatchOnceWhereverTheTimeRunsOut(t *testing.T) {
 						}
 						if len(p.Items) == 0 && p.NextCursor != "" {
 							emptyPages++
-							if left >= 0 || !p.Partial || p.SearchedTo.IsZero() {
-								t.Fatalf("an empty page with time left: partial=%v, searched to %v", p.Partial, p.SearchedTo)
+							if left >= 0 || !p.Partial {
+								t.Fatalf("an empty page with time left, partial=%v", p.Partial)
+							}
+							if at, err := decodeCursor(p.NextCursor); err != nil || p.SearchedTo.Unix() != at.date {
+								t.Fatalf("searched to %v, but the next page goes on from %v, %v", p.SearchedTo, time.Unix(at.date, 0).UTC(), err)
 							}
 						}
 						if len(p.Items) > limit {
