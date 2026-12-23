@@ -93,7 +93,8 @@ that service sends it on. A message that takes longer than `limits.call_timeout_
 ## Upload links
 
 Claude can file a mail attachment, such as a receipt, in another of your apps, if that app's connector gives out
-one-time upload links. List where those links start:
+one-time upload links. Update iCloud MCP before you add this setting: an older version does not start with it. Then list
+where those links start:
 
 ```json
 "upload_links": ["https://budget.example.com/drop/", "https://archive.example.com/drop/"]
@@ -104,5 +105,5 @@ match the start of the link letter for letter; after it comes only a token of 20
 List only addresses that are yours: Claude is not told to ask you before an upload.
 
 The app gets one `POST` whose body is the file. It answers 200 and a JSON object of up to 8 KiB once it has taken the
-file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds if it wants Claude to wait. An
-upload that takes longer than `limits.call_timeout_seconds` is cut off.
+file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude
+to wait. Three uploads run at once and others wait their turn, all within `limits.call_timeout_seconds`.
