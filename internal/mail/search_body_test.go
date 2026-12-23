@@ -238,6 +238,24 @@ func TestSearchTextCountsTheMessagesItCouldNotSearchInFull(t *testing.T) {
 	}
 }
 
+func TestSearchTextTimeAlsoEndsTheDatabaseQuery(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "s", body: "needle", date: noon})
+	// Asking whether a message has a label never ends.
+	f.sql.WriteString(`DROP TABLE labels; CREATE VIEW labels AS
+WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x AS message_id, x AS mailbox_id FROM c WHERE x < 0;`)
+	s := f.open()
+	s.scanContext = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 10*time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := s.Search(ctx, Query{Text: "needle", MailboxIDs: []int64{6}})
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Errorf("err = %v, and the call's own time: %v", err, ctx.Err())
+	}
+}
+
 func TestSearchTextStopsWhenTheCallIsCancelled(t *testing.T) {
 	f := newFixture(t, true)
 	for i := int64(1); i <= 3; i++ {
