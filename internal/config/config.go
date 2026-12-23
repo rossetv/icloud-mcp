@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,7 @@ type Config struct {
 	Auth              Auth       `json:"auth"`
 	GatewaySecretFile string     `json:"gateway_secret_file"`
 	AuditLog          string     `json:"audit_log"`
+	TranscribeURL     string     `json:"transcribe_url"`
 	Limits            Limits     `json:"-"`
 	RawLimits         limitsFile `json:"limits"`
 
@@ -163,6 +165,12 @@ func (c *Config) validate() []error {
 		bad("gateway_secret_file: must be an absolute path")
 	}
 
+	if c.TranscribeURL != "" {
+		if err := checkTranscribeURL(c.TranscribeURL); err != nil {
+			bad("transcribe_url: %v", err)
+		}
+	}
+
 	a := &c.Auth
 	switch a.Mode {
 	case ModeCloudflare:
@@ -251,6 +259,22 @@ func checkListen(addr string, allowNonLoopback bool) error {
 	}
 	if !isLoopback(host) && !allowNonLoopback {
 		return errors.New("must be a loopback address unless allow_non_loopback is true")
+	}
+	return nil
+}
+
+// checkTranscribeURL allows only a service on this Mac, named by its address so
+// that no name lookup can send voice messages elsewhere.
+func checkTranscribeURL(v string) error {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.Path == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("must be http://127.0.0.1:PORT/PATH")
+	}
+	if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+		return errors.New("must be a loopback address, such as 127.0.0.1")
+	}
+	if p, err := strconv.Atoi(u.Port()); err != nil || p < 1 || p > 65535 {
+		return errors.New("port must be 1 to 65535")
 	}
 	return nil
 }

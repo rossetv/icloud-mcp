@@ -66,6 +66,7 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `auth` | `cloudflare` | `cloudflare` or `token`, never both |
 | `gateway_secret_file` | made for you | optional; the secret your proxy sends |
 | `audit_log` | `/Library/Logs/icloud-mcp/audit.log` | |
+| `transcribe_url` | | optional; see [Voice messages](#voice-messages) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |
@@ -73,3 +74,17 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 
 A secret file has at least 32 characters, mode 0600, belongs to you, and stays in
 `/Library/Application Support/icloud-mcp/`, where the Drive tools cannot read it.
+
+## Voice messages
+
+Where Apple made a transcript of a voice message, Claude sees it without any setup. For the rest, name a
+speech-to-text service that runs on this Mac:
+
+```json
+"transcribe_url": "http://127.0.0.1:8178/v1/audio/transcriptions"
+```
+
+It gets a `POST` as OpenAI's transcription service does, with the voice message in `file`, and must answer
+`{"text": "..."}`. The message comes as Apple stores it, Opus in a CAF file, and it is a stranger's file: run the
+service in a container or a sandbox. Only a loopback address is allowed, so the audio does not leave this Mac unless
+that service sends it on. A message that takes longer than `limits.call_timeout_seconds` fails.

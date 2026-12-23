@@ -17,6 +17,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
+	"github.com/rossetv/icloud-mcp/internal/transcribe"
 )
 
 const (
@@ -94,6 +95,10 @@ var sentinelWords = map[string]map[error]string{
 		messages.ErrCursor:       "invalid cursor; list again from the start",
 		messages.ErrNotFile:      "attachment is not a regular file",
 		messages.ErrEmptySearch:  "text is required",
+
+		transcribe.ErrTooLong:     "the voice message is too long to transcribe",
+		transcribe.ErrRefused:     "the transcription service could not read this voice message",
+		transcribe.ErrUnavailable: "the transcription service did not answer; try again later",
 	},
 	"calendar": {
 		eventkit.ErrNotFound:        "not found; list or search again",

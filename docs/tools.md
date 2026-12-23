@@ -36,4 +36,7 @@ and say the result is partial.
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
 three. It saves files up to 10 MB.
 
-**Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours.
+**Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice message comes with
+Apple's transcript where macOS made one. Claude can get the words of the others too, if you
+[set up a transcription service](connect.md#voice-messages). Messages deletes a voice message soon after you play it,
+unless you press Keep; without a transcript its words are then gone.

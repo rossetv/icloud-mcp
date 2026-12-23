@@ -32,6 +32,9 @@ type Store struct {
 	unit int64 // database ticks per second
 	now  func() time.Time
 
+	// Transcribe turns a voice message Apple did not transcribe into text. Nil when no service is set.
+	Transcribe func(ctx context.Context, audio []byte) (string, error)
+
 	queries atomic.Int64 // attachment queries run, for tests
 }
 
@@ -188,6 +191,8 @@ type Message struct {
 	Date           time.Time
 	From           string // the sender's handle, or "me"
 	Text           string
+	Voice          bool   // a voice message
+	Transcript     string // what a voice message says, where Apple transcribed it
 	HasAttachments bool
 	Attachments    []Attachment
 	Status         string // for a message from me: one of the Status values; empty otherwise
@@ -221,7 +226,7 @@ type MessagePage struct {
 
 const msgSelect = `SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, COALESCE(h.id,''),
  COALESCE(m.cache_has_attachments,0), COALESCE((SELECT chat_id FROM chat_message_join WHERE message_id=m.ROWID LIMIT 1),0),
- COALESCE(m.is_sent,0), COALESCE(m.is_delivered,0), COALESCE(m.error,0)
+ COALESCE(m.is_sent,0), COALESCE(m.is_delivered,0), COALESCE(m.error,0), COALESCE(m.is_audio_message,0)
 FROM message m LEFT JOIN handle h ON h.ROWID=m.handle_id WHERE COALESCE(m.associated_message_type,0)=0 AND m.item_type=0 `
 
 // Messages returns up to limit messages of a chat older than before (or the newest when nil).
@@ -252,10 +257,10 @@ func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		var m Message
-		var date, fromMe, hasAtt, sent, delivered, code int64
+		var date, fromMe, hasAtt, sent, delivered, code, voice int64
 		var text sqlite.NullString
 		var body []byte
-		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID, &sent, &delivered, &code); err != nil {
+		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID, &sent, &delivered, &code, &voice); err != nil {
 			return nil, err
 		}
 		m.Date, m.HasAttachments = s.toTime(date), hasAtt != 0
@@ -269,6 +274,9 @@ func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
 			}
 		}
 		m.Text = strings.TrimSpace(strings.ReplaceAll(m.Text, "\uFFFC", ""))
+		if m.Voice = voice != 0; m.Voice {
+			m.Transcript = voiceTranscript(body)
+		}
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
