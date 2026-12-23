@@ -1,0 +1,346 @@
+package eventkit
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// newDraft returns a Store whose one reminder is made by the real bridge and never
+// saved: every change so far is made again on a new reminder, and it reads that.
+// That needs no access and touches nothing. With foreign, the first change also
+// puts on what another program could have.
+func newDraft(foreign bool) *Store {
+	var steps []map[string]any
+	return newStore(func(raw string) string {
+		var r struct {
+			Op   string
+			Args map[string]any
+		}
+		if err := json.Unmarshal([]byte(raw), &r); err != nil || r.Op == "status" {
+			return allowed
+		}
+		if foreign && len(steps) == 0 {
+			r.Args["foreign"] = true
+		}
+		next := append(steps[:len(steps):len(steps)], r.Args)
+		body, _ := json.Marshal(request{Op: "draftReminder", Args: map[string]any{"steps": next}})
+		var out struct {
+			Result []json.RawMessage
+			Error  string
+		}
+		raw = nativeInvoke(string(body))
+		if err := json.Unmarshal([]byte(raw), &out); err != nil || out.Error != "" {
+			return raw
+		}
+		steps = next
+		return `{"result":` + string(out.Result[len(out.Result)-1]) + `}`
+	})
+}
+
+func made(t *testing.T, s *Store, p ReminderPlan) Reminder {
+	t.Helper()
+	r, err := s.CreateReminder(t.Context(), ReminderInput{Title: "Water the plants", Notes: "the big ones", Priority: 1, URL: "https://example.com/plants", ReminderPlan: p})
+	if err != nil {
+		t.Fatalf("create %+v: %v", p, err)
+	}
+	return r
+}
+
+func changed(t *testing.T, s *Store, p ReminderPatch) Reminder {
+	t.Helper()
+	r, err := s.UpdateReminder(t.Context(), "r", p)
+	if err != nil {
+		t.Fatalf("update %+v: %v", p, err)
+	}
+	return r
+}
+
+func office() *Place {
+	return &Place{Title: "Office", Latitude: ptr(53.5), Longitude: ptr(-6.5), Radius: 150, When: "leaving"}
+}
+
+func daily() *ReminderRecurrence {
+	return &ReminderRecurrence{Recurrence: Recurrence{Frequency: "daily"}}
+}
+
+// text is a reminder as a tool returns it, without the id, which is new each time.
+func text(t *testing.T, r Reminder) string {
+	t.Helper()
+	r.ID = ""
+	slices.Sort(r.Alarms)
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestADailyHabitIsDueByTheClockRepeatsAndRings(t *testing.T) {
+	r := made(t, newDraft(false), ReminderPlan{Due: "2026-03-01T10:00:00", Recurrence: daily()})
+	want := `{"id":"","listId":"","list":"","title":"Water the plants","notes":"the big ones","due":"2026-03-01T10:00:00",` +
+		`"recurrence":{"frequency":"daily","interval":1},"alarms":[0],"priority":1,"completed":false,"url":"https://example.com/plants"}`
+	if got := text(t, r); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestEveryOptionReadsBackAsItWasSet(t *testing.T) {
+	until := time.Date(2027, 1, 31, 23, 59, 59, 0, time.UTC)
+	at := time.Date(2026, 2, 27, 8, 0, 0, 0, time.UTC)
+	r := made(t, newDraft(false), ReminderPlan{Due: "2026-03-02T18:00:00", TimeZone: "America/New_York", Start: "2026-03-01T09:00:00",
+		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"Last Fri", "2nd tue", "mon"},
+			Months: []int{3, 9}, WeeksOfYear: []int{-1}, DaysOfYear: []int{100}, SetPositions: []int{-1}},
+		Alarms: []int{30, 0}, AlarmsAt: []time.Time{at}, Place: office()})
+	at, until = at.In(r.AlarmsAt[0].Location()), until.In(time.Local)
+	want := Reminder{Title: "Water the plants", Notes: "the big ones", Priority: 1, URL: "https://example.com/plants",
+		Due: "2026-03-02T18:00:00-05:00", Start: "2026-03-01T09:00:00-05:00", TimeZone: "America/New_York",
+		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"last friday", "second tuesday", "monday"},
+			Months: []int{3, 9}, WeeksOfYear: []int{-1}, DaysOfYear: []int{100}, SetPositions: []int{-1}},
+		Alarms: []float64{0, 30}, AlarmsAt: []time.Time{at}, Place: office()}
+	if got, want := text(t, r), text(t, want); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	m := made(t, newDraft(false), ReminderPlan{Due: "2026-03-31", Recurrence: &ReminderRecurrence{
+		Recurrence: Recurrence{Frequency: "monthly", Count: 4}, MonthDays: []int{1, -1}}})
+	if got := text(t, m); !strings.Contains(got, `"due":"2026-03-31","recurrence":{"frequency":"monthly","interval":1,"count":4,"monthDays":[1,-1]},"priority"`) {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestChangingOneFieldLeavesTheRest(t *testing.T) {
+	full := ReminderPlan{Due: "2026-03-02T18:00:00", Start: "2026-03-01T09:00:00", Recurrence: daily(), Alarms: []int{30},
+		AlarmsAt: []time.Time{time.Date(2026, 2, 27, 8, 0, 0, 0, time.UTC)}, Place: office()}
+	for name, c := range map[string]struct {
+		patch  ReminderPatch
+		expect func(*Reminder)
+	}{
+		"title":    {ReminderPatch{Title: ptr("Milk")}, func(r *Reminder) { r.Title = "Milk" }},
+		"notes":    {ReminderPatch{Notes: ptr("")}, func(r *Reminder) { r.Notes = "" }},
+		"priority": {ReminderPatch{Priority: ptr(0)}, func(r *Reminder) { r.Priority = 0 }},
+		"url":      {ReminderPatch{URL: ptr("")}, func(r *Reminder) { r.URL = "" }},
+		"due": {ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-05T07:30:00"}},
+			func(r *Reminder) { r.Due = "2026-03-05T07:30:00" }},
+		"start":        {ReminderPatch{ClearStart: true}, func(r *Reminder) { r.Start = "" }},
+		"repeat":       {ReminderPatch{ClearRecurrence: true}, func(r *Reminder) { r.Recurrence = nil }},
+		"place":        {ReminderPatch{ClearPlace: true}, func(r *Reminder) { r.Place = nil }},
+		"alarms":       {ReminderPatch{ReminderPlan: ReminderPlan{Alarms: []int{}}}, func(r *Reminder) { r.Alarms = nil }},
+		"other alarms": {ReminderPatch{ReminderPlan: ReminderPlan{Alarms: []int{5}}}, func(r *Reminder) { r.Alarms = []float64{5} }},
+		"set times":    {ReminderPatch{ReminderPlan: ReminderPlan{AlarmsAt: []time.Time{}}}, func(r *Reminder) { r.AlarmsAt = nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newDraft(false)
+			want := made(t, s, full)
+			c.expect(&want)
+			if got, want := text(t, changed(t, s, c.patch)), text(t, want); got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+func TestWhatAnotherProgramPutOnAReminderIsShownAndKept(t *testing.T) {
+	s := newDraft(true)
+	r := made(t, s, ReminderPlan{Due: "2026-03-02T18:00:00"})
+	if slices.Sort(r.Alarms); !slices.Equal(r.Alarms, []float64{-10, 1.5}) || !slices.Equal(r.Other, []string{"an alarm that sends an email"}) || r.Location != "Room 4" {
+		t.Errorf("alarms %v, other %v, location %q", r.Alarms, r.Other, r.Location)
+	}
+	if r.Place == nil || r.Place.Title != "Car" || r.Place.Latitude != nil || r.Place.When != "" || r.Recurrence == nil || len(r.OtherRecurrences) != 1 {
+		t.Errorf("place %+v, repeats %+v and %+v", r.Place, r.Recurrence, r.OtherRecurrences)
+	}
+	r.Title, r.Due = "Milk", "2026-03-04T18:00:00"
+	got := changed(t, s, ReminderPatch{Title: ptr("Milk"), ReminderPlan: ReminderPlan{Due: "2026-03-04T18:00:00"}})
+	if got, want := text(t, got), text(t, r); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestADueTimeWithAZoneIsOneMomentAndOneWithoutIsAClock(t *testing.T) {
+	forms := []ReminderPlan{{Due: "2026-07-01"}, {Due: "2026-07-01T10:00:00"}, {Due: "2026-07-01T10:00:00", TimeZone: "Asia/Tokyo"},
+		{Due: "2026-07-01T10:00:00Z", TimeZone: "America/New_York"}}
+	reads := [][2]string{{"2026-07-01", ""}, {"2026-07-01T10:00:00", ""}, {"2026-07-01T10:00:00+09:00", "Asia/Tokyo"}, {"2026-07-01T06:00:00-04:00", "America/New_York"}}
+	for i, from := range forms {
+		for j, to := range forms {
+			for _, start := range []When{"", "2026-06-01"} {
+				s := newDraft(false)
+				from.Start = start
+				if start != "" && !from.Due.AllDay() {
+					from.Start = start + "T08:00:00"
+				}
+				if from.Due == "2026-07-01T10:00:00Z" && start != "" {
+					from.Start += "Z"
+				}
+				made(t, s, from)
+				to.Alarms = []int{}
+				if to.Start = ""; to.Due.AllDay() {
+					to.Start = start // a start with a time does not go with a day
+				}
+				r := changed(t, s, ReminderPatch{ReminderPlan: to})
+				if string(r.Due) != reads[j][0] || r.TimeZone != reads[j][1] || (r.Start == "") != (start == "") {
+					t.Errorf("from %s to %s with start %q: due %q in %q, start %q", reads[i], reads[j], from.Start, r.Due, r.TimeZone, r.Start)
+				}
+			}
+		}
+	}
+}
+
+func TestAMomentWithNoNamedZoneIsKeptAsThatMoment(t *testing.T) {
+	r := made(t, newDraft(false), ReminderPlan{Due: "2026-03-01T09:30:00-08:00"})
+	if at, ok := r.Due.At(); !ok || at.Unix() != 1772386200 || r.TimeZone == "" {
+		t.Errorf("due %q in zone %q", r.Due, r.TimeZone)
+	}
+}
+
+func TestTheAlarmOfADueTimeFollowsItAndASetTimeStays(t *testing.T) {
+	due, ok := When("2026-03-02T18:00:00").At()
+	if !ok {
+		t.Fatal("no time")
+	}
+	set := due.Add(-26 * time.Hour)
+	s := newDraft(false)
+	// The Reminders app writes the alert of a due time as an alarm set for that moment.
+	r := made(t, s, ReminderPlan{Due: "2026-03-02T18:00:00", Alarms: []int{}, AlarmsAt: []time.Time{due, set}})
+	if !slices.Equal(r.Alarms, []float64{0}) || len(r.AlarmsAt) != 1 {
+		t.Fatalf("alarms %v at %v", r.Alarms, r.AlarmsAt)
+	}
+	r = changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-09T07:00:00"}})
+	if !slices.Equal(r.Alarms, []float64{0}) || len(r.AlarmsAt) != 1 || !r.AlarmsAt[0].Equal(set) {
+		t.Errorf("after the move: alarms %v at %v", r.Alarms, r.AlarmsAt)
+	}
+}
+
+func TestAReminderThatGetsADueTimeRingsAtItUnlessItWasToldNotTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		from ReminderPlan
+		want []float64
+	}{
+		"no due date":           {ReminderPlan{}, []float64{0}},
+		"a day with no time":    {ReminderPlan{Due: "2026-03-01"}, []float64{0}},
+		"a silent due time":     {ReminderPlan{Due: "2026-03-01T10:00:00", Alarms: []int{}}, nil},
+		"half an hour in front": {ReminderPlan{Due: "2026-03-01T10:00:00", Alarms: []int{30}}, []float64{30}},
+	} {
+		s := newDraft(false)
+		made(t, s, c.from)
+		if r := changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-02T10:00:00"}}); !slices.Equal(r.Alarms, c.want) {
+			t.Errorf("%s: alarms %v, want %v", name, r.Alarms, c.want)
+		}
+	}
+}
+
+func TestChangesThatWouldLoseSomethingAreRefusedInPlainWords(t *testing.T) {
+	timed := ReminderPlan{Due: "2026-03-02T18:00:00", Start: "2026-03-01T09:00:00", Recurrence: daily()}
+	silent := timed
+	silent.Alarms = []int{}
+	for name, c := range map[string]struct {
+		from  ReminderPlan
+		patch ReminderPatch
+		want  string
+	}{
+		"a day for a time that rings": {ReminderPlan{Due: "2026-03-02T18:00:00"}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-02"}}, "give alarms"},
+		"no due date for a repeat":    {silent, ReminderPatch{ClearDue: true}, "clearRecurrence"},
+		"no due date for an alarm":    {timed, ReminderPatch{ClearDue: true, ClearRecurrence: true}, "give alarms"},
+		"an alarm on a day":           {ReminderPlan{Due: "2026-03-02"}, ReminderPatch{ReminderPlan: ReminderPlan{Alarms: []int{5}}}, "alarmsAt"},
+		"a repeat without a due date": {ReminderPlan{}, ReminderPatch{ReminderPlan: ReminderPlan{Recurrence: daily()}}, "needs a due date"},
+		"due before the start":        {timed, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-02-01T10:00:00"}}, "clearStart"},
+		"a day beside a start time":   {silent, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-04"}}, "give start"},
+		"a start of another form":     {timed, ReminderPatch{ReminderPlan: ReminderPlan{Start: "2026-03-01"}}, "same form"},
+		"a repeat over before it is due": {timed, ReminderPatch{ReminderPlan: ReminderPlan{Recurrence: &ReminderRecurrence{
+			Recurrence: Recurrence{Frequency: "daily", Until: ptr(day(1, 1, 0))}}}}, "ends before"},
+	} {
+		s := newDraft(false)
+		made(t, s, c.from)
+		_, err := s.UpdateReminder(t.Context(), "r", c.patch)
+		var inv Invalid
+		if !errors.As(err, &inv) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	s := newDraft(false)
+	made(t, s, timed)
+	r := changed(t, s, ReminderPatch{ClearDue: true, ClearRecurrence: true, ReminderPlan: ReminderPlan{Alarms: []int{}}})
+	if r.Due != "" || len(r.Alarms) != 0 || r.Recurrence != nil || r.Start == "" {
+		t.Errorf("all given at once: %+v", r)
+	}
+}
+
+func TestReminderPlansAreCheckedBeforeTheBridge(t *testing.T) {
+	due := When("2026-03-02T18:00:00")
+	repeat := func(frequency string, r ReminderRecurrence) ReminderPlan {
+		r.Frequency = frequency
+		return ReminderPlan{Due: due, Recurrence: &r}
+	}
+	for name, p := range map[string]ReminderPlan{
+		"due in words":                {Due: "tomorrow"},
+		"a day that does not exist":   {Due: "2026-02-30"},
+		"start in words":              {Due: due, Start: "soon"},
+		"a zone for a day":            {Due: "2026-03-02", TimeZone: "Europe/Dublin"},
+		"a zone and no due":           {TimeZone: "Europe/Dublin"},
+		"an unknown zone":             {Due: due, TimeZone: "Mars/Olympus"},
+		"a repeat and no due":         {Recurrence: daily()},
+		"an alarm and no due":         {Alarms: []int{10}},
+		"an alarm before a day":       {Due: "2026-03-02", Alarms: []int{10}},
+		"an alarm after":              {Due: due, Alarms: []int{-10}},
+		"hourly":                      repeat("hourly", ReminderRecurrence{}),
+		"weekdays by the day":         repeat("daily", ReminderRecurrence{Weekdays: []string{"mon"}}),
+		"a weekday nobody knows":      repeat("weekly", ReminderRecurrence{Weekdays: []string{"someday"}}),
+		"the last friday of a week":   repeat("weekly", ReminderRecurrence{Weekdays: []string{"last friday"}}),
+		"the sixth friday of a month": repeat("monthly", ReminderRecurrence{Weekdays: []string{"6 friday"}}),
+		"days of the month by week":   repeat("weekly", ReminderRecurrence{MonthDays: []int{1}}),
+		"day 32":                      repeat("monthly", ReminderRecurrence{MonthDays: []int{32}}),
+		"day 0":                       repeat("monthly", ReminderRecurrence{MonthDays: []int{0}}),
+		"months by month":             repeat("monthly", ReminderRecurrence{Months: []int{1}}),
+		"month -1":                    repeat("yearly", ReminderRecurrence{Months: []int{-1}}),
+		"week 54":                     repeat("yearly", ReminderRecurrence{WeeksOfYear: []int{54}}),
+		"day 367":                     repeat("yearly", ReminderRecurrence{DaysOfYear: []int{-367}}),
+		"a position in nothing":       repeat("monthly", ReminderRecurrence{SetPositions: []int{1}}),
+		"a place with no name":        {Place: &Place{Latitude: ptr(1.0), Longitude: ptr(1.0)}},
+		"a place with no coordinates": {Place: &Place{Title: "Office"}},
+		"latitude 91":                 {Place: &Place{Title: "Office", Latitude: ptr(91.0), Longitude: ptr(1.0)}},
+		"a radius below 0":            {Place: &Place{Title: "Office", Latitude: ptr(1.0), Longitude: ptr(1.0), Radius: -1}},
+		"passing a place":             {Place: &Place{Title: "Office", Latitude: ptr(1.0), Longitude: ptr(1.0), When: "passing"}},
+	} {
+		f, s := newFake(nil)
+		var inv Invalid
+		if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", ReminderPlan: p}); !errors.As(err, &inv) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if len(f.ops) != 0 {
+			t.Errorf("%s: reached the bridge", name)
+		}
+	}
+	_, s := newFake(nil)
+	var inv Invalid
+	if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{ClearPlace: true, ReminderPlan: ReminderPlan{Place: office()}}); !errors.As(err, &inv) {
+		t.Errorf("a place set and cleared at once: err = %v", err)
+	}
+}
+
+func TestOneOddReminderDoesNotHideTheOthers(t *testing.T) {
+	_, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[
+	 {"id":"odd","title":"Odd","due":"soon","completionDate":"long ago","alarmsAt":["later"],"timeZone":"Mars/Olympus"},
+	 {"id":"day","title":"Day","due":"2026-03-05"},
+	 {"id":"zone","title":"Zone","due":"2026-03-04T23:00:00Z","timeZone":"UTC"}]}}`})
+	rs, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0)
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("%d reminders, %v", len(rs), err)
+	}
+	if odd := rs[2]; odd.ID != "odd" || odd.Due != "" || len(odd.Other) != 3 {
+		t.Errorf("odd %+v", odd)
+	}
+}
+
+func TestAFloatingDueTimeIsSortedAndFilteredByThisMacsClock(t *testing.T) {
+	noon := time.Date(2026, 3, 5, 12, 0, 0, 0, time.Local)
+	zoned := func(at time.Time) string { return at.UTC().Format(time.RFC3339) }
+	_, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[
+	 {"id":"after","due":"` + zoned(noon.Add(time.Minute)) + `","timeZone":"Asia/Tokyo"},
+	 {"id":"clock","due":"2026-03-05T12:00:00"},
+	 {"id":"before","due":"` + zoned(noon.Add(-time.Minute)) + `","timeZone":"Asia/Tokyo"}]}}`})
+	rs, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, &noon, 0)
+	if err != nil || len(rs) != 2 || rs[0].ID != "before" || rs[1].ID != "clock" {
+		t.Errorf("due up to noon: %+v, %v", rs, err)
+	}
+}

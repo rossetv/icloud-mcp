@@ -2,7 +2,7 @@ package eventkit
 
 import (
 	"context"
-	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -11,48 +11,179 @@ import (
 // ReminderList is a list of reminders.
 type ReminderList = Calendar
 
-// Reminder is one reminder. Due is local midnight when DueAllDay.
+// When is the due or start date of a reminder, in one of three forms: a day
+// (2026-03-01), a time wherever the owner is (2026-03-01T10:00:00), or a time
+// with a zone (2026-03-01T10:00:00+00:00). Empty is none.
+type When string
+
+const clockTime = "2006-01-02T15:04:05"
+
+// At is the moment it names, false when it is in no known form. A day starts at
+// midnight; that and a time with no zone are on this Mac's clock.
+func (w When) At() (time.Time, bool) {
+	for _, form := range []string{time.RFC3339, clockTime, time.DateOnly} {
+		if t, err := time.ParseInLocation(form, string(w), time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// AllDay reports whether it is a day with no time.
+func (w When) AllDay() bool { return len(w) == len(time.DateOnly) }
+
+func (w When) floating() bool { return len(w) == len(clockTime) }
+
+// wire writes it for the bridge; with a zone, a time with none is on that zone's clock.
+func (w When) wire(field, zone string) (When, error) {
+	t, ok := w.At()
+	switch {
+	case !ok:
+		return "", Invalid(field + " must be a date like 2026-03-01, a time like 2026-03-01T10:00:00, or a time with a zone like 2026-03-01T10:00:00+00:00")
+	case zone != "" && w.AllDay():
+		return "", Invalid("timeZone needs a " + field + " with a time")
+	case zone != "" && w.floating():
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			return "", Invalid("unknown time zone")
+		}
+		t, _ = time.ParseInLocation(clockTime, string(w), loc)
+		return When(wireTime(t, false)), nil
+	case w.AllDay(), w.floating():
+		return w, nil
+	}
+	return When(wireTime(t, false)), nil
+}
+
+// Place is where a reminder goes off: on arriving at or leaving the circle of
+// Radius metres round a point.
+type Place struct {
+	Title     string   `json:"title"`
+	Latitude  *float64 `json:"latitude,omitempty"`
+	Longitude *float64 `json:"longitude,omitempty"`
+	Radius    float64  `json:"radius,omitempty"`
+	When      string   `json:"when,omitempty"`
+}
+
+const maxRadius = 100_000
+
+func (p *Place) wire() (*Place, error) {
+	if p == nil {
+		return nil, nil
+	}
+	out := *p
+	if strings.TrimSpace(p.Title) == "" {
+		return nil, errField("the title of the place")
+	}
+	if p.Latitude == nil || p.Longitude == nil || math.Abs(*p.Latitude) > 90 || math.Abs(*p.Longitude) > 180 {
+		return nil, Invalid("a place needs a latitude of -90 to 90 and a longitude of -180 to 180")
+	}
+	if p.Radius < 0 || p.Radius > maxRadius {
+		return nil, Invalid("the radius of a place must be up to 100000 metres")
+	}
+	switch strings.ToLower(p.When) {
+	case "", "arriving", "arrive":
+		out.When = "arriving"
+	case "leaving", "leave":
+		out.When = "leaving"
+	default:
+		return nil, Invalid("when must be arriving or leaving")
+	}
+	return &out, nil
+}
+
+// Reminder is one reminder. Alarms are minutes before the due time, and AlarmsAt
+// set times. What another program put on it that has no field here is in Other.
 type Reminder struct {
-	ID             string     `json:"id"`
-	ListID         string     `json:"listId"`
-	List           string     `json:"list"`
-	Title          string     `json:"title"`
-	Notes          string     `json:"notes,omitempty"`
-	Due            *time.Time `json:"due,omitempty"`
-	DueAllDay      bool       `json:"dueAllDay,omitempty"`
-	Priority       int        `json:"priority"`
-	Completed      bool       `json:"completed"`
-	CompletionDate *time.Time `json:"completionDate,omitempty"`
-	URL            string     `json:"url,omitempty"`
+	ID               string               `json:"id"`
+	ListID           string               `json:"listId"`
+	List             string               `json:"list"`
+	Title            string               `json:"title"`
+	Notes            string               `json:"notes,omitempty"`
+	Due              When                 `json:"due,omitempty" jsonschema:"a date alone is that day with no time; a time with no zone is that time wherever the owner is"`
+	TimeZone         string               `json:"timeZone,omitempty" jsonschema:"the zone of due and start; none when they have no zone"`
+	Start            When                 `json:"start,omitempty" jsonschema:"left out when it is the same as due"`
+	Recurrence       *ReminderRecurrence  `json:"recurrence,omitempty"`
+	OtherRecurrences []ReminderRecurrence `json:"otherRecurrences,omitempty" jsonschema:"more repeats, set by another app"`
+	Alarms           []float64            `json:"alarms,omitempty" jsonschema:"minutes before the due time that it rings; 0 is at the due time, below 0 after it"`
+	AlarmsAt         []time.Time          `json:"alarmsAt,omitempty" jsonschema:"set times at which it rings"`
+	Place            *Place               `json:"place,omitempty"`
+	OtherPlaces      []Place              `json:"otherPlaces,omitempty" jsonschema:"more places, set by another app"`
+	Location         string               `json:"location,omitempty" jsonschema:"a line of text set by another app; it does not ring"`
+	Other            []string             `json:"other,omitempty" jsonschema:"what else it holds that cannot be shown in full"`
+	Priority         int                  `json:"priority"`
+	Completed        bool                 `json:"completed"`
+	CompletionDate   *time.Time           `json:"completionDate,omitempty"`
+	URL              string               `json:"url,omitempty"`
 }
 
 type wireReminder struct {
 	ID, ListID, ListTitle, Title, Notes string
-	Due                                 string
-	DueAllDay                           bool
+	Due, Start                          When
+	TimeZone                            string
+	Recurrences                         []wireRecurrence
+	Alarms                              []float64
+	AlarmsAt                            []string
+	Places                              []Place
+	Other                               []string
 	Priority                            int
 	Completed                           bool
 	CompletionDate                      string
-	URL                                 string
+	URL, Location                       string
 }
 
-func (w wireReminder) reminder() (Reminder, error) {
-	r := Reminder{ID: w.ID, ListID: w.ListID, List: w.ListTitle, Title: w.Title, Notes: w.Notes,
-		DueAllDay: w.DueAllDay, Priority: w.Priority, Completed: w.Completed, URL: w.URL}
+// reminder reads what the bridge returned. What it cannot read goes in Other:
+// one odd reminder must not fail a whole list.
+func (w wireReminder) reminder() Reminder {
+	r := Reminder{ID: w.ID, ListID: w.ListID, List: w.ListTitle, Title: w.Title, Notes: w.Notes, TimeZone: w.TimeZone,
+		Alarms: w.Alarms, Other: w.Other, Priority: w.Priority, Completed: w.Completed, URL: w.URL, Location: w.Location}
+	zone, err := time.LoadLocation(w.TimeZone)
+	if err != nil || w.TimeZone == "" {
+		zone = time.Local
+	}
 	for _, f := range []struct {
-		src string
-		dst **time.Time
-	}{{w.Due, &r.Due}, {w.CompletionDate, &r.CompletionDate}} {
-		if f.src == "" {
+		src When
+		dst *When
+	}{{w.Due, &r.Due}, {w.Start, &r.Start}} {
+		t, ok := f.src.At()
+		switch {
+		case f.src == "":
+		case !ok:
+			r.Other = append(r.Other, "a date that cannot be read")
+		case f.src.AllDay() || f.src.floating():
+			*f.dst = f.src
+		default:
+			*f.dst = When(t.In(zone).Format(time.RFC3339))
+		}
+	}
+	if t, err := parseWire(w.CompletionDate, ""); err != nil {
+		r.Other = append(r.Other, "a date that cannot be read")
+	} else if w.CompletionDate != "" {
+		r.CompletionDate = &t
+	}
+	for _, a := range w.AlarmsAt {
+		t, err := time.Parse(time.RFC3339, a)
+		if err != nil {
+			r.Other = append(r.Other, "an alarm that cannot be read")
 			continue
 		}
-		t, err := parseWire(f.src, "")
-		if err != nil {
-			return Reminder{}, errors.New("reminders returned a bad time")
-		}
-		*f.dst = &t
+		r.AlarmsAt = append(r.AlarmsAt, t.In(zone))
 	}
-	return r, nil
+	for i, rec := range w.Recurrences {
+		if rec := rec.recurrence(); i == 0 {
+			r.Recurrence = &rec
+		} else {
+			r.OtherRecurrences = append(r.OtherRecurrences, rec)
+		}
+	}
+	for i, p := range w.Places {
+		if i == 0 {
+			r.Place = &p
+		} else {
+			r.OtherPlaces = append(r.OtherPlaces, p)
+		}
+	}
+	return r
 }
 
 // reminderQuery makes the bridge fetch only the reminders that can match.
@@ -71,15 +202,26 @@ type reminderPage struct {
 	Truncated bool           `json:"truncated"`
 }
 
+// reminderArgs is the bridge request for a change; nil fields are left alone,
+// and an empty due or start removes it.
 type reminderArgs struct {
-	ID        string  `json:"id,omitempty"`
-	ListID    *string `json:"listId,omitempty"`
-	Title     *string `json:"title,omitempty"`
-	Notes     *string `json:"notes,omitempty"`
-	Due       *string `json:"due,omitempty"`
-	Priority  *int    `json:"priority,omitempty"`
-	URL       *string `json:"url,omitempty"`
-	Completed *bool   `json:"completed,omitempty"`
+	ID              string          `json:"id,omitempty"`
+	ListID          *string         `json:"listId,omitempty"`
+	Title           *string         `json:"title,omitempty"`
+	Notes           *string         `json:"notes,omitempty"`
+	Due             *When           `json:"due,omitempty"`
+	Start           *When           `json:"start,omitempty"`
+	TimeZone        *string         `json:"timeZone,omitempty"`
+	Recurrence      *wireRecurrence `json:"recurrence,omitempty"`
+	ClearRecurrence bool            `json:"clearRecurrence,omitempty"`
+	Alarms          *[]int          `json:"alarms,omitempty"`
+	AlarmsAt        *[]string       `json:"alarmsAt,omitempty"`
+	Place           *Place          `json:"place,omitempty"`
+	ClearPlace      bool            `json:"clearPlace,omitempty"`
+	Priority        *int            `json:"priority,omitempty"`
+	URL             *string         `json:"url,omitempty"`
+	Completed       *bool           `json:"completed,omitempty"`
+	CompletedAt     *string         `json:"completedAt,omitempty"`
 }
 
 func (s *Store) oneReminder(ctx context.Context, op string, args any) (Reminder, error) {
@@ -87,7 +229,7 @@ func (s *Store) oneReminder(ctx context.Context, op string, args any) (Reminder,
 	if err := s.do(ctx, permReminders, op, args, &w); err != nil {
 		return Reminder{}, err
 	}
-	return w.reminder()
+	return w.reminder(), nil
 }
 
 // ReminderLists lists the reminder lists.
@@ -114,27 +256,26 @@ func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string
 	}
 	var out []Reminder
 	for _, w := range page.Reminders {
-		r, err := w.reminder()
-		if err != nil {
-			return nil, false, err
-		}
+		r := w.reminder()
 		if !containsFold(text, r.Title, r.Notes) || (completed != nil && r.Completed != *completed) {
 			continue
 		}
-		if (dueFrom != nil || dueTo != nil) && r.Due == nil {
+		due, dated := r.Due.At()
+		if (dueFrom != nil || dueTo != nil) && !dated {
 			continue
 		}
-		if (dueFrom != nil && r.Due.Before(*dueFrom)) || (dueTo != nil && r.Due.After(*dueTo)) {
+		if (dueFrom != nil && due.Before(*dueFrom)) || (dueTo != nil && due.After(*dueTo)) {
 			continue
 		}
 		out = append(out, r)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].Due, out[j].Due
-		if a == nil || b == nil {
-			return a != nil && b == nil
+		a, aDated := out[i].Due.At()
+		b, bDated := out[j].Due.At()
+		if !aDated || !bDated {
+			return aDated && !bDated
 		}
-		return a.Before(*b)
+		return a.Before(b)
 	})
 	if n := capLimit(limit); len(out) > n {
 		out = out[:n]
@@ -142,16 +283,73 @@ func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string
 	return out, page.Truncated, nil
 }
 
+// ReminderPlan is when, how often and where a reminder goes off. For a new one,
+// a zero field means none; for a change, that it stays as it is.
+type ReminderPlan struct {
+	Due        When
+	Start      When
+	TimeZone   string // the zone of a due and start with a time; this Mac's when they have a zone and this is empty
+	Recurrence *ReminderRecurrence
+	Alarms     []int // minutes before the due time; nil rings at a due time that is new, empty is silent
+	AlarmsAt   []time.Time
+	Place      *Place
+}
+
+// fill checks the plan and adds it to a request.
+func (p ReminderPlan) fill(a *reminderArgs) error {
+	if err := checkZone(&p.TimeZone); err != nil {
+		return err
+	}
+	if p.TimeZone != "" {
+		if p.Due == "" {
+			return Invalid("timeZone goes with a due time: give due as well")
+		}
+		a.TimeZone = &p.TimeZone
+	}
+	for _, f := range []struct {
+		name string
+		src  When
+		dst  **When
+	}{{"due", p.Due, &a.Due}, {"start", p.Start, &a.Start}} {
+		if f.src == "" {
+			continue
+		}
+		w, err := f.src.wire(f.name, p.TimeZone)
+		if err != nil {
+			return err
+		}
+		*f.dst = &w
+	}
+	if err := checkAlarms(p.Alarms); err != nil {
+		return err
+	}
+	if p.Alarms != nil {
+		a.Alarms = &p.Alarms
+	}
+	if p.AlarmsAt != nil {
+		at := make([]string, len(p.AlarmsAt))
+		for i, t := range p.AlarmsAt {
+			at[i] = wireTime(t, false)
+		}
+		a.AlarmsAt = &at
+	}
+	var err error
+	if a.Recurrence, err = p.Recurrence.wire(); err != nil {
+		return err
+	}
+	a.Place, err = p.Place.wire()
+	return err
+}
+
 // ReminderInput describes a new reminder, in the default list when ListID is
 // empty. Priority is 0 (none) to 9; 1 is the highest.
 type ReminderInput struct {
-	ListID    string
-	Title     string
-	Notes     string
-	Due       *time.Time
-	DueAllDay bool
-	Priority  int
-	URL       string
+	ListID   string
+	Title    string
+	Notes    string
+	Priority int
+	URL      string
+	ReminderPlan
 }
 
 func checkPriority(p int) error {
@@ -172,7 +370,16 @@ func (s *Store) CreateReminder(ctx context.Context, in ReminderInput) (Reminder,
 	if err := checkURL(&in.URL); err != nil {
 		return Reminder{}, err
 	}
-	a := reminderArgs{Title: &in.Title, Due: wireTimePtr(in.Due, in.DueAllDay), Priority: &in.Priority}
+	if in.Recurrence != nil && in.Due == "" {
+		return Reminder{}, Invalid("a repeating reminder needs a due date: the first time it is due")
+	}
+	if len(in.Alarms) > 0 && (in.Due == "" || in.Due.AllDay()) {
+		return Reminder{}, Invalid("alarms count from a due time, and there is none: give due with a time, or use alarmsAt")
+	}
+	a := reminderArgs{Title: &in.Title, Priority: &in.Priority}
+	if err := in.fill(&a); err != nil {
+		return Reminder{}, err
+	}
 	if in.ListID != "" {
 		a.ListID = &in.ListID
 	}
@@ -186,15 +393,18 @@ func (s *Store) CreateReminder(ctx context.Context, in ReminderInput) (Reminder,
 }
 
 // ReminderPatch changes a reminder; nil fields stay, and an empty string clears
-// a text field. ClearDue removes the due date.
+// a text field. An empty list in the plan removes the alarms of its kind.
 type ReminderPatch struct {
-	Title     *string
-	Notes     *string
-	Due       *time.Time
-	DueAllDay bool
-	ClearDue  bool
-	Priority  *int
-	URL       *string
+	ListID   *string
+	Title    *string
+	Notes    *string
+	Priority *int
+	URL      *string
+	ReminderPlan
+	ClearDue        bool
+	ClearStart      bool
+	ClearRecurrence bool
+	ClearPlace      bool
 }
 
 // UpdateReminder changes a reminder.
@@ -210,15 +420,25 @@ func (s *Store) UpdateReminder(ctx context.Context, id string, p ReminderPatch) 
 			return Reminder{}, err
 		}
 	}
-	if p.ClearDue && p.Due != nil {
-		return Reminder{}, Invalid("set a due date or clear it, not both")
-	}
 	if err := checkURL(p.URL); err != nil {
 		return Reminder{}, err
 	}
-	a := reminderArgs{ID: id, Title: p.Title, Notes: p.Notes, Due: wireTimePtr(p.Due, p.DueAllDay), Priority: p.Priority, URL: p.URL}
+	for _, c := range []struct{ clear, set bool }{{p.ClearDue, p.Due != ""}, {p.ClearStart, p.Start != ""},
+		{p.ClearRecurrence, p.Recurrence != nil}, {p.ClearPlace, p.Place != nil}} {
+		if c.clear && c.set {
+			return Reminder{}, Invalid("set a due date, start, repeat or place, or clear it, not both")
+		}
+	}
+	a := reminderArgs{ID: id, ListID: p.ListID, Title: p.Title, Notes: p.Notes, Priority: p.Priority, URL: p.URL,
+		ClearRecurrence: p.ClearRecurrence, ClearPlace: p.ClearPlace}
+	if err := p.fill(&a); err != nil {
+		return Reminder{}, err
+	}
 	if p.ClearDue {
-		a.Due = ptr("")
+		a.Due = ptr(When(""))
+	}
+	if p.ClearStart {
+		a.Start = ptr(When(""))
 	}
 	if a == (reminderArgs{ID: id}) {
 		return Reminder{}, Invalid("nothing to change")
@@ -226,12 +446,15 @@ func (s *Store) UpdateReminder(ctx context.Context, id string, p ReminderPatch) 
 	return s.oneReminder(ctx, "updateReminder", a)
 }
 
-// CompleteReminder marks a reminder done, or not done.
-func (s *Store) CompleteReminder(ctx context.Context, id string, done bool) (Reminder, error) {
+// CompleteReminder marks a reminder done, at a time that is now when at is nil, or not done.
+func (s *Store) CompleteReminder(ctx context.Context, id string, done bool, at *time.Time) (Reminder, error) {
 	if id == "" {
 		return Reminder{}, errField("reminder id")
 	}
-	return s.oneReminder(ctx, "updateReminder", reminderArgs{ID: id, Completed: &done})
+	if at != nil && !done {
+		return Reminder{}, Invalid("a time goes with marking it done")
+	}
+	return s.oneReminder(ctx, "updateReminder", reminderArgs{ID: id, Completed: &done, CompletedAt: wireTimePtr(at, false)})
 }
 
 // DeleteReminder removes a reminder and returns what was removed.

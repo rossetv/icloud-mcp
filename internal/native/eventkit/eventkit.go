@@ -135,7 +135,15 @@ func bridgeError(msg string) error {
 		"this version of macOS does not let the program add attendees", "this event does not take new attendees",
 		"everyone given is already invited", "everyone given is already invited to this occurrence; for later ones, start from the next occurrence",
 		"someone else organises this event, so only they can invite people",
-		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range", "bad url", "bad recurrence":
+		"unknown time zone", "bad start time", "bad end time", "bad due time", "bad time range", "bad url", "bad recurrence",
+		"give start in the same form as the due date", "these dates do not go together: give due and start again, in the same form",
+		"the start is after the due date: give start too, or remove it with clearStart",
+		"the start has a time and this due date has none: give start as well, or remove it with clearStart",
+		"alarms count from a due time, and there is none: give due with a time, or use alarmsAt",
+		"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them",
+		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
+		"the repeat ends before the due date", "an alarm comes earlier than the repeat allows",
+		"the account of this list does not take a place":
 		return Invalid(msg)
 	}
 	return errors.New(msg)
