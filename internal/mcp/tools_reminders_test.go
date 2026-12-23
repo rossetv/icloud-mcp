@@ -151,18 +151,18 @@ func TestEveryOptionOfAReminderReachesTheStore(t *testing.T) {
 }
 
 func TestAnAddressBecomesThePlaceThatAppleMapsFound(t *testing.T) {
-	park := places.Place{Name: "Example Park", Address: "1 Park Road, Springfield", Latitude: 53.5, Longitude: -6.5, Radius: 900, Interest: true}
+	park := places.Place{Name: "Example Park", Address: "1 Park Road, Springfield", Latitude: 53.5, Longitude: -6.5, Radius: 900, Interest: true, Town: "Springfield"}
 	for tool, args := range map[string]map[string]any{"reminder_create": {"title": "Feed the ducks"}, "reminder_update": {"id": "r1"}} {
 		f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
 		var asked string
 		find := func(_ context.Context, q string) ([]places.Place, error) { asked = q; return []places.Place{park}, nil }
-		args["place"] = map[string]any{"address": "Example Park"}
+		args["place"] = map[string]any{"address": "Example Park, Springfield"}
 		res, _ := callWith(t, ReminderTools(f, find), tool, args)
 		p := f.gotCreate.Place
 		if tool == "reminder_update" {
 			p = f.gotPatch.Place
 		}
-		if asked != "Example Park" || p == nil || p.Title != "Example Park" || *p.Latitude != 53.5 || *p.Longitude != -6.5 || p.Radius != 900 {
+		if asked != "Example Park, Springfield" || p == nil || p.Title != "Example Park" || *p.Latitude != 53.5 || *p.Longitude != -6.5 || p.Radius != 900 {
 			t.Fatalf("%s: asked %q, place %+v, result %q", tool, asked, p, res.text())
 		}
 		var out reminderOut

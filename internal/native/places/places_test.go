@@ -3,18 +3,22 @@ package places
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 var (
-	home    = Place{Name: "10 High Street", Address: "10 High Street, Oxford, OX1 1AA, England", Number: "10", Town: "Oxford", PostalCode: "OX1 1AA", Region: "Oxfordshire England United Kingdom GB"}
-	street  = Place{Name: "High Street", Address: "High Street, Oxford, England", Town: "Oxford", Region: "England United Kingdom GB"}
-	town    = Place{Name: "Springfield", Address: "Springfield, MA, United States", Town: "Springfield", Region: "MA United States US"}
-	tower   = Place{Name: "Eiffel Tower", Address: "5 Avenue Anatole France, 75007 Paris, France", Number: "5", Town: "Paris", Interest: true, Region: "France FR"}
-	cafe    = Place{Name: "Café Example", Address: "1 Rue du Bac, Paris, France", Town: "Paris", Interest: true, Region: "France FR"}
-	faraway = Place{Name: "High Cres", Address: "High Cres, Oxford ON, Canada", Town: "Oxford", Region: "ON Canada CA"}
+	house   = Place{Name: "10 High Street", Address: "10 High Street, Oxford, OX1 1AA, England", Radius: 71, Number: "10", Town: "Oxford", PostalCode: "OX1 1AA", Regions: []string{"Oxfordshire", "England", "United Kingdom", "GB"}}
+	street  = Place{Name: "High Street", Address: "High Street, Oxford, England", Radius: 71, Town: "Oxford", Regions: []string{"England", "United Kingdom", "GB"}}
+	town    = Place{Name: "Springfield", Address: "Springfield, MA, United States", Radius: 8290, Town: "Springfield", Regions: []string{"MA", "United States", "US"}}
+	tower   = Place{Name: "Example Tower", Address: "5 Station Road, 75007 Paris, France", Radius: 141, Interest: true, Number: "5", Town: "Paris", PostalCode: "75007", Regions: []string{"France", "FR"}}
+	cafe    = Place{Name: "Café Example", Address: "1 Rue du Bac, Paris, France", Radius: 141, Interest: true, Town: "Paris", Regions: []string{"France", "FR"}}
+	park    = Place{Name: "Example Park", Address: "Park Road, New York, NY 10024, United States", Radius: 2434, Interest: true, Town: "New York", PostalCode: "10024", Regions: []string{"NY", "United States", "US"}}
+	airport = Place{Name: "Dublin Airport", Address: "Swords Road, Swords, Co. Dublin, Ireland", Radius: 259, Interest: true, Town: "Swords", Regions: []string{"Co. Dublin", "Ireland", "IE"}}
+	terrace = Place{Name: "30 Example Park", Address: "30 Example Park, Leeds, England", Radius: 71, Interest: true, Number: "30", Town: "Leeds", Regions: []string{"West Yorkshire", "England", "United Kingdom", "GB"}}
+	faraway = Place{Name: "High Cres", Address: "High Cres, Oxford ON, Canada", Radius: 71, Town: "Oxford", Regions: []string{"ON", "Canada", "CA"}}
 )
 
 func TestOnlyAMatchWithoutDoubtIsSure(t *testing.T) {
@@ -23,22 +27,34 @@ func TestOnlyAMatchWithoutDoubtIsSure(t *testing.T) {
 		found []Place
 		want  bool
 	}{
-		{"10 High Street, Oxford", []Place{home}, true},
-		{"10 high st, OX1 1AA, UK", []Place{home}, true},
-		{"the Eiffel Tower in Paris", []Place{tower}, true},
-		{"cafe example", []Place{cafe}, true},
-		{"10 High Street", []Place{home}, false},              // in which town?
-		{"10b High Street, Oxford", []Place{home}, false},     // another door
+		{"10 High Street, Oxford", []Place{house}, true},
+		{"10 high st, OX1 1AA, UK", []Place{house}, true},
+		{"the Example Tower in Paris", []Place{tower}, true},
+		{"Example Tower, 75007", []Place{tower}, true},
+		{"cafe example, paris", []Place{cafe}, true},
+		{"Example Park, New York", []Place{park}, true},
+		{"Example Park, NY", []Place{park}, true}, // big enough to be known by its state
+		{"Example Park, USA", []Place{park}, true},
+		{"Dublin Airport", []Place{airport}, true},
+		{"10 High Street", []Place{house}, false},             // in which town?
+		{"Example Tower", []Place{tower}, false},              // nor does a name say it
+		{"Example Tower, France", []Place{tower}, false},      // too small for a country
+		{"Example Park, York", []Place{park}, false},          // not New York
+		{"example park ny", []Place{park}, false},             // ny may be a word
+		{"Example Park, Leeds", []Place{terrace}, false},      // a house of that name, number 30
+		{"High Street, Oxford", []Place{house}, false},        // number 10 was not asked for
+		{"10b High Street, Oxford", []Place{house}, false},    // another door
 		{"High Street, Oxford", []Place{street}, false},       // a whole street
 		{"9999 High Street, Oxford", []Place{faraway}, false}, // the best guess, in Canada
 		{"Example Shop, High Street", []Place{street}, false}, // the shop was not found
-		{"Springfield", []Place{town}, false},                 // a whole town
-		{"qzxv wplk", []Place{tower}, false},                  // nothing in common
-		{"Eiffel Tower", []Place{tower, tower}, false},        // two of them
-		{"Eiffel Tower", nil, false},
+		{"York Museum, Leeds", []Place{{Name: "Museum", Address: "1 Mill Lane, Leeds", Interest: true, Town: "Leeds", Regions: []string{"West Yorkshire"}}}, false}, // York is not Yorkshire
+		{"Reading Museum, Leeds", []Place{{Name: "Museum", Address: "1 Mill Rd, Leeds", Interest: true, Town: "Leeds"}}, false},                                     // nor is Reading a road
+		{"Springfield", []Place{town}, false},                  // a whole town
+		{"Example Tower, Paris", []Place{tower, tower}, false}, // two of them
+		{"Example Tower, Paris", nil, false},
 		{" , ", []Place{tower}, false},
 	} {
-		if p, ok := Sure(c.query, c.found); ok != c.want || ok && p != c.found[0] {
+		if p, ok := Sure(c.query, c.found); ok != c.want || ok && p.Name != c.found[0].Name {
 			t.Errorf("%q with %d found: %+v, %v", c.query, len(c.found), p, ok)
 		}
 	}
@@ -58,7 +74,7 @@ func TestAMatchFromMapKitIsReadInFull(t *testing.T) {
 		t.Fatalf("%+v, %v", found, err)
 	}
 	p := found[0]
-	if p.Name != "Eiffel Tower" || p.Latitude != 48.8583 || p.Longitude != 2.2945 || !p.Interest || p.Town != "Paris" || p.PostalCode != "75007" ||
+	if p.Name != "Eiffel Tower" || p.Latitude != 48.8583 || p.Longitude != 2.2945 || !p.Interest || p.Town != "Paris" || p.PostalCode != "75007" || !slices.Contains(p.Regions, "France") ||
 		!strings.Contains(p.Address, "Anatole France") || !strings.Contains(p.Address, "Paris") {
 		t.Errorf("%+v", p)
 	}

@@ -8,8 +8,6 @@
 // The address properties that replace MKPlacemark's need macOS 26, and this runs on 14.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-static NSString *joined(NSArray *parts) { return [parts componentsJoinedByString:@" "]; }
-
 static NSDictionary *placeDict(MKMapItem *m) {
 	MKPlacemark *p = m.placemark;
 	CLLocationCoordinate2D at = p.coordinate;
@@ -18,7 +16,7 @@ static NSDictionary *placeDict(MKMapItem *m) {
 	return @{@"name": m.name ?: @"", @"address": p.title ?: @"", @"latitude": @(at.latitude), @"longitude": @(at.longitude),
 		@"radius": @(isfinite(radius) ? radius : 0), @"interest": m.pointOfInterestCategory ? @YES : @NO, @"number": p.subThoroughfare ?: @"",
 		@"town": p.locality ?: @"", @"postalCode": p.postalCode ?: @"",
-		@"region": joined(@[p.subLocality ?: @"", p.subAdministrativeArea ?: @"", p.administrativeArea ?: @"", p.country ?: @"", p.ISOcountryCode ?: @""])};
+		@"regions": @[p.subLocality ?: @"", p.subAdministrativeArea ?: @"", p.administrativeArea ?: @"", p.country ?: @"", p.ISOcountryCode ?: @""]};
 }
 
 static NSDictionary *answer(NSArray<MKMapItem *> *items, NSError *err) {

@@ -68,7 +68,7 @@ type reminderRecurrenceIn struct {
 }
 
 type placeIn struct {
-	Address   string   `json:"address,omitempty" jsonschema:"an address with its town, like 5 Example Street, Springfield, or the name of a place, like Springfield Airport. Apple Maps looks it up"`
+	Address   string   `json:"address,omitempty" jsonschema:"an address with its town, like 5 Example Street, Springfield, or the name of a place with its town, like Example Park, Springfield. Apple Maps looks it up"`
 	Latitude  *float64 `json:"latitude,omitempty" jsonschema:"instead of an address, with longitude: decimal degrees that the owner gave or a lookup returned, never guessed"`
 	Longitude *float64 `json:"longitude,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"what the reminder calls it, like Home; default the name found; needed with coordinates and no address"`
