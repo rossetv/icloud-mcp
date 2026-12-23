@@ -95,17 +95,20 @@ func uploadUnknown(u *upload.Unknown) Problem {
 		wait = fmt.Sprintf("wait %d seconds, then ", u.Wait)
 	}
 	return Problem("the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: " +
-		"if it is, do not send it again; if it is not, " + wait + "try the same link again, which takes only one file; if you cannot tell, do not send it again and report it")
+		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + wait + "try the same link again. " +
+		"If that link is then refused, the file was probably taken: do not get a new link, report it")
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.
 func uploadRefused(r *upload.Refused) Problem {
-	next := "Ask that app for a new link and try once more" + orSkip
+	// A used link may be one that an earlier, unclear try used.
+	next := "If an earlier try of this file ended unclear, it was probably taken: do not get a new link, look in that app and report it. " +
+		"Otherwise ask that app for a new link and try once more" + orSkip
 	switch {
 	case r.Status < http.StatusBadRequest:
 		next = "A redirect is never followed; skip this file and report it"
 	case r.Wait > 0:
-		next = fmt.Sprintf("Wait %d seconds, then try the same link again, or a new one if it has expired by then", r.Wait) + orSkip
+		next = fmt.Sprintf("Wait %d seconds, then try the same link again", r.Wait) + orSkip
 	case r.Status == http.StatusRequestTimeout || r.Status == http.StatusTooManyRequests || r.Status >= http.StatusInternalServerError:
 		next = "Wait a minute, then try the same link again" + orSkip
 	case r.Status == http.StatusRequestEntityTooLarge || r.Status == http.StatusUnsupportedMediaType || r.Status == http.StatusUnprocessableEntity:
