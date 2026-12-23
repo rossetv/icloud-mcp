@@ -152,7 +152,7 @@ func TestLoadRefusesAnUploadAddressThatIsNotPlainHTTPS(t *testing.T) {
 	for _, v := range []string{
 		"", "budget.example.com/drop/", "http://budget.example.com/drop/", "HTTPS://budget.example.com/drop/",
 		"https://budget.example.com", "https://budget.example.com/drop", "https:///drop/", "https://:443/drop/",
-		"https://budget.example.com:0/drop/", "https://me@budget.example.com/drop/", "https://me:pw@budget.example.com/drop/",
+		"https://budget.example.com:0/drop/", "https://budget.example.com:+443/drop/", "https://budget.example.com:/drop/", "https://me@budget.example.com/drop/", "https://me:pw@budget.example.com/drop/",
 		"https://budget.example.com/drop/?a=/", "https://budget.example.com/drop/#/", "https://budget.example.com/drop/?", "https://budget.example.com/drop/#",
 		"https://budget.example.com/a/../drop/", "https://budget.example.com/./drop/", "https://budget.example.com//drop/",
 		"https://budget.example.com/%64rop/", `https://budget.example.com\drop/`, "https://budget.example.com/drop/ ", " https://budget.example.com/drop/",

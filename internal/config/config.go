@@ -313,7 +313,7 @@ func checkHostPort(v string) error {
 		if err != nil {
 			return errors.New("must be a hostname with an optional port, no scheme or path")
 		}
-		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		if p, err := strconv.ParseUint(port, 10, 16); err != nil || p < 1 {
 			return errors.New("port must be 1 to 65535")
 		}
 		host = h
