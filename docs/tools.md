@@ -29,6 +29,10 @@ one. `calendar_add_attendees` invites up to 20 people at a time, never to an eve
 calendar shared with you, check whose event it is: one with no guests has no organiser yet. Apple has no public way
 to invite, so a macOS update may break this tool; it then says so and changes nothing.
 
+**Reminders** due at a time without a time zone, such as a daily 10:00, stay at 10:00 when you travel. For a reminder
+at a place, Claude sends the address to Apple Maps and tells you what it found; the alert comes on your iPhone, not on
+a Mac that stays at home. With an alarm before the due time, the Reminders app may list the reminder at the alarm's time.
+
 **Notes** are not changed or trashed when shared, or when the account has no Recently Deleted. Nor are locked notes
 changed, or ones with attachments, checklists, tables or drawings. With very many notes, `notes_find` may stop early
 and say the result is partial.
