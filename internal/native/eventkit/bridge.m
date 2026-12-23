@@ -581,8 +581,8 @@ static void applyReminder(EKReminder *r, NSDictionary *a) {
 	applyRecurrence(r, a);
 }
 
-// finite keeps out numbers JSON has no word for; writing one would raise.
-static NSNumber *finite(double v) { return isfinite(v) ? @(v) : nil; }
+// jsonNumber keeps out numbers JSON has no word for; writing one would raise.
+static NSNumber *jsonNumber(double v) { return isfinite(v) ? @(v) : nil; }
 
 static NSDictionary *placeDict(EKAlarm *x) {
 	EKStructuredLocation *l = x.structuredLocation;
@@ -590,10 +590,10 @@ static NSDictionary *placeDict(EKAlarm *x) {
 	if (x.proximity == EKAlarmProximityEnter) d[@"when"] = @"arriving";
 	if (x.proximity == EKAlarmProximityLeave) d[@"when"] = @"leaving";
 	if (l.geoLocation) {
-		d[@"latitude"] = finite(l.geoLocation.coordinate.latitude);
-		d[@"longitude"] = finite(l.geoLocation.coordinate.longitude);
+		d[@"latitude"] = jsonNumber(l.geoLocation.coordinate.latitude);
+		d[@"longitude"] = jsonNumber(l.geoLocation.coordinate.longitude);
 	}
-	if (l.radius > 0) d[@"radius"] = finite(l.radius);
+	if (l.radius > 0) d[@"radius"] = jsonNumber(l.radius);
 	return d;
 }
 
@@ -628,7 +628,7 @@ static NSDictionary *reminderPlan(EKReminder *r) {
 		if (isPlace(x)) [places addObject:placeDict(x)];
 		else if (!tiedToDue(x, dueAt)) [alarmsAt addObject:fmtTime(x.absoluteDate, NO)];
 		else if (x.absoluteDate || x.relativeOffset == 0) [alarms addObject:@0]; // -0 would read as "-0"
-		else if (finite(x.relativeOffset)) [alarms addObject:@(-x.relativeOffset / 60)];
+		else if (jsonNumber(x.relativeOffset)) [alarms addObject:@(-x.relativeOffset / 60)];
 	}
 	for (EKRecurrenceRule *rule in r.recurrenceRules) [rules addObject:reminderRuleDict(rule)];
 	return @{@"due": whenText(due), @"start": whenText(start), @"timeZone": (timed(due) ? due : start).timeZone.name ?: @"",
