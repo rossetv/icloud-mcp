@@ -83,6 +83,9 @@ func TestTheReminderToolsStaySmall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if tool.Name == "reminder_update" && !strings.Contains(tool.Description, "under other") {
+			t.Error("reminder_update does not say that a new place or repeat replaces the extra ones")
+		}
 		if len(b) > 5000 {
 			t.Errorf("%s takes %d characters of the tool list", tool.Name, len(b))
 		}

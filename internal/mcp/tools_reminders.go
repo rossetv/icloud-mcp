@@ -47,7 +47,7 @@ type findRemindersOut struct {
 
 // reminderPlanIn is when, how often and where a reminder goes off.
 type reminderPlanIn struct {
-	Due        *string               `json:"due,omitempty" jsonschema:"one of three forms. 2026-03-01T10:00:00, no zone: 10:00 wherever the owner is, for habits and the clock on the wall. 2026-03-01T10:00:00+01:00: one moment for everyone, for calls and shared deadlines. 2026-03-01: that day, no time. For a repeat the first time, on a day it falls on"`
+	Due        *string               `json:"due,omitempty" jsonschema:"2026-03-01T10:00:00, no zone: 10:00 wherever the owner is, for habits and the clock on the wall. 2026-03-01T10:00:00+01:00: one moment for everyone, for calls and shared deadlines. 2026-03-01: that day, no time. For a repeat the first time, on a day it falls on"`
 	TimeZone   string                `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin, to tie due to the clock there. Without it a due with an offset goes by the Mac's zone when new, and on a change by the one the reminder has, if any"`
 	Start      *string               `json:"start,omitempty" jsonschema:"when it can be started, in the form of due; silent, not shown in the Reminders app"`
 	Recurrence *reminderRecurrenceIn `json:"recurrence,omitempty" jsonschema:"needs due"`
@@ -88,9 +88,9 @@ type updateReminderIn struct {
 	ID       string  `json:"id"`
 	Title    *string `json:"title,omitempty"`
 	ListID   *string `json:"listId,omitempty" jsonschema:"move it to this list; go on with the id returned"`
-	Notes    *string `json:"notes,omitempty" jsonschema:"an empty string clears it"`
+	Notes    *string `json:"notes,omitempty" jsonschema:"empty clears it"`
 	Priority *int    `json:"priority,omitempty"`
-	URL      *string `json:"url,omitempty" jsonschema:"an empty string clears it"`
+	URL      *string `json:"url,omitempty" jsonschema:"empty clears it"`
 	reminderPlanIn
 	ClearDue        bool `json:"clearDue,omitempty"`
 	ClearStart      bool `json:"clearStart,omitempty"`
@@ -223,7 +223,7 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 			})
 
 		Destructive(ts, Tool{Name: "reminder_update",
-			Description: "Change a reminder. Each field given overwrites the old value, which is not kept; all else stays, its repeat, alarms and place too. When due moves, alarms move with it and alarmsAt stay. A due time that goes takes the alarm at it along; an earlier alarm then needs alarms too ([] for none), a repeat clearRecurrence, a start clearStart. To mark it done use reminder_complete." + inTheApp + reminderText},
+			Description: "Change a reminder. Each field given overwrites the old value, which is not kept; all else stays, its repeat, alarms and place too. A new place or recurrence also replaces the extra ones under other. When due moves, alarms move with it and alarmsAt stay. A due time that goes takes the alarm at it along; an earlier alarm then needs alarms too ([] for none), a repeat clearRecurrence, a start clearStart. To mark it done use reminder_complete." + inTheApp + reminderText},
 			func(ctx context.Context, in updateReminderIn) (reminderOut, error) {
 				plan, matched, err := in.plan(ctx, find)
 				if err != nil {
