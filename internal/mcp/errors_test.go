@@ -102,7 +102,7 @@ var sentinelWords = map[string]map[error]string{
 		transcribe.ErrUnavailable: "the transcription service did not answer; try again later",
 	},
 	"upload": {
-		upload.ErrNotSent: "nothing was sent: that app could not be reached. Wait a minute, then try the same link again; if that fails too, skip this file and report it",
+		upload.ErrNotSent: "nothing was sent: that app could not be reached or was not ready. Wait a minute, then try the same link again; if that fails too, skip this file and report it",
 	},
 	"calendar": {
 		eventkit.ErrNotFound:        "not found; list or search again",

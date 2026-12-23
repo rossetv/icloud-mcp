@@ -31,7 +31,7 @@ const maxReasonRunes = 250
 const orSkip = "; if that fails too, skip this file and report it"
 
 var uploadErrors = []plainError{
-	{upload.ErrNotSent, "nothing was sent: that app could not be reached. Wait a minute, then try the same link again" + orSkip},
+	{upload.ErrNotSent, "nothing was sent: that app could not be reached or was not ready. Wait a minute, then try the same link again" + orSkip},
 }
 
 // addUpload adds the upload tool when the owner listed an app to upload to.

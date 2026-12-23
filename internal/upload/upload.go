@@ -29,8 +29,8 @@ const (
 var (
 	// ErrLink means the link is not a listed address followed by a token.
 	ErrLink = errors.New("not an upload link of a listed app")
-	// ErrNotSent means the app was not reached, so nothing left this Mac.
-	ErrNotSent = errors.New("the app was not reached")
+	// ErrNotSent means the app was not reached or not ready, so none of the file left this Mac.
+	ErrNotSent = errors.New("the app was not reached or not ready")
 )
 
 var errGoneOut = errors.New("the file is not sent twice")
@@ -143,7 +143,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	if err != nil || len(data) > maxAnswer || json.Unmarshal(data, &fields) != nil {
 		fields = nil
 	}
-	if res.StatusCode == http.StatusOK && fields != nil {
+	if res.StatusCode == http.StatusOK && fields != nil && sent.Load() {
 		var answer bytes.Buffer
 		_ = json.Compact(&answer, data) // it has just been parsed
 		return hide(answer.String(), token), nil
@@ -156,6 +156,9 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	}
 	// A bare 5xx may come from a proxy that gave up on an app still at work.
 	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
+		if !sent.Load() {
+			return "", ErrNotSent
+		}
 		return "", &Unknown{Wait: wait}
 	}
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}

@@ -160,8 +160,9 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 
 func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 	var asked atomic.Int32
-	c, prefix := app(t, false, func(w http.ResponseWriter, _ *http.Request) {
+	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = io.WriteString(w, `{}`)
 	})
 	host := strings.TrimSuffix(strings.TrimPrefix(prefix, "https://"), "/drop/")
@@ -372,6 +373,19 @@ func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
 	_, err := c.Post(context.Background(), prefix+token, nil)
 	if u := new(Unknown); !errors.As(err, &u) {
 		t.Errorf("an empty file: got %v", err)
+	}
+}
+
+func TestAnAnswerBeforeTheFileWentOutIsNeverTaken(t *testing.T) {
+	// The handler reads nothing, so the file is never asked for.
+	for body, status := range map[string]int{`<html>`: http.StatusServiceUnavailable, `{}`: http.StatusOK} {
+		c, prefix := app(t, false, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		})
+		if _, err := c.Post(context.Background(), prefix+token, []byte("file")); !errors.Is(err, ErrNotSent) {
+			t.Errorf("%d %s: got %v", status, body, err)
+		}
 	}
 }
 
