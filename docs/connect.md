@@ -1,0 +1,75 @@
+# Connect Claude
+
+![Claude calls Cloudflare, which signs you in and carries the call to iCloud MCP on your Mac. Four values go into config.json: the hostname, your team domain, the audience tag and your email.](images/connect.svg)
+
+## With Cloudflare
+
+1. Make a Cloudflare Tunnel from `mcp.example.com` to `http://127.0.0.1:8765`.
+2. In Zero Trust, add a self-hosted Access application for that hostname. Let in your email alone, and turn on
+   Managed OAuth so Claude can sign in.
+3. Copy the four values into the settings, and remove the `gateway_secret_file` line: a tunnel does not send that
+   secret, so every call would be refused.
+
+   ```
+   sudo nano "/Library/Application Support/icloud-mcp/config.json"
+   launchctl kickstart -k "gui/$(id -u)/io.github.rossetv.icloud-mcp"
+   ```
+4. In Claude, open Settings, Connectors, and add a custom connector for `https://mcp.example.com/mcp`.
+
+If it does not start, `/Library/Logs/icloud-mcp/stderr.log` names the setting that is wrong.
+
+## With your own reverse proxy
+
+Keep the `gateway_secret_file` line, and have the proxy send that file's contents with every call. In Caddy:
+
+```
+mcp.example.com {
+	reverse_proxy 127.0.0.1:8765 {
+		header_up X-Gateway-Secret "<contents of gateway-secret>"
+	}
+}
+```
+
+Another proxy must also pass the `Host` header on unchanged. Someone still has to sign you in: Cloudflare Access in
+front of the proxy, or a token.
+
+## With a token
+
+Make one:
+
+```
+cd "/Library/Application Support/icloud-mcp"
+sudo install -m 0600 -o "$(id -un)" -g wheel /dev/null token
+openssl rand -hex 32 | sudo tee token >/dev/null
+```
+
+Replace the whole `auth` block, restart, and add the server to Claude Code:
+
+```json
+"auth": { "mode": "token", "token_file": "/Library/Application Support/icloud-mcp/token" }
+```
+
+```
+claude mcp add --transport http icloud https://mcp.example.com/mcp --header "Authorization: Bearer <token>"
+```
+
+Whether Claude's own connector screen takes a token is not confirmed. Use Cloudflare there.
+
+## Every setting
+
+The installer writes `config.json` once and never overwrites it. Only root may be able to change it.
+
+| Setting | Default | |
+|---|---|---|
+| `listen` | `127.0.0.1:8765` | loopback only, unless `allow_non_loopback` is `true` |
+| `public_host` | | the hostname Claude calls; any other is refused |
+| `auth` | `cloudflare` | `cloudflare` or `token`, never both |
+| `gateway_secret_file` | made for you | optional; the secret your proxy sends |
+| `audit_log` | `/Library/Logs/icloud-mcp/audit.log` | |
+| `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
+| `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
+| `limits.call_timeout_seconds` | 60 | up to 600 |
+| `limits.requests_per_minute` | 300 | |
+
+A secret file has at least 32 characters, mode 0600, belongs to you, and stays in
+`/Library/Application Support/icloud-mcp/`, where the Drive tools cannot read it.

@@ -1,38 +1,22 @@
 # Contributing
 
-You need a Mac with Xcode's command line tools (the Apple frameworks are called through cgo, which is allowed
-only under `internal/native/`), Go as in `go.mod`, [golangci-lint](https://golangci-lint.run) and
+You need a Mac with Xcode's command line tools, Go as in `go.mod`, [golangci-lint](https://golangci-lint.run) and
 [gitleaks](https://github.com/gitleaks/gitleaks).
 
-## Build and run
-
 ```
-make build     # bin/icloud-mcp
-make bundle    # bin/iCloud MCP.app for this Mac, signed ad hoc
-```
-
-## Check your change
-
-```
-make test
-golangci-lint run ./...
-bash deploy/test/deploy_test.sh
-make check
+make build                       # bin/icloud-mcp
+make bundle                      # bin/iCloud MCP.app for this Mac, signed ad hoc
+make check                       # secret scan, gofmt, go vet, golangci-lint, tests
+bash deploy/test/deploy_test.sh  # the install scripts, in a temporary folder, without root
+make hooks                       # run make check before every push
 ```
 
-`make check` is what CI runs: the secret scan, gofmt, `go vet`, golangci-lint and the tests. The deploy test
-runs the install and uninstall scripts for real against a temporary folder, with no root, network or keychain.
-`make hooks` installs a pre-push hook that runs `make check` and the secret scan.
+CI runs the same checks on a pull request, and govulncheck. A release is started by hand from `main` with the Release
+workflow.
 
-Tests never open a macOS permission prompt, read your real Mail, Messages, Notes, Calendars or Contacts, or
-send anything. The few that do need real data are skipped unless `ICLOUD_MCP_LIVE=1`; they read the owner's
-calendar list and contacts, and move a file they made to the Trash. Run them only on your own Mac, never on someone
-else's account, and never in CI.
-
-## Commits
-
-- Conventional Commits: `type(scope): imperative lower-case description`, such as
-  `fix(drive): refuse a path that leaves iCloud Drive`. One logical change per commit.
-- Sign every commit.
-- Nothing personal in code, tests, fixtures, comments or commit messages: use `example.com` addresses,
-  `+1 555` numbers and made-up names. The secret scan looks for secrets, IBANs and email addresses.
+- **Tests never touch real data**, open a permission prompt or send anything. The few that need your own data run only
+  with `ICLOUD_MCP_LIVE=1`: they read your calendar list and contacts, and trash a file they made. Never set it in CI.
+- **cgo stays in `internal/native/`.**
+- **One logical change per commit**, signed, named `type(scope): lower-case description`, such as
+  `fix(drive): refuse a path that leaves iCloud Drive`.
+- **Nothing personal anywhere**: use `example.com` addresses, `+1 555` numbers and made-up names.

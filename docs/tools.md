@@ -1,0 +1,39 @@
+# Tools
+
+## What you can undo
+
+![Mail, notes and files that were trashed or replaced can be put back. Deleted or changed events, reminders and contacts cannot. Sent mail, texts and invitations are already with someone else.](images/undo.svg)
+
+Mail and Notes empty their own Trash after a while. A rewritten note leaves its old text in Recently Deleted as
+"Previous version of ...".
+
+## Every tool
+
+| | Looks | Adds or moves | Asks you first |
+|---|---|---|---|
+| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
+| `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attendees` `delete_event` |
+| `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
+| `contact_` | `search` `read` | `create` | `update` `delete` |
+| `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
+| `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` | `replace_file` `move_to_trash` |
+| `messages_` | `list_chats` `read` `search` `new` `read_attachment` | | `send_text` `send_file` |
+
+## What may surprise you
+
+**Mail** sends only from Mail's own addresses, and cannot answer, move or trash a message in an On My Mac mailbox.
+`mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail.
+
+**Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
+one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
+calendar shared with you, check whose event it is: one with no guests has no organiser yet. Apple has no public way
+to invite, so a macOS update may break this tool; it then says so and changes nothing.
+
+**Notes** are not changed or trashed when shared, or when the account has no Recently Deleted. Nor are locked notes
+changed, or ones with attachments, checklists, tables or drawings. With very many notes, `notes_find` may stop early
+and say the result is partial.
+
+**Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
+three. It saves files up to 10 MB.
+
+**Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours.
