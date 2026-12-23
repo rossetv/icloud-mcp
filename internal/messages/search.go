@@ -3,6 +3,7 @@ package messages
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,7 +53,7 @@ func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, b
 		return SearchResult{}, err
 	}
 
-	rows, err = s.db.Query(ctx, msgSelect+searchFilter+`AND (m.text IS NULL OR m.text = '') AND m.attributedBody IS NOT NULL ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
+	rows, err = s.db.Query(ctx, msgSelect+searchFilter+`AND (m.text IS NULL OR m.text = '' OR m.is_audio_message = 1) AND m.attributedBody IS NOT NULL ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
 		chat, chat, lo, lo, hi, hi, maxBlobScan)
 	if err != nil {
 		return SearchResult{}, err
@@ -67,7 +68,11 @@ func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, b
 		res.Partial = len(scanned) >= maxBlobScan
 	}
 	needle := strings.ToLower(text)
+	byText := res.Messages
 	for _, m := range scanned {
+		if slices.ContainsFunc(byText, func(f Message) bool { return f.ID == m.ID }) {
+			continue
+		}
 		if strings.Contains(strings.ToLower(m.Text), needle) || strings.Contains(strings.ToLower(m.Transcript), needle) {
 			res.Messages = append(res.Messages, m)
 		}

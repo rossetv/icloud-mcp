@@ -74,6 +74,19 @@ func TestVoiceMessagesCarryApplesTranscript(t *testing.T) {
 	}
 }
 
+// Messages sometimes puts the attachment's placeholder in text, or words beside it.
+func TestSearchFindsTheTranscriptOfAVoiceMessageWithText(t *testing.T) {
+	for _, text := range []string{"\uFFFC", "\uFFFC eight it is"} {
+		s := open(t, newHome(t, 1_000_000_000,
+			"create trigger voice after insert on message begin update message set is_audio_message=1 where ROWID=new.ROWID; end;",
+			msg{id: 1, chat: 1, handle: 1, text: text, body: voiceBlob("See you at eight"), at: base}))
+		r, err := s.Search(context.Background(), "eight", nil, nil, nil, 10)
+		if err != nil || len(r.Messages) != 1 || r.Messages[0].Transcript != "See you at eight" {
+			t.Errorf("%q: %v %+v", text, err, r.Messages)
+		}
+	}
+}
+
 func TestVoiceMessageWithoutATranscriptGoesToTheService(t *testing.T) {
 	ctx := context.Background()
 	s := voiceStore(t, "")
