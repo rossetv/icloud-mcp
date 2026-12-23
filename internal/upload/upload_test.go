@@ -62,20 +62,25 @@ func noToken(t *testing.T, err error) {
 }
 
 func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
-	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
-		if b, _ := io.ReadAll(r.Body); r.Method != http.MethodPost || r.URL.Path != "/drop/"+token || string(b) != "%PDF-1.7" {
-			t.Errorf("got %s %s with %q", r.Method, r.URL.Path, b)
-		}
-		for name := range r.Header {
-			if !slices.Contains([]string{"Content-Type", "Content-Length", "Expect", "User-Agent", "Connection"}, name) {
-				t.Errorf("sent the header %s", name)
+	file := bytes.Repeat([]byte("%PDF-1.7"), 1<<17)
+	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
+		t.Run(name, func(t *testing.T) {
+			c, prefix := app(t, http2, func(w http.ResponseWriter, r *http.Request) {
+				if b, _ := io.ReadAll(r.Body); r.Method != http.MethodPost || r.URL.Path != "/drop/"+token || !bytes.Equal(b, file) {
+					t.Errorf("got %s %s with %d bytes", r.Method, r.URL.Path, len(b))
+				}
+				for name := range r.Header {
+					if !slices.Contains([]string{"Content-Type", "Content-Length", "Expect", "User-Agent", "Connection"}, name) {
+						t.Errorf("sent the header %s", name)
+					}
+				}
+				_, _ = io.WriteString(w, "{\"id\": 7,\n \"name\": \"receipt\"}")
+			})
+			answer, err := c.Post(context.Background(), prefix+token, file)
+			if err != nil || answer != `{"id":7,"name":"receipt"}` {
+				t.Errorf("got %q, %v", answer, err)
 			}
-		}
-		_, _ = io.WriteString(w, "{\"id\": 7,\n \"name\": \"receipt\"}")
-	})
-	answer, err := c.Post(context.Background(), prefix+token, []byte("%PDF-1.7"))
-	if err != nil || answer != `{"id":7,"name":"receipt"}` {
-		t.Errorf("got %q, %v", answer, err)
+		})
 	}
 }
 
@@ -253,6 +258,19 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	noToken(t, err)
+}
+
+func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
+	// The app hangs up when it has seen the headers, before it asks for the file.
+	c, prefix := app(t, false, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	if _, err := c.Post(context.Background(), prefix+token, []byte("file")); !errors.Is(err, ErrNotSent) {
+		t.Errorf("no byte went out: got %v", err)
+	}
+	// The headers are all there is of an empty file.
+	_, err := c.Post(context.Background(), prefix+token, nil)
+	if u := new(Unknown); !errors.As(err, &u) {
+		t.Errorf("an empty file: got %v", err)
+	}
 }
 
 func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {

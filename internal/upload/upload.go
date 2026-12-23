@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptrace"
 	"regexp"
@@ -99,19 +100,25 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	if !ok {
 		return "", ErrLink
 	}
-	var sent atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, bytes.NewReader(file))
+	body := &content{file: bytes.NewReader(file)}
+	if len(file) == 0 {
+		// The headers are all there is to send.
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { body.sent.Store(true) }})
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, nil)
 	if err != nil {
 		return "", ErrNotSent
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	// The app can refuse the link before the file goes out; a refusal in the
-	// middle of the file could be lost with the connection.
-	req.Header.Set("Expect", "100-continue")
+	if len(file) > 0 {
+		req.Body, req.ContentLength = io.NopCloser(body), int64(len(file))
+		// The app can refuse the link before the file goes out; a refusal in the
+		// middle of the file could be lost with the connection.
+		req.Header.Set("Expect", "100-continue")
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if sent.Load() {
+		if body.sent.Load() {
 			return "", &Unknown{}
 		}
 		return "", ErrNotSent
@@ -139,6 +146,18 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 		return "", &Unknown{Wait: wait}
 	}
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
+}
+
+// content is a file on its way out. It notes when the first of it is asked for,
+// since from then on the app may have it.
+type content struct {
+	file *bytes.Reader // not embedded: its WriteTo would go past Read
+	sent atomic.Bool
+}
+
+func (c *content) Read(p []byte) (int, error) {
+	c.sent.Store(true)
+	return c.file.Read(p)
 }
 
 func hide(s, token string) string { return strings.ReplaceAll(s, token, "[token]") }
