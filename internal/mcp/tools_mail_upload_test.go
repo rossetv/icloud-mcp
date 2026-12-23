@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -167,6 +168,30 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 				t.Errorf("the token is shown, or nothing was logged: %s", all)
 			}
 		})
+	}
+}
+
+func TestTheLogTellsWhyAnUploadDidNotArrive(t *testing.T) {
+	gone := httptest.NewTLSServer(nil)
+	gone.Close()
+	strange := httptest.NewUnstartedServer(nil)
+	strange.Config.ErrorLog = log.New(io.Discard, "", 0)
+	strange.StartTLS()
+	defer strange.Close()
+	for name, tc := range map[string]struct{ app, want string }{
+		"nobody there":        {gone.URL, "connection refused"},
+		"unknown certificate": {strange.URL, "CertificateVerificationError"},
+	} {
+		r := newUploadRig(t, nil)
+		prefix := tc.app + "/drop/"
+		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{prefix}, x509.NewCertPool()))}
+		r.h = newHandler(t, r.deps)
+		if res := r.upload(t, prefix+uploadToken); !strings.Contains(res.text(), "nothing was sent") {
+			t.Errorf("%s: %q", name, res.text())
+		}
+		if text := r.log.String(); !strings.Contains(text, tc.want) || strings.Contains(text, uploadToken) {
+			t.Errorf("%s: the log lacks %q or shows the token: %s", name, tc.want, text)
+		}
 	}
 }
 

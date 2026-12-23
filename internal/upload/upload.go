@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,10 +45,13 @@ func (*Refused) Error() string { return "the app did not take the file" }
 
 // Unknown means the file went out and it is not known whether the app took it.
 type Unknown struct {
-	Wait int // seconds the app asked to wait, 0 when it did not say
+	Wait  int // seconds the app asked to wait, 0 when it did not say
+	cause error
 }
 
 func (*Unknown) Error() string { return "the app may have taken the file" }
+
+func (u *Unknown) Unwrap() error { return u.cause }
 
 // Client posts files to links that start with one of its prefixes.
 type Client struct {
@@ -118,10 +122,11 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
+		cause := causeOf(err, token)
 		if body.sent.Load() {
-			return "", &Unknown{}
+			return "", &Unknown{cause: cause}
 		}
-		return "", ErrNotSent
+		return "", errors.Join(ErrNotSent, cause)
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -146,6 +151,16 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 		return "", &Unknown{Wait: wait}
 	}
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
+}
+
+// causeOf is what went wrong below an error of net/http, whose own text holds the
+// link. It is nil when that holds the token too, as an unreadable redirect can.
+func causeOf(err error, token string) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) || strings.Contains(ue.Err.Error(), token) {
+		return nil
+	}
+	return ue.Err
 }
 
 // content is a file on its way out. It notes when the first of it is asked for,

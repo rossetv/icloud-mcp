@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -47,17 +48,26 @@ func app(t *testing.T, http2 bool, h http.HandlerFunc) (*Client, string) {
 	return NewWith([]string{"https://archive.example.com/in/", prefix}, roots), prefix
 }
 
-// noToken fails when err, however it is printed, holds the token.
+// noToken fails when err, or any error it wraps, holds the token.
 func noToken(t *testing.T, err error) {
 	t.Helper()
-	for e := err; e != nil; e = errors.Unwrap(e) {
-		if strings.Contains(e.Error(), token) {
-			t.Errorf("the error holds the token: %v", e)
-		}
+	if err == nil {
+		return
+	}
+	if text := fmt.Sprintf("%v %+v", err, err); strings.Contains(text, token) {
+		t.Errorf("the error holds the token: %s", text)
 	}
 	var r *Refused
 	if errors.As(err, &r) && strings.Contains(r.Reason, token) {
 		t.Errorf("the reason holds the token: %q", r.Reason)
+	}
+	switch e := err.(type) { //nolint:errorlint // walks each link of the chain itself
+	case interface{ Unwrap() error }:
+		noToken(t, e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, inner := range e.Unwrap() {
+			noToken(t, inner)
+		}
 	}
 }
 
@@ -256,6 +266,19 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
 	if u := new(Unknown); !errors.As(err, &u) {
 		t.Errorf("got %v", err)
+	}
+	noToken(t, err)
+}
+
+func TestAnAnswerThatNetHTTPCannotReadDoesNotShowTheToken(t *testing.T) {
+	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Location", "https://%zz/"+token)
+		w.WriteHeader(http.StatusFound)
+	})
+	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+	if err == nil {
+		t.Error("taken")
 	}
 	noToken(t, err)
 }
