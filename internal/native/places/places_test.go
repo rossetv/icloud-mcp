@@ -21,6 +21,8 @@ var (
 	faraway = Place{Name: "High Cres", Address: "High Cres, Oxford ON, Canada", Radius: 71, Town: "Oxford", Regions: []string{"ON", "Canada", "CA"}}
 )
 
+var londonRoad = Place{Name: "10 London Road", Address: "10 London Road, London, SE1 6JZ, England", Radius: 71, Number: "10", Town: "London", PostalCode: "SE1 6JZ", Regions: []string{"London", "England", "United Kingdom", "GB"}}
+
 func TestOnlyAMatchWithoutDoubtIsSure(t *testing.T) {
 	for _, c := range []struct {
 		query string
@@ -49,6 +51,9 @@ func TestOnlyAMatchWithoutDoubtIsSure(t *testing.T) {
 		{"Example Shop, High Street", []Place{street}, false}, // the shop was not found
 		{"York Museum, Leeds", []Place{{Name: "Museum", Address: "1 Mill Lane, Leeds", Interest: true, Town: "Leeds", Regions: []string{"West Yorkshire"}}}, false}, // York is not Yorkshire
 		{"Reading Museum, Leeds", []Place{{Name: "Museum", Address: "1 Mill Rd, Leeds", Interest: true, Town: "Leeds"}}, false},                                     // nor is Reading a road
+		{"10 London Road", []Place{londonRoad}, false}, // the road is not the town
+		{"10 London Rd", []Place{londonRoad}, false},
+		{"10 London Road, London", []Place{londonRoad}, true},
 		{"Springfield", []Place{town}, false},                  // a whole town
 		{"Example Tower, Paris", []Place{tower, tower}, false}, // two of them
 		{"Example Tower, Paris", nil, false},

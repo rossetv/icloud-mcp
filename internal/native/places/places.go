@@ -99,9 +99,23 @@ func Sure(query string, found []Place) (Place, bool) {
 			return Place{}, false
 		}
 	}
+	if !p.Interest { // London Road does not say that it is in London
+		query = without(query, words(p.Name))
+	}
 	where := says(query, p.Town, true) || says(query, p.PostalCode, false) ||
 		p.Radius >= bigRadius && slices.ContainsFunc(p.Regions, func(r string) bool { return says(query, r, true) })
 	return p, where && (p.Interest || p.Number != "")
+}
+
+// without takes each of the given words out of query once.
+func without(query string, gone []string) string {
+	rest := strings.FieldsFunc(norm.NFC.String(query), notWord)
+	for _, g := range gone {
+		if i := slices.IndexFunc(rest, func(w string) bool { return same(strings.Join(words(w), ""), g) }); i >= 0 {
+			rest = slices.Delete(rest, i, i+1)
+		}
+	}
+	return strings.Join(rest, " ")
 }
 
 // says reports whether query names a town, a region or a postal code. A short code
