@@ -95,7 +95,7 @@ func TestEverySafetyHintMatchesTheToolKind(t *testing.T) {
 		"contact_update": "destructive", "contact_delete": "destructive",
 	}
 	got := map[string]string{}
-	for _, tool := range listTools(t, CalendarTools(&fakeCalendar{}), ReminderTools(&fakeReminders{}), ContactTools(&fakeContacts{})) {
+	for _, tool := range listTools(t, CalendarTools(&fakeCalendar{}), ReminderTools(&fakeReminders{}, noPlaces), ContactTools(&fakeContacts{})) {
 		a := tool.Annotations
 		switch {
 		case a.ReadOnlyHint:

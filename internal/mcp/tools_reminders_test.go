@@ -2,12 +2,15 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/places"
 )
 
 type fakeReminders struct {
@@ -63,11 +66,18 @@ func (f *fakeReminders) DeleteReminder(_ context.Context, id string) (eventkit.R
 	return f.returned, f.err
 }
 
-func TestReminderToolsCarryTheirHints(t *testing.T) { checkTools(t, ReminderTools(&fakeReminders{})) }
+// noPlaces stands for a lookup that must not happen.
+func noPlaces(context.Context, string) ([]places.Place, error) {
+	return nil, errors.New("looked up a place nobody asked for")
+}
+
+func TestReminderToolsCarryTheirHints(t *testing.T) {
+	checkTools(t, ReminderTools(&fakeReminders{}, noPlaces))
+}
 
 func TestFindRemindersPassesItsFiltersAndSaysWhenThereIsMore(t *testing.T) {
 	f := &fakeReminders{found: []eventkit.Reminder{{ID: "a"}, {ID: "b"}}}
-	res, _ := callWith(t, ReminderTools(f), "reminder_find", map[string]any{
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{
 		"text": "milk", "completed": false, "dueFrom": "2026-03-01T00:00:00Z", "dueTo": "2026-03-02T00:00:00Z", "limit": 1})
 	var out findRemindersOut
 	decode(t, res, &out)
@@ -81,7 +91,7 @@ func TestFindRemindersPassesItsFiltersAndSaysWhenThereIsMore(t *testing.T) {
 
 func TestFindRemindersLeavesCompletedUnsetWhenNotGiven(t *testing.T) {
 	f := &fakeReminders{}
-	callWith(t, ReminderTools(f), "reminder_find", map[string]any{})
+	callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{})
 	if f.gotDone != nil || f.gotFrom != nil {
 		t.Errorf("completed %v, from %v", f.gotDone, f.gotFrom)
 	}
@@ -89,7 +99,7 @@ func TestFindRemindersLeavesCompletedUnsetWhenNotGiven(t *testing.T) {
 
 func TestADailyHabitReachesTheStoreAsWritten(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
-	_, entries := callWith(t, ReminderTools(f), "reminder_create", map[string]any{"title": "Take vitamins", "priority": 1,
+	_, entries := callWith(t, ReminderTools(f, noPlaces), "reminder_create", map[string]any{"title": "Take vitamins", "priority": 1,
 		"due": "2026-03-01T10:00:00", "recurrence": map[string]any{"frequency": "daily"}})
 	in := f.gotCreate
 	if in.Due != "2026-03-01T10:00:00" || in.Recurrence == nil || in.Recurrence.Frequency != "daily" || in.Priority != 1 {
@@ -129,24 +139,86 @@ func TestEveryOptionOfAReminderReachesTheStore(t *testing.T) {
 		}
 	}
 	args["title"] = "Water the plants"
-	callWith(t, ReminderTools(f), "reminder_create", args)
+	callWith(t, ReminderTools(f, noPlaces), "reminder_create", args)
 	check("create", f.gotCreate.ReminderPlan)
 	delete(args, "title")
 	args["id"], args["listId"] = "r1", "l2"
-	callWith(t, ReminderTools(f), "reminder_update", args)
+	callWith(t, ReminderTools(f, noPlaces), "reminder_update", args)
 	check("update", f.gotPatch.ReminderPlan)
 	if f.gotPatch.ListID == nil || *f.gotPatch.ListID != "l2" {
 		t.Errorf("list %v", f.gotPatch.ListID)
 	}
 }
 
+func TestAnAddressBecomesThePlaceThatAppleMapsFound(t *testing.T) {
+	park := places.Place{Name: "Example Park", Address: "1 Park Road, Springfield", Latitude: 53.5, Longitude: -6.5, Radius: 900, Interest: true}
+	for tool, args := range map[string]map[string]any{"reminder_create": {"title": "Feed the ducks"}, "reminder_update": {"id": "r1"}} {
+		f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
+		var asked string
+		find := func(_ context.Context, q string) ([]places.Place, error) { asked = q; return []places.Place{park}, nil }
+		args["place"] = map[string]any{"address": "Example Park"}
+		res, _ := callWith(t, ReminderTools(f, find), tool, args)
+		p := f.gotCreate.Place
+		if tool == "reminder_update" {
+			p = f.gotPatch.Place
+		}
+		if asked != "Example Park" || p == nil || p.Title != "Example Park" || *p.Latitude != 53.5 || *p.Longitude != -6.5 || p.Radius != 900 {
+			t.Fatalf("%s: asked %q, place %+v, result %q", tool, asked, p, res.text())
+		}
+		var out reminderOut
+		decode(t, res, &out)
+		if m := out.MatchedPlace; m == nil || *m != (matchedPlace{"Example Park", "1 Park Road, Springfield", 53.5, -6.5}) {
+			t.Errorf("%s: matched %+v", tool, m)
+		}
+	}
+}
+
+func TestAPlaceThatIsNotCertainSavesNothingAndSaysWhatWasFound(t *testing.T) {
+	shop := places.Place{Name: "Example Shop", Address: strings.Repeat("Long Lane, ", 20) + "Springfield", Latitude: 53.5, Longitude: -6.5, Interest: true}
+	for name, c := range map[string]struct {
+		found []places.Place
+		err   error
+		want  string
+	}{
+		"several":     {slices.Repeat([]places.Place{shop}, 7), nil, "2 more"},
+		"none":        {nil, nil, "no such place"},
+		"busy":        {nil, places.ErrBusy, "in a minute"},
+		"unreachable": {nil, places.ErrUnreachable, "did not answer"},
+	} {
+		for tool, args := range map[string]map[string]any{"reminder_create": {"title": "Buy milk"}, "reminder_update": {"id": "r1"}} {
+			f := &fakeReminders{}
+			args["place"] = map[string]any{"address": "Example Shop"}
+			find := func(context.Context, string) ([]places.Place, error) { return c.found, c.err }
+			res, entries := callWith(t, ReminderTools(f, find), tool, args)
+			if !res.IsError || !strings.Contains(res.text(), "nothing was saved") || !strings.Contains(res.text(), c.want) {
+				t.Errorf("%s, %s: result %q", tool, name, res.text())
+			}
+			if f.created != 0 || f.gotID != "" || entries[0].Outcome != audit.OutcomeRefused {
+				t.Errorf("%s, %s: saved, or audited as %q", tool, name, entries[0].Outcome)
+			}
+			if name == "several" && strings.Count(res.text(), "latitude 53.50000, longitude -6.50000") != 5 {
+				t.Errorf("%s: the places are not all there: %q", tool, res.text())
+			}
+		}
+	}
+}
+
+func TestCoordinatesNeedNoLookup(t *testing.T) {
+	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_create", map[string]any{"title": "Buy milk",
+		"place": map[string]any{"address": "Example Shop, Springfield", "latitude": 53.5, "longitude": -6.5}})
+	if p := f.gotCreate.Place; res.IsError || p == nil || p.Title != "Example Shop, Springfield" || *p.Latitude != 53.5 {
+		t.Errorf("place %+v, result %q", p, res.text())
+	}
+}
+
 func TestAnUpdateTellsWhatIsLeftOutFromWhatIsRemoved(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
-	callWith(t, ReminderTools(f), "reminder_update", map[string]any{"id": "r1", "title": "Milk"})
+	callWith(t, ReminderTools(f, noPlaces), "reminder_update", map[string]any{"id": "r1", "title": "Milk"})
 	if p := f.gotPatch; p.Alarms != nil || p.AlarmsAt != nil || p.Recurrence != nil || p.Place != nil || p.ClearRecurrence || p.ClearPlace || p.ClearStart || p.ClearDue {
 		t.Errorf("a new title touched more: %+v", p)
 	}
-	callWith(t, ReminderTools(f), "reminder_update", map[string]any{"id": "r1", "alarms": []int{}, "alarmsAt": []string{},
+	callWith(t, ReminderTools(f, noPlaces), "reminder_update", map[string]any{"id": "r1", "alarms": []int{}, "alarmsAt": []string{},
 		"clearRecurrence": true, "clearPlace": true, "clearStart": true})
 	if p := f.gotPatch; p.Alarms == nil || p.AlarmsAt == nil || !p.ClearRecurrence || !p.ClearPlace || !p.ClearStart {
 		t.Errorf("not all was removed: %+v", p)
@@ -161,7 +233,7 @@ func TestWhatAReminderHoldsIsInTheAnswer(t *testing.T) {
 	f.found = []eventkit.Reminder{f.returned}
 	for tool, args := range map[string]map[string]any{"reminder_find": {}, "reminder_create": {"title": "x"},
 		"reminder_update": {"id": "r1", "title": "x"}, "reminder_complete": {"id": "r1"}, "reminder_delete": {"id": "r1"}} {
-		res, _ := callWith(t, ReminderTools(f), tool, args)
+		res, _ := callWith(t, ReminderTools(f, noPlaces), tool, args)
 		got := string(res.StructuredContent)
 		for _, want := range []string{`"due":"2026-03-01T10:00:00"`, `"alarms":[0]`, `"frequency":"weekly"`, `"weekdays":["monday"]`, `"latitude":53.5`, `"when":"arriving"`} {
 			if !strings.Contains(got, want) {
@@ -173,7 +245,7 @@ func TestWhatAReminderHoldsIsInTheAnswer(t *testing.T) {
 
 func TestUpdateReminderMapsItsPatchAndIsDestructive(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
-	res, entries := callWith(t, ReminderTools(f), "reminder_update", map[string]any{"id": "r1", "notes": "", "clearDue": true})
+	res, entries := callWith(t, ReminderTools(f, noPlaces), "reminder_update", map[string]any{"id": "r1", "notes": "", "clearDue": true})
 	var out reminderOut
 	decode(t, res, &out)
 	p := f.gotPatch
@@ -187,15 +259,15 @@ func TestUpdateReminderMapsItsPatchAndIsDestructive(t *testing.T) {
 
 func TestCompleteReminderDefaultsToDone(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Completed: true}}
-	callWith(t, ReminderTools(f), "reminder_complete", map[string]any{"id": "r1"})
+	callWith(t, ReminderTools(f, noPlaces), "reminder_complete", map[string]any{"id": "r1"})
 	if f.gotFlag == nil || !*f.gotFlag {
 		t.Errorf("done %v", f.gotFlag)
 	}
-	callWith(t, ReminderTools(f), "reminder_complete", map[string]any{"id": "r1", "completedAt": "2026-03-01T09:00:00Z"})
+	callWith(t, ReminderTools(f, noPlaces), "reminder_complete", map[string]any{"id": "r1", "completedAt": "2026-03-01T09:00:00Z"})
 	if f.gotAt == nil || f.gotAt.Unix() != 1772355600 {
 		t.Errorf("completed at %v", f.gotAt)
 	}
-	callWith(t, ReminderTools(f), "reminder_complete", map[string]any{"id": "r1", "done": false})
+	callWith(t, ReminderTools(f, noPlaces), "reminder_complete", map[string]any{"id": "r1", "done": false})
 	if *f.gotFlag {
 		t.Error("done false was lost")
 	}
@@ -203,7 +275,7 @@ func TestCompleteReminderDefaultsToDone(t *testing.T) {
 
 func TestDeleteReminderNamesWhatWasDeletedAndIsAuditedAsPermanent(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Title: "Milk"}}
-	res, entries := callWith(t, ReminderTools(f), "reminder_delete", map[string]any{"id": "r1"})
+	res, entries := callWith(t, ReminderTools(f, noPlaces), "reminder_delete", map[string]any{"id": "r1"})
 	var out reminderDeletedOut
 	decode(t, res, &out)
 	if out.Deleted.Title != "Milk" || !out.Permanent {
@@ -215,11 +287,11 @@ func TestDeleteReminderNamesWhatWasDeletedAndIsAuditedAsPermanent(t *testing.T) 
 }
 
 func TestReminderPermissionAndMissingItemAreInPlainWords(t *testing.T) {
-	res, _ := callWith(t, ReminderTools(&fakeReminders{err: &eventkit.PermissionError{Permission: "Reminders"}}), "reminder_find", map[string]any{})
+	res, _ := callWith(t, ReminderTools(&fakeReminders{err: &eventkit.PermissionError{Permission: "Reminders"}}, noPlaces), "reminder_find", map[string]any{})
 	if !res.IsError || !strings.Contains(res.text(), "Reminders") {
 		t.Errorf("result %q", res.text())
 	}
-	res, _ = callWith(t, ReminderTools(&fakeReminders{err: Problem("that reminder no longer exists")}), "reminder_delete", map[string]any{"id": "gone"})
+	res, _ = callWith(t, ReminderTools(&fakeReminders{err: Problem("that reminder no longer exists")}, noPlaces), "reminder_delete", map[string]any{"id": "gone"})
 	if res.text() != "that reminder no longer exists" {
 		t.Errorf("result %q", res.text())
 	}
@@ -227,14 +299,14 @@ func TestReminderPermissionAndMissingItemAreInPlainWords(t *testing.T) {
 
 func TestFindRemindersSaysWhenTheStoreCutTheMatchesShort(t *testing.T) {
 	f := &fakeReminders{found: []eventkit.Reminder{{ID: "a"}}, incomplete: true}
-	res, _ := callWith(t, ReminderTools(f), "reminder_find", map[string]any{})
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{})
 	var out findRemindersOut
 	decode(t, res, &out)
 	if !out.More || !strings.Contains(out.Note, "narrower") {
 		t.Errorf("more %v, note %q", out.More, out.Note)
 	}
 	f.incomplete = false
-	res, _ = callWith(t, ReminderTools(f), "reminder_find", map[string]any{})
+	res, _ = callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{})
 	out = findRemindersOut{}
 	decode(t, res, &out)
 	if out.More || out.Note != "" {
@@ -263,7 +335,7 @@ func TestCreateReminderWithoutAListNeedsExactlyOneWritableList(t *testing.T) {
 			if c.listID != "" {
 				args["listId"] = c.listID
 			}
-			res, _ := callWith(t, ReminderTools(f), "reminder_create", args)
+			res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_create", args)
 			if c.wantErr != "" {
 				if !res.IsError || !strings.Contains(res.text(), c.wantErr) || f.created != 0 {
 					t.Errorf("result %q, created %d", res.text(), f.created)
