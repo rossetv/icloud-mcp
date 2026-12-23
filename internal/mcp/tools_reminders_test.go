@@ -278,8 +278,11 @@ func TestUpdateReminderMapsItsPatchAndIsDestructive(t *testing.T) {
 }
 
 func TestCompleteReminderDefaultsToDone(t *testing.T) {
-	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Completed: true}}
-	callWith(t, ReminderTools(f, noPlaces), "reminder_complete", map[string]any{"id": "r1"})
+	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Completed: true, Also: "next due tomorrow"}}
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_complete", map[string]any{"id": "r1"})
+	if !strings.Contains(string(res.StructuredContent), `"note":"next due tomorrow"`) {
+		t.Errorf("result %s", res.StructuredContent)
+	}
 	if f.gotFlag == nil || !*f.gotFlag {
 		t.Errorf("done %v", f.gotFlag)
 	}

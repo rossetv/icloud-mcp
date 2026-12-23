@@ -473,7 +473,30 @@ func (s *Store) CompleteReminder(ctx context.Context, id string, done bool, at *
 	if at != nil && !done {
 		return Reminder{}, Invalid("a time goes with marking it done")
 	}
-	return s.oneReminder(ctx, "updateReminder", reminderArgs{ID: id, Completed: &done, CompletedAt: wireTimePtr(at, false)})
+	r, err := s.oneReminder(ctx, "updateReminder", reminderArgs{ID: id, Completed: &done, CompletedAt: wireTimePtr(at, false)})
+	if err == nil && done && r.Recurrence != nil {
+		r.Also = "this time is done: do not complete it again. " + s.nextTime(ctx, r)
+	}
+	return r, err
+}
+
+// nextTime says when a repeating reminder that was just completed is due next. It either
+// moves on to that time itself, and reads as not completed, or leaves it to a new reminder.
+func (s *Store) nextTime(ctx context.Context, r Reminder) string {
+	if !r.Completed {
+		return "The reminder repeats and is next due " + string(r.Due) + ", which it shows now"
+	}
+	open, _, err := s.FindReminders(ctx, []string{r.ListID}, r.Title, ptr(false), nil, nil, maxLimit)
+	was, _ := r.Due.At()
+	for _, o := range open { // in order of due date
+		if due, ok := o.Due.At(); ok && due.After(was) && o.Title == r.Title && o.Recurrence != nil {
+			return "The reminder repeats and is next due " + string(o.Due) + ", with the id " + o.ID
+		}
+	}
+	if err != nil {
+		return "The reminder repeats: look up its next time with reminder_find"
+	}
+	return "The reminder repeats, but no later time of it was found"
 }
 
 // DeleteReminder removes a reminder and returns what was removed.

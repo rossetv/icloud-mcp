@@ -237,14 +237,14 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 			})
 
 		Destructive(ts, Tool{Name: "reminder_complete",
-			Description: "Mark a reminder done, or not done with done set to false. Nothing else about it changes, but one that repeats comes up again at its next time." + reminderText},
+			Description: "Mark a reminder done, or not done with done set to false. Nothing else about it changes. One that repeats comes up again at its next time and may then read as not completed: note says when that is, so do not complete it twice." + reminderText},
 			func(ctx context.Context, in completeReminderIn) (reminderOut, error) {
 				at, err := parseOptionalTime("completedAt", in.CompletedAt)
 				if err != nil {
 					return reminderOut{}, err
 				}
 				r, err := s.CompleteReminder(ctx, in.ID, in.Done == nil || *in.Done, at)
-				return reminderOut{Reminder: r}, err
+				return reminderOut{Reminder: r, Note: r.Also}, err
 			})
 
 		Destructive(ts, Tool{Name: "reminder_delete",

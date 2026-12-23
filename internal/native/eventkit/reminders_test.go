@@ -442,6 +442,36 @@ func TestARepeatThatNeverComesAgainIsRefused(t *testing.T) {
 	}
 }
 
+func TestCompletingARepeatSaysThatThisTimeIsDoneAndWhenTheNextIs(t *testing.T) {
+	const repeat = `"recurrences":[{"frequency":"daily","interval":1}]`
+	next := `{"id":"other","title":"Vitamins too","due":"2026-03-03T09:00:00",` + repeat + `},{"id":"r2","title":"Vitamins","due":"2026-03-03T10:00:00",` + repeat + `}`
+	for name, c := range map[string]struct {
+		reply, open string
+		want        []string
+	}{
+		"moved on to its next time": {`"due":"2026-03-03T10:00:00","completed":false,` + repeat, "", []string{"this time is done", "next due 2026-03-03T10:00:00"}},
+		"done, with the next apart": {`"due":"2026-03-02T10:00:00","completed":true,` + repeat, next, []string{"this time is done", "next due 2026-03-03T10:00:00", "r2"}},
+		"done for the last time":    {`"due":"2026-03-02T10:00:00","completed":true,` + repeat, "", []string{"this time is done", "no later time"}},
+		"not a repeat":              {`"due":"2026-03-02T10:00:00","completed":true`, "", nil},
+	} {
+		_, s := newFake(map[string]string{"updateReminder": `{"result":{"id":"r","listId":"l","title":"Vitamins",` + c.reply + `}}`,
+			"reminders": `{"result":{"reminders":[` + c.open + `]}}`})
+		r, err := s.CompleteReminder(t.Context(), "r", true, nil)
+		if err != nil || (len(c.want) == 0) != (r.Also == "") {
+			t.Errorf("%s: also %q, %v", name, r.Also, err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(r.Also, want) {
+				t.Errorf("%s: no %q in %q", name, want, r.Also)
+			}
+		}
+	}
+	_, s := newFake(map[string]string{"updateReminder": `{"result":{"id":"r","completed":false,` + repeat + `}}`})
+	if r, _ := s.CompleteReminder(t.Context(), "r", false, nil); r.Also != "" {
+		t.Errorf("not done again: also %q", r.Also)
+	}
+}
+
 func TestOneOddReminderDoesNotHideTheOthers(t *testing.T) {
 	_, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[
 	 {"id":"odd","title":"Odd","due":"soon","completionDate":"long ago","alarmsAt":["later"],"timeZone":"Mars/Olympus"},
