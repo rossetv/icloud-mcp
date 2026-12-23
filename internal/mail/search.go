@@ -48,6 +48,7 @@ type Page struct {
 	NextCursor string    // empty on the last page
 	Partial    bool      // the text search left older mail for the next page
 	SearchedTo time.Time // with Partial: the date the text search got back to
+	Unsearched int       // messages the text search could not read in full
 	More       bool      // NewSince: the limit left messages for the next call
 }
 
@@ -233,7 +234,7 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 			page.Partial, page.SearchedTo = true, time.Unix(reached.date, 0).UTC()
 			page.NextCursor = encodeCursor(reached)
 		}
-		page.Items = scan.found
+		page.Items, page.Unsearched = scan.found, scan.unsearched
 	}
 	if err := s.addRecipients(ctx, page.Items); err != nil {
 		return Page{}, err
@@ -243,11 +244,12 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 
 // textScan is what the batches of one text search share.
 type textScan struct {
-	needle string
-	limit  int
-	files  *walkCache
-	buf    []byte
-	found  []Summary
+	needle     string
+	limit      int
+	files      *walkCache
+	buf        []byte
+	found      []Summary
+	unsearched int
 }
 
 // scanBatch adds the messages of batch that hold the needle to scan.found, and returns
@@ -258,11 +260,14 @@ func (s *Store) scanBatch(ctx context.Context, scan *textScan, batch []Summary) 
 			return i
 		}
 		if !m.matched {
-			text, err := s.searchText(ctx, scan.files, m, &scan.buf)
+			text, whole, err := s.searchText(ctx, scan.files, m, &scan.buf)
 			if err != nil && ctx.Err() != nil {
 				return i // cut short, not unreadable
 			}
 			if !strings.Contains(strings.ToLower(text), scan.needle) {
+				if !whole {
+					scan.unsearched++
+				}
 				continue
 			}
 		}
@@ -355,19 +360,21 @@ func snippet(s string) string {
 }
 
 // searchText is a message's body text for a search, read through *buf, which the caller reuses; attachments are not decoded.
-func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary, buf *[]byte) (string, error) {
-	p, _, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
+// whole is false when some of the text is missing or was cut.
+func (s *Store) searchText(ctx context.Context, c *walkCache, m Summary, buf *[]byte) (text string, whole bool, err error) {
+	p, partial, err := s.emlxPath(ctx, c, m.ID, m.mailboxURL)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer func() { _ = f.Close() }()
 	msg, err := mime.ParseEMLXReuse(f, mime.Limits{TextOnly: true}, buf)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return msg.Text, nil
+	missing := partial && msg.Text == ""
+	return msg.Text, !msg.Truncated && !msg.Incomplete && !missing, nil
 }

@@ -383,6 +383,13 @@ func (m *mailTools) search(ctx context.Context, in mailSearchIn) (mailSearchOut,
 				", and older mail was not searched; pass next_cursor to go on"
 		}
 	}
+	if page.Unsearched > 0 {
+		if out.Note != "" {
+			out.Note += ". Also, "
+		}
+		out.Note += fmt.Sprintf("the text of %d of the messages could not be searched in full, as it is not on this Mac, cannot be read or is too long: "+
+			"for them only subject, people and summary were, and the words may still be in them", page.Unsearched)
+	}
 	return out, nil
 }
 

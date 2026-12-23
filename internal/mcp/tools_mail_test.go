@@ -396,6 +396,17 @@ func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
 	if done := note(mail.Page{}); done != "" {
 		t.Errorf("a finished search says %q", done)
 	}
+	for name, p := range map[string]mail.Page{
+		"finished":        {Unsearched: 3},
+		"with a match":    {Unsearched: 3, Items: []mail.Summary{{ID: 9}}},
+		"out of time":     {Unsearched: 3, NextCursor: "next", Partial: true},
+		"older mail left": {Unsearched: 3, NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9}}},
+	} {
+		got := note(p)
+		if !strings.Contains(got, "the text of 3 of the messages could not be searched in full") || strings.Contains(got, "next_cursor") != p.Partial {
+			t.Errorf("%s: the note is %q", name, got)
+		}
+	}
 }
 
 func TestMailSearchRefusesABadDate(t *testing.T) {

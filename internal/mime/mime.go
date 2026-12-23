@@ -488,7 +488,7 @@ func (w *walker) finish() {
 	if strings.TrimSpace(text) == "" && len(w.html) > 0 {
 		var cut bool
 		text, cut = htmlToText(strings.NewReader(strings.Join(w.html, "\n")), w.lim.MaxTextChars)
-		w.msg.Truncated = cut
+		w.msg.Truncated = cut || w.htmlBytes >= w.lim.MaxTextChars*4 // leaf keeps no more of the source
 	} else {
 		text = cleanText(text)
 	}

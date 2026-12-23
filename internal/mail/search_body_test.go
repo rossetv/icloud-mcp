@@ -30,7 +30,7 @@ func TestSearchTextFindsBodyAndIgnoresAttachments(t *testing.T) {
 	var after, before runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	text, err = s.searchText(ctx, &walkCache{}, items[0], new([]byte))
+	text, _, err = s.searchText(ctx, &walkCache{}, items[0], new([]byte))
 	runtime.ReadMemStats(&after)
 	if err != nil || strings.TrimSpace(text) != "the needle is here" {
 		t.Fatalf("text %q, %v", text, err)
@@ -61,7 +61,7 @@ func TestSearchTextReusesOneReadBufferAcrossCandidates(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	for _, it := range p.Items {
-		text, err := s.searchText(ctx, &walkCache{}, it, &buf)
+		text, _, err := s.searchText(ctx, &walkCache{}, it, &buf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,6 +203,35 @@ func TestSearchTextFindsAMessageThatStartsToMatchDuringTheSearch(t *testing.T) {
 	p, err := s.Search(context.Background(), Query{Text: "needle"})
 	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
 		t.Errorf("got %v %v", ids(p.Items), err)
+	}
+}
+
+func TestSearchTextCountsTheMessagesItCouldNotSearchInFull(t *testing.T) {
+	head := "From: a@example.com\r\nSubject: s\r\nContent-Type: "
+	long := strings.Repeat("lorem ipsum dolor sit amet\r\n", 8_500) // past the text cap
+	f := newFixture(t, true)
+	for i, m := range []msg{
+		{subject: "no file"},
+		{subject: "cut", body: long + "needle"},
+		{subject: "cut before its text", raw: head + "text/html\r\n\r\n<p>hello</p><style>" + strings.Repeat("p{} ", 250_000) + "</style><p>needle</p>\r\n"},
+		{subject: "text not downloaded", partial: true, raw: head + "text/plain\r\n\r\n"},
+		{subject: "whole", body: "nothing"},
+		{subject: "long, with the word at its start", body: "needle " + long},
+	} {
+		m.id, m.date = int64(i+1), noon.Add(-time.Duration(i)*time.Hour)
+		f.add(m)
+	}
+	s := f.open()
+	s.maxScan = 2
+	ctx := context.Background()
+
+	p, err := s.Search(ctx, Query{Text: "needle"})
+	if err != nil || !slices.Equal(ids(p.Items), []int64{6}) || p.Unsearched != 4 {
+		t.Errorf("a page with a match: %v, %d not searched in full, %v", ids(p.Items), p.Unsearched, err)
+	}
+	p, err = s.Search(ctx, Query{Text: "absent"})
+	if err != nil || len(p.Items) != 0 || p.Partial || p.Unsearched != 5 {
+		t.Errorf("no match: %v, %d not searched in full, partial=%v, %v", ids(p.Items), p.Unsearched, p.Partial, err)
 	}
 }
 
