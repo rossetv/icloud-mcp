@@ -77,6 +77,9 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 	if !strings.Contains(open, "mail_upload_attachment") {
 		t.Errorf("mail_open_attachment does not point to it: %q", open)
 	}
+	if !strings.Contains(up, "at most three at once") {
+		t.Errorf("does not say how many can run at once: %q", up)
+	}
 	for _, p := range testUploads().Prefixes() {
 		if !strings.Contains(up, p) {
 			t.Errorf("does not say that it takes links of %s: %q", p, up)
