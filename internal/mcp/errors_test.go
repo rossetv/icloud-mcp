@@ -103,7 +103,6 @@ var sentinelWords = map[string]map[error]string{
 	},
 	"upload": {
 		upload.ErrNotSent: "nothing was sent: that app could not be reached. Wait a minute, then try the same link again; if that fails too, skip this file and report it",
-		upload.ErrUnknown: "the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: if it is, do not send it again; if it is not, try the same link again, which takes only one file; if you cannot tell, do not send it again and report it",
 	},
 	"calendar": {
 		eventkit.ErrNotFound:        "not found; list or search again",

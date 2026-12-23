@@ -21,8 +21,6 @@ const orSkip = "; if that fails too, skip this file and report it"
 
 var uploadErrors = []plainError{
 	{upload.ErrNotSent, "nothing was sent: that app could not be reached. Wait a minute, then try the same link again" + orSkip},
-	{upload.ErrUnknown, "the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: " +
-		"if it is, do not send it again; if it is not, try the same link again, which takes only one file; if you cannot tell, do not send it again and report it"},
 }
 
 // addUpload adds the upload tool when the owner listed an app to upload to.
@@ -75,16 +73,29 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (mailUploadedOu
 	}
 	answer, err := m.uploads.Post(ctx, in.Link, data)
 	var no *upload.Refused
+	var unknown *upload.Unknown
 	switch {
 	case errors.Is(err, upload.ErrLink):
 		return mailUploadedOut{}, Problem("nothing was sent: that link is not accepted. Ask that app's connector for an upload link and pass it on unchanged" + orSkip +
 			". An accepted link is one of these addresses, then a token and nothing more: " + strings.Join(m.uploads.Prefixes(), " , "))
 	case errors.As(err, &no):
 		return mailUploadedOut{}, errors.Join(uploadRefused(no), err)
+	case errors.As(err, &unknown):
+		return mailUploadedOut{}, errors.Join(uploadUnknown(unknown), err)
 	case err != nil:
 		return mailUploadedOut{}, err
 	}
 	return mailUploadedOut{Taken: true, Status: http.StatusOK, Name: name, Size: len(data), Answer: answer, id: in.ID}, nil
+}
+
+// uploadUnknown says how to find out what became of a file.
+func uploadUnknown(u *upload.Unknown) Problem {
+	wait := ""
+	if u.Wait > 0 {
+		wait = fmt.Sprintf("wait %d seconds, then ", u.Wait)
+	}
+	return Problem("the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: " +
+		"if it is, do not send it again; if it is not, " + wait + "try the same link again, which takes only one file; if you cannot tell, do not send it again and report it")
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.

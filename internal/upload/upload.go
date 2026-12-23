@@ -30,8 +30,6 @@ var (
 	ErrLink = errors.New("not an upload link of a listed app")
 	// ErrNotSent means the app was not reached, so nothing left this Mac.
 	ErrNotSent = errors.New("the app was not reached")
-	// ErrUnknown means the file went out and it is not known whether it was taken.
-	ErrUnknown = errors.New("the app may have taken the file")
 )
 
 // Refused is an app's answer that it did not take the file.
@@ -42,6 +40,13 @@ type Refused struct {
 }
 
 func (*Refused) Error() string { return "the app did not take the file" }
+
+// Unknown means the file went out and it is not known whether the app took it.
+type Unknown struct {
+	Wait int // seconds the app asked to wait, 0 when it did not say
+}
+
+func (*Unknown) Error() string { return "the app may have taken the file" }
 
 // Client posts files to links that start with one of its prefixes.
 type Client struct {
@@ -87,8 +92,8 @@ func (c *Client) token(link string) (string, bool) {
 }
 
 // Post sends file to link and returns the app's JSON answer once it has taken
-// it. Any error is ErrLink, ErrNotSent, ErrUnknown or a *Refused, and none of
-// them holds the link: it is a secret, and the errors of net/http show it.
+// it. Any error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none
+// of them holds the link: it is a secret, and the errors of net/http show it.
 func (c *Client) Post(ctx context.Context, link string, file []byte) (string, error) {
 	token, ok := c.token(link)
 	if !ok {
@@ -107,7 +112,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	res, err := c.http.Do(req)
 	if err != nil {
 		if sent.Load() {
-			return "", ErrUnknown
+			return "", &Unknown{}
 		}
 		return "", ErrNotSent
 	}
@@ -130,8 +135,8 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 		wait = 0
 	}
 	// A bare 5xx may come from a proxy that gave up on an app still at work.
-	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" && wait == 0 {
-		return "", ErrUnknown
+	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
+		return "", &Unknown{Wait: wait}
 	}
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
 }

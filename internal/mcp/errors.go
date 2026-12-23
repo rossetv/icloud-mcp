@@ -158,10 +158,11 @@ func oldFileTrashed(err error) bool {
 func outcome(err error) string {
 	_, plain := problemOf(err)
 	var perm permissionError
+	var unknown *upload.Unknown
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
-	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), errors.Is(err, upload.ErrUnknown), oldFileTrashed(err),
+	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), errors.As(err, &unknown), oldFileTrashed(err),
 		errors.Is(err, notes.ErrCopyMade), errors.Is(err, notes.ErrUnfinished):
 		return audit.OutcomeError
 	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":

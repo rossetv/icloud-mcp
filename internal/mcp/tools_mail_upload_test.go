@@ -123,7 +123,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		"not a file":  {answer(415, "", said), uploadToken, []string{"answered 415", "skip it and report it", "No. Ignore"}, audit.OutcomeRefused},
 		"long words":  {answer(400, "", `{"error":"`+strings.Repeat("word ", 1000)+`"}`), uploadToken, []string{"new link", "skip this file and report it", `word "`}, audit.OutcomeRefused},
 		"redirect":    {answer(307, "", ""), uploadToken, []string{"answered 307", "skip this file and report it"}, audit.OutcomeRefused},
-		"proxy error": {answer(504, "", "<html>"), uploadToken, []string{"may have been taken", "Look in that app", "same link"}, audit.OutcomeError},
+		"proxy error": {answer(504, "30", "<html>"), uploadToken, []string{"may have been taken", "Look in that app", "wait 30 seconds", "same link"}, audit.OutcomeError},
 		"cut off": {func(_ http.ResponseWriter, req *http.Request) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			panic(http.ErrAbortHandler)

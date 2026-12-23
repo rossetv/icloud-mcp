@@ -102,12 +102,11 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 		body    string
 		wait    string
 		refused *Refused
-		err     error
+		unknown *Unknown
 	}{
 		{410, `{"error":"This link was used. Ask for a new one."}`, "", &Refused{410, "This link was used. Ask for a new one.", 0}, nil},
 		{404, `{"error":"no link ` + token + `"}`, "", &Refused{404, "no link [token]", 0}, nil},
 		{503, `{"error":"Busy."}`, "30", &Refused{503, "Busy.", 30}, nil},
-		{503, `<html>`, "30", &Refused{503, "", 30}, nil},
 		{429, ``, "-5", &Refused{429, "", 0}, nil},
 		{429, ``, "99999999999999999999", &Refused{429, "", 0}, nil},
 		{413, `<html>`, "", &Refused{413, "", 0}, nil},
@@ -116,21 +115,24 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 		{302, ``, "", &Refused{302, "", 0}, nil},
 		{307, ``, "", &Refused{307, "", 0}, nil},
 		{308, ``, "", &Refused{308, "", 0}, nil},
-		{502, `<html>`, "", nil, ErrUnknown},
-		{200, `<html>`, "", nil, ErrUnknown},
-		{200, `null`, "", nil, ErrUnknown},
-		{200, `["taken"]`, "", nil, ErrUnknown},
-		{200, big, "", nil, ErrUnknown},
-		{200, `{}` + strings.Repeat(" ", maxAnswer), "", nil, ErrUnknown},
-		{201, `{}`, "", nil, ErrUnknown},
+		{502, `<html>`, "", nil, &Unknown{}},
+		{504, `<html>`, "30", nil, &Unknown{Wait: 30}},
+		{200, `<html>`, "", nil, &Unknown{}},
+		{200, `null`, "", nil, &Unknown{}},
+		{200, `["taken"]`, "", nil, &Unknown{}},
+		{200, big, "", nil, &Unknown{}},
+		{200, `{}` + strings.Repeat(" ", maxAnswer), "", nil, &Unknown{}},
+		{201, `{}`, "", nil, &Unknown{}},
 	} {
 		status, body, wait = tc.status, tc.body, tc.wait
 		answer, err := c.Post(context.Background(), prefix+token, []byte("file"))
 		noToken(t, err)
-		var got *Refused
-		errors.As(err, &got)
-		if answer != "" || !reflect.DeepEqual(got, tc.refused) || tc.err != nil && !errors.Is(err, tc.err) {
-			t.Errorf("%d %.20s: got %q, %v, %#v, want %v, %#v", tc.status, tc.body, answer, err, got, tc.err, tc.refused)
+		var refused *Refused
+		var unknown *Unknown
+		errors.As(err, &refused)
+		errors.As(err, &unknown)
+		if answer != "" || !reflect.DeepEqual(refused, tc.refused) || !reflect.DeepEqual(unknown, tc.unknown) {
+			t.Errorf("%d %.20s: got %q, %#v, %#v, want %#v, %#v", tc.status, tc.body, answer, refused, unknown, tc.refused, tc.unknown)
 		}
 	}
 	if followed.Load() {
@@ -247,7 +249,7 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	})
 	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
-	if !errors.Is(err, ErrUnknown) {
+	if u := new(Unknown); !errors.As(err, &u) {
 		t.Errorf("got %v", err)
 	}
 	noToken(t, err)
@@ -264,7 +266,7 @@ func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {
 		<-r.Context().Done()
 	})
 	_, err := c.Post(ctx, prefix+token, []byte("file"))
-	if !errors.Is(err, ErrUnknown) {
+	if u := new(Unknown); !errors.As(err, &u) {
 		t.Fatalf("got %v", err)
 	}
 	noToken(t, err)
