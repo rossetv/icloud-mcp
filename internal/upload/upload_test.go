@@ -1,0 +1,264 @@
+package upload
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const token = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
+
+// app starts an app that takes uploads under /drop/ and returns a client that may
+// post there, with the prefix.
+func app(t *testing.T, http2 bool, h http.HandlerFunc) (*Client, string) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = http2
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	prefix := srv.URL + "/drop/"
+	return NewWith([]string{"https://archive.example.com/in/", prefix}, roots), prefix
+}
+
+// noToken fails when err, however it is printed, holds the token.
+func noToken(t *testing.T, err error) {
+	t.Helper()
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if strings.Contains(e.Error(), token) {
+			t.Errorf("the error holds the token: %v", e)
+		}
+	}
+	var r *Refused
+	if errors.As(err, &r) && strings.Contains(r.Reason, token) {
+		t.Errorf("the reason holds the token: %q", r.Reason)
+	}
+}
+
+func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
+	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
+		if b, _ := io.ReadAll(r.Body); r.Method != http.MethodPost || r.URL.Path != "/drop/"+token || string(b) != "%PDF-1.7" {
+			t.Errorf("got %s %s with %q", r.Method, r.URL.Path, b)
+		}
+		for name := range r.Header {
+			if !slices.Contains([]string{"Content-Type", "Content-Length", "Expect", "User-Agent", "Connection"}, name) {
+				t.Errorf("sent the header %s", name)
+			}
+		}
+		_, _ = io.WriteString(w, "{\"id\": 7,\n \"name\": \"receipt\"}")
+	})
+	answer, err := c.Post(context.Background(), prefix+token, []byte("%PDF-1.7"))
+	if err != nil || answer != `{"id":7,"name":"receipt"}` {
+		t.Errorf("got %q, %v", answer, err)
+	}
+}
+
+func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
+	var status int
+	var body, wait string
+	var followed atomic.Bool
+	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/drop/"+token {
+			followed.Store(true)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		if status/100 == 3 {
+			w.Header().Set("Location", "/elsewhere/"+token)
+		}
+		w.Header().Set("Retry-After", wait)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	})
+	big := `{"error":"` + strings.Repeat("a", maxAnswer) + `"}`
+	for _, tc := range []struct {
+		status  int
+		body    string
+		wait    string
+		refused *Refused
+		err     error
+	}{
+		{410, `{"error":"This link was used. Ask for a new one."}`, "", &Refused{410, "This link was used. Ask for a new one.", 0}, nil},
+		{404, `{"error":"no link ` + token + `"}`, "", &Refused{404, "no link [token]", 0}, nil},
+		{503, `{"error":"Busy."}`, "30", &Refused{503, "Busy.", 30}, nil},
+		{429, ``, "-5", &Refused{429, "", 0}, nil},
+		{429, ``, "99999999999999999999", &Refused{429, "", 0}, nil},
+		{413, `<html>`, "", &Refused{413, "", 0}, nil},
+		{413, big, "", &Refused{413, "", 0}, nil},
+		{400, `{"error":{"code":1}}`, "", &Refused{400, "", 0}, nil},
+		{302, ``, "", &Refused{302, "", 0}, nil},
+		{307, ``, "", &Refused{307, "", 0}, nil},
+		{308, ``, "", &Refused{308, "", 0}, nil},
+		{502, `<html>`, "", nil, ErrUnknown},
+		{200, `<html>`, "", nil, ErrUnknown},
+		{200, `null`, "", nil, ErrUnknown},
+		{200, `["taken"]`, "", nil, ErrUnknown},
+		{200, big, "", nil, ErrUnknown},
+		{200, `{}` + strings.Repeat(" ", maxAnswer), "", nil, ErrUnknown},
+		{201, `{}`, "", nil, ErrUnknown},
+	} {
+		status, body, wait = tc.status, tc.body, tc.wait
+		answer, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		noToken(t, err)
+		var got *Refused
+		errors.As(err, &got)
+		if answer != "" || !reflect.DeepEqual(got, tc.refused) || tc.err != nil && !errors.Is(err, tc.err) {
+			t.Errorf("%d %.20s: got %q, %v, %#v, want %v, %#v", tc.status, tc.body, answer, err, got, tc.err, tc.refused)
+		}
+	}
+	if followed.Load() {
+		t.Error("a redirect was followed")
+	}
+}
+
+func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
+	var asked atomic.Int32
+	c, prefix := app(t, false, func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	host := strings.TrimSuffix(strings.TrimPrefix(prefix, "https://"), "/drop/")
+	for _, link := range []string{
+		"",
+		token,
+		prefix,
+		prefix + token[:19],
+		prefix + strings.Repeat("a", 129),
+		prefix + token + "=",
+		prefix + token + "/",
+		prefix + token + "/x",
+		prefix + "x/" + token,
+		prefix + "/" + token,
+		prefix + "../" + token,
+		prefix + "../drop/" + token,
+		prefix + "..%2f" + token,
+		prefix + "%61" + token,
+		prefix + token + ".pdf",
+		prefix + token + "?to=evil.example",
+		prefix + token + "?",
+		prefix + token + "#",
+		prefix + token + ";a",
+		prefix + token + "\\",
+		prefix + token + "\n",
+		prefix + token + "\r\nHost: evil.example",
+		prefix + token + "\x00",
+		prefix + token + " ",
+		prefix + token + " " + prefix + token,
+		prefix + "\u0430" + token,
+		prefix + "\uff41" + token,
+		" " + prefix + token,
+		"<" + prefix + token + ">",
+		strings.Replace(prefix, "https", "http", 1) + token,
+		strings.Replace(prefix, "https", "HTTPS", 1) + token,
+		strings.Replace(prefix, "https:", "", 1) + token,
+		strings.Replace(prefix, "/drop/", "/DROP/", 1) + token,
+		strings.Replace(prefix, "/drop/", "/dropped/", 1) + token,
+		strings.Replace(prefix, "/drop/", "/x/../drop/", 1) + token,
+		strings.Replace(prefix, "/drop/", "//drop/", 1) + token,
+		strings.Replace(prefix, "/drop/", "\\drop\\", 1) + token,
+		strings.Replace(prefix, "/drop/", "/", 1) + token,
+		"https://" + host + "@evil.example/drop/" + token,
+		"https://me@" + host + "/drop/" + token,
+		"https://" + host + ".evil.example/drop/" + token,
+		"https://127.0.0.1/drop/" + token,
+		"https://evil.example/drop/" + token,
+		"https://evil.example/?" + prefix + token,
+		"https://ARCHIVE.example.com/in/" + token,
+		"https://archive.example.com./in/" + token,
+		"https://archive.example.com:443/in/" + token,
+		"https://archive.example.com/drop/" + token,
+	} {
+		if _, err := c.Post(context.Background(), link, []byte("file")); !errors.Is(err, ErrLink) {
+			t.Errorf("%q: got %v", link, err)
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("%d requests went out", n)
+	}
+	for _, ok := range []string{token, token[:20], strings.Repeat("-", 128)} {
+		if _, err := c.Post(context.Background(), prefix+ok, []byte("file")); err != nil {
+			t.Errorf("the token %q: %v", ok, err)
+		}
+	}
+	if _, err := New(nil).Post(context.Background(), prefix+token, nil); !errors.Is(err, ErrLink) {
+		t.Errorf("with nothing listed: %v", err)
+	}
+}
+
+func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
+	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
+		t.Run(name, func(t *testing.T) {
+			c, prefix := app(t, http2, func(w http.ResponseWriter, r *http.Request) {
+				if (r.ProtoMajor == 2) != http2 {
+					t.Errorf("spoke %s", r.Proto)
+				}
+				w.WriteHeader(http.StatusGone)
+				_, _ = io.WriteString(w, `{"error":"expired"}`)
+			})
+			_, err := c.Post(context.Background(), prefix+token, bytes.Repeat([]byte("a"), 16<<20))
+			var r *Refused
+			if !errors.As(err, &r) || r.Reason != "expired" {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
+	c, prefix := app(t, false, func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		panic(http.ErrAbortHandler)
+	})
+	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+	if !errors.Is(err, ErrUnknown) {
+		t.Errorf("got %v", err)
+	}
+	noToken(t, err)
+}
+
+func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	left := make(chan struct{})
+	c, prefix := app(t, false, func(_ http.ResponseWriter, r *http.Request) {
+		defer close(left)
+		_, _ = io.Copy(io.Discard, r.Body)
+		cancel()
+		<-r.Context().Done()
+	})
+	_, err := c.Post(ctx, prefix+token, []byte("file"))
+	if !errors.Is(err, ErrUnknown) {
+		t.Fatalf("got %v", err)
+	}
+	noToken(t, err)
+	<-left
+}
+
+func TestNothingIsSentToAnAppThatIsAwayOrCannotProveItsName(t *testing.T) {
+	var asked atomic.Bool
+	_, prefix := app(t, false, func(http.ResponseWriter, *http.Request) { asked.Store(true) })
+	gone := httptest.NewTLSServer(nil)
+	gone.Close()
+	for name, p := range map[string]string{"unknown certificate": prefix, "nobody there": gone.URL + "/drop/"} {
+		_, err := NewWith([]string{p}, x509.NewCertPool()).Post(context.Background(), p+token, []byte("file"))
+		if !errors.Is(err, ErrNotSent) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		noToken(t, err)
+	}
+	if asked.Load() {
+		t.Error("a request went to an app with an unknown certificate")
+	}
+}

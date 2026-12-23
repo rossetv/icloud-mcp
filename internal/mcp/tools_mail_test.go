@@ -245,7 +245,7 @@ func newMailRig(t *testing.T) *mailRig {
 		t.Fatal(err)
 	}
 	r := &mailRig{store: &fakeMailStore{}, app: &fakeMailApp{}, audit: &fakeAudit{}, markers: markers, stage: t.TempDir()}
-	r.h = newHandler(t, testDeps(r.audit, MailTools(r.store, r.app, markers, r.stage)))
+	r.h = newHandler(t, testDeps(r.audit, MailTools(r.store, r.app, markers, r.stage, testUploads())))
 	return r
 }
 
@@ -290,7 +290,7 @@ aGVsbG8=
 `
 
 func TestMailToolsCarryTheRightHints(t *testing.T) {
-	r := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir())
+	r := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), testUploads())
 	checkTools(t, r)
 	type hints struct{ readOnly, destructive bool }
 	want := map[string]hints{
@@ -298,7 +298,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		"mail_thread": {true, false}, "mail_open_attachment": {true, false},
 		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
-		"mail_move": {false, false}, "mail_archive": {false, false},
+		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_upload_attachment": {false, false},
 		"mail_send_new": {false, true}, "mail_send_reply": {false, true}, "mail_send_forward": {false, true},
 		"mail_send_draft": {false, true}, "mail_move_to_trash": {false, true},
 	}
@@ -306,7 +306,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	for _, tool := range listTools(t, r) {
 		a := tool.Annotations
 		got[tool.Name] = hints{a.ReadOnlyHint, a.DestructiveHint != nil && *a.DestructiveHint}
-		if strings.HasPrefix(tool.Name, "mail_send_") && !*a.OpenWorldHint {
+		if (strings.HasPrefix(tool.Name, "mail_send_") || tool.Name == "mail_upload_attachment") && !*a.OpenWorldHint {
 			t.Errorf("%s: sending is not marked open-world", tool.Name)
 		}
 		if tool.Name == "mail_move_to_trash" && !strings.Contains(tool.Description, "Trash") {
@@ -809,7 +809,7 @@ func TestMailPackageErrorsReachClaudeInPlainWords(t *testing.T) {
 	}
 
 	app := mailapp.New(mailNoRunner{})
-	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(r.store, app, r.markers, r.stage)))
+	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(r.store, app, r.markers, r.stage, testUploads())))
 	res := callTool(t, h, "mail_send_new", map[string]any{"to": []string{"not an address"}})
 	if !res.IsError || res.text() != "not a valid email address" {
 		t.Errorf("address: got %q", res.text())
@@ -842,7 +842,7 @@ func TestMailFailedDestructiveCallsStillRecordTheirTarget(t *testing.T) {
 func TestAFailureToStageAFileIsLoggedByKindWithoutItsPath(t *testing.T) {
 	var logs bytes.Buffer
 	missing := filepath.Join(t.TempDir(), "secret-folder")
-	d := testDeps(&fakeAudit{}, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, missing),
+	d := testDeps(&fakeAudit{}, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, missing, testUploads()),
 		MessageTools(&fakeMessages{}, &fakeSender{}, nil, func(name string, data []byte) (string, func(), error) {
 			return mailapp.Stage(missing, name, data)
 		}))

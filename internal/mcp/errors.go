@@ -16,9 +16,10 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
 	"github.com/rossetv/icloud-mcp/internal/notes"
+	"github.com/rossetv/icloud-mcp/internal/upload"
 )
 
-const maxErrorRunes = 300
+const maxErrorRunes = 600
 
 // Problem is an error whose text Claude sees as is: short plain words it can act on.
 type Problem string
@@ -40,7 +41,7 @@ type plainError struct {
 }
 
 // knownErrors is every condition the tools report to Claude in plain words.
-var knownErrors = slices.Concat(mailErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors)
+var knownErrors = slices.Concat(mailErrors, uploadErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors)
 
 // AppleScript error numbers for an item that does not exist: no such object, and
 // no such index, which a "first … whose" lookup gives when nothing matches.
@@ -160,7 +161,7 @@ func outcome(err error) string {
 	switch {
 	case err == nil:
 		return audit.OutcomeOK
-	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), oldFileTrashed(err),
+	case errors.Is(err, mailapp.ErrSendUnknown), errors.Is(err, mailapp.ErrSendFailed), errors.Is(err, upload.ErrUnknown), oldFileTrashed(err),
 		errors.Is(err, notes.ErrCopyMade), errors.Is(err, notes.ErrUnfinished):
 		return audit.OutcomeError
 	case plain, errors.As(err, &perm) && perm.MissingPermission() != "":

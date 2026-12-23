@@ -79,7 +79,8 @@ const (
 // Read adds a tool that changes nothing.
 func Read[In, Out any](ts *Toolset, t Tool, h Handler[In, Out]) { add(ts, t, kindRead, h) }
 
-// Write adds a tool that adds or changes data but removes, overwrites and sends nothing.
+// Write adds a tool that adds or changes data but removes and overwrites nothing,
+// and sends nothing except to an app the owner listed.
 func Write[In, Out any](ts *Toolset, t Tool, h Handler[In, Out]) { add(ts, t, kindWrite, h) }
 
 // Destructive adds a tool that deletes, overwrites or sends. Its Out must be

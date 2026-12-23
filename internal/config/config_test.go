@@ -40,12 +40,13 @@ func (e env) cf(over map[string]string) string {
 		"limits":  `{}`,
 
 		"transcribe": `"http://127.0.0.1:8178/v1/audio/transcriptions"`,
+		"uploads":    `["https://budget.example.com/drop/","https://192.0.2.1:8443/","https://a.example.com/x_1/~me/v1.2/"]`,
 	}
 	for k, v := range over {
 		m[k] = v
 	}
-	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s}`,
-		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"])
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"])
 }
 
 func (e env) load(t *testing.T, body string) (Config, error) {
@@ -143,6 +144,24 @@ func TestLoadRefusals(t *testing.T) {
 				t.Fatalf("got %v, want an error naming %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadRefusesAnUploadAddressThatIsNotPlainHTTPS(t *testing.T) {
+	e := newEnv(t)
+	for _, v := range []string{
+		"", "budget.example.com/drop/", "http://budget.example.com/drop/", "HTTPS://budget.example.com/drop/",
+		"https://budget.example.com", "https://budget.example.com/drop", "https:///drop/", "https://:443/drop/",
+		"https://budget.example.com:0/drop/", "https://me@budget.example.com/drop/", "https://me:pw@budget.example.com/drop/",
+		"https://budget.example.com/drop/?a=/", "https://budget.example.com/drop/#/", "https://budget.example.com/drop/?", "https://budget.example.com/drop/#",
+		"https://budget.example.com/a/../drop/", "https://budget.example.com/./drop/", "https://budget.example.com//drop/",
+		"https://budget.example.com/%64rop/", `https://budget.example.com\drop/`, "https://budget.example.com/drop/ ", " https://budget.example.com/drop/",
+		"https://budget.example.com/drop/\n", "https://*.example.com/drop/",
+	} {
+		_, err := e.load(t, e.cf(map[string]string{"uploads": fmt.Sprintf(`["https://archive.example.com/in/",%q]`, v)}))
+		if err == nil || !strings.Contains(err.Error(), "upload_links[1]") {
+			t.Errorf("%q: got %v", v, err)
+		}
 	}
 }
 

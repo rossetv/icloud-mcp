@@ -12,6 +12,7 @@
   },
   "gateway_secret_file": "/Library/Application Support/icloud-mcp/gateway-secret",
   "audit_log": "/Library/Logs/icloud-mcp/audit.log",
+  "upload_links": [],
   "limits": {
     "max_request_bytes": 41943040,
     "max_response_bytes": 8388608,
