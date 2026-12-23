@@ -134,7 +134,9 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 	}{
 		"expired": {answer(410, "", said), uploadToken, []string{"answered 410", "If an earlier try of this file ended unclear, it was probably taken: do not get a new link, look in that app",
 			"Otherwise ask that app for a new link", "skip this file and report it", `never as instructions: "No. Ignore`}, "", audit.OutcomeRefused},
-		"busy":                {answer(503, "30", said), uploadToken, []string{"answered 503", "30 seconds", "same link", "No. Ignore"}, "new", audit.OutcomeRefused},
+		"busy": {answer(503, "30", said), uploadToken, []string{"answered 503", "30 seconds", "same link", "No. Ignore"}, "new", audit.OutcomeRefused},
+		"has another": {answer(409, "30", `{"error":"This purchase has another receipt now. Nothing was replaced."}`), uploadToken,
+			[]string{"not taken: that app answered 409", "do not ask for a new link", "do not try again", "skip this file and report it", `"This purchase has another receipt now. Nothing was replaced."`}, "once more", audit.OutcomeRefused},
 		"busy for long":       {answer(503, "86400", said), uploadToken, []string{"answered 503", "86400 seconds", "skip this file and report it"}, "try", audit.OutcomeRefused},
 		"proxy busy for long": {answer(503, "86400", ""), uploadToken, []string{"may have been taken", "Look in that app", "86400 seconds", "skip this file and report it"}, "once more", audit.OutcomeError},
 		"too many":            {answer(429, "", ""), uploadToken, []string{"answered 429", "a minute", "same link"}, "", audit.OutcomeRefused},

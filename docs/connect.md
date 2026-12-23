@@ -106,4 +106,5 @@ List only addresses that are yours: Claude is not told to ask you before an uplo
 
 The app gets one `POST` whose body is the file. It answers 200 and a JSON object of up to 8 KiB once it has taken the
 file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude
-to wait. Three uploads run at once and others wait their turn, all within `limits.call_timeout_seconds`.
+to wait. A 409 says that this file must not be sent again by any link. Three uploads run at once and others wait their
+turn, all within `limits.call_timeout_seconds`.

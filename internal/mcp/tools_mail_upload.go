@@ -126,6 +126,8 @@ func uploadRefused(r *upload.Refused) Problem {
 	switch {
 	case r.Status < http.StatusBadRequest:
 		next = "A redirect is never followed; skip this file and report it"
+	case r.Status == http.StatusConflict:
+		next = "The file must not go in by any link: do not ask for a new link and do not try again, skip this file and report it"
 	case r.Wait > maxWait:
 		next = fmt.Sprintf("It asks to wait %d seconds, which is too long; skip this file and report it", r.Wait)
 	case r.Wait > 0:
