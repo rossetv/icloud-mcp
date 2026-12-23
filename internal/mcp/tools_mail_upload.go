@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -139,8 +138,6 @@ func uploadRefused(r *upload.Refused) Problem {
 		next = "The file must not go in by any link: do not ask for a new link and do not try again, skip this file and report it"
 	case r.Wait > maxWait:
 		next = fmt.Sprintf("It asks to wait %d seconds, which is too long; skip this file and report it", r.Wait)
-	case r.Wait > 0 && regexp.MustCompile(fmt.Sprintf(`\b%d ?s`, r.Wait)).MatchString(said):
-		next = "Wait as long as it says, then try the same link again" + unless + orSkip
 	case r.Wait > 0:
 		next = fmt.Sprintf("Wait %d seconds, then try the same link again", r.Wait) + unless + orSkip
 	case r.Status == http.StatusRequestTimeout || r.Status == http.StatusTooManyRequests || r.Status >= http.StatusInternalServerError:
