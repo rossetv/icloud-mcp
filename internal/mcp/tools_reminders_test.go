@@ -203,6 +203,15 @@ func TestAPlaceThatIsNotCertainSavesNothingAndSaysWhatWasFound(t *testing.T) {
 	}
 }
 
+func TestABigPlaceInTheListComesWithItsSize(t *testing.T) {
+	found := []places.Place{{Name: "Example Park", Latitude: 53.5, Longitude: -6.5, Radius: 2434.4}, {Name: "Example Park Cafe", Latitude: 53.6, Longitude: -6.6, Radius: 71}}
+	find := func(context.Context, string) ([]places.Place, error) { return found, nil }
+	res, _ := callWith(t, ReminderTools(&fakeReminders{}, find), "reminder_create", map[string]any{"title": "Buy milk", "place": map[string]any{"address": "Example Park"}})
+	if got := res.text(); !strings.Contains(got, "longitude -6.50000, radius 2434)") || !strings.Contains(got, "longitude -6.60000)") || !strings.Contains(got, "latitude, longitude and radius if it has one") {
+		t.Errorf("result %q", got)
+	}
+}
+
 func TestCoordinatesNeedNoLookup(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
 	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_create", map[string]any{"title": "Buy milk",

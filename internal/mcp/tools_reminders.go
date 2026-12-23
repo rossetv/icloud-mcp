@@ -71,7 +71,7 @@ type placeIn struct {
 	Latitude  *float64 `json:"latitude,omitempty" jsonschema:"instead of an address, with longitude: decimal degrees that the owner gave or a lookup returned, never guessed"`
 	Longitude *float64 `json:"longitude,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"what the reminder calls it, like Home; default the name found; needed with coordinates and no address"`
-	Radius    float64  `json:"radius,omitempty" jsonschema:"metres round the point, like 100; default by the size of the place"`
+	Radius    float64  `json:"radius,omitempty" jsonschema:"metres round the point, like 100; default with an address the size of the place, with coordinates what Apple takes"`
 	When      string   `json:"when,omitempty" jsonschema:"arriving (default) or leaving"`
 }
 
@@ -335,9 +335,13 @@ const maxPlacesShown = 5
 // whichPlace says what was found when that leaves a doubt.
 func whichPlace(found []places.Place) Choice {
 	var b strings.Builder
-	b.WriteString("nothing was saved: it is not certain which place is meant. If one of these plainly is, call again with its latitude and longitude; otherwise give a fuller address or ask the owner. Apple Maps found:")
+	b.WriteString("nothing was saved: it is not certain which place is meant. If one of these plainly is, call again with its latitude, longitude and radius if it has one; otherwise give a fuller address or ask the owner. Apple Maps found:")
 	for _, p := range found[:min(len(found), maxPlacesShown)] {
-		fmt.Fprintf(&b, "\n- %s, %s (latitude %.5f, longitude %.5f)", p.Name, p.Address, p.Latitude, p.Longitude)
+		fmt.Fprintf(&b, "\n- %s, %s (latitude %.5f, longitude %.5f", p.Name, p.Address, p.Latitude, p.Longitude)
+		if p.Radius > usualRadius {
+			fmt.Fprintf(&b, ", radius %.0f", p.Radius)
+		}
+		b.WriteString(")")
 	}
 	if n := len(found) - maxPlacesShown; n > 0 {
 		fmt.Fprintf(&b, "\nand %d more", n)
