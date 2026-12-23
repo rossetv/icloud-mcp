@@ -139,6 +139,7 @@ func bridgeError(msg string) error {
 		"give start in the same form as the due date", "these dates do not go together: give due and start again, in the same form",
 		"the start is after the due date: give start too, or remove it with clearStart",
 		"the start has a time and this due date has none: give start as well, or remove it with clearStart",
+		"this reminder also has a start date: remove it too with clearStart",
 		"alarms count from a due time, and there is none: give due with a time, or use alarmsAt",
 		"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them",
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",

@@ -482,6 +482,8 @@ static void applyDates(EKReminder *r, NSDictionary *a) {
 		if (due && !sameForm(start, due)) fail(@"give start in the same form as the due date");
 	} else if (startText) {
 		start = nil;
+	} else if (start && !due) {
+		fail(@"this reminder also has a start date: remove it too with clearStart");
 	} else if (timed(start) && due && !timed(due)) {
 		fail(@"the start has a time and this due date has none: give start as well, or remove it with clearStart");
 	} else if (start && timed(due)) {
@@ -522,12 +524,14 @@ static void ringOnce(EKReminder *r) {
 	}
 }
 
-// applyAlarms changes only the kind of alarm it is given; was is the due time before.
-static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
+// applyAlarms changes only the kind of alarm it is given; was is the due time before. It
+// reports whether the alarm at the due time went, because that time did.
+static BOOL applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 	NSDate *now = dueTime(r);
 	NSArray *before = [a[@"alarms"] isKindOfClass:NSArray.class] ? a[@"alarms"] : nil;
 	NSArray *at = [a[@"alarmsAt"] isKindOfClass:NSArray.class] ? a[@"alarmsAt"] : nil;
 	NSMutableArray<EKAlarm *> *tied = [NSMutableArray new];
+	BOOL gone = NO;
 	for (EKAlarm *x in r.alarms)
 		if (tiedToDue(x, was)) [tied addObject:x];
 	if (before) {
@@ -535,8 +539,14 @@ static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 		for (EKAlarm *x in tied) [r removeAlarm:x];
 		for (NSNumber *m in before) [r addAlarm:[EKAlarm alarmWithRelativeOffset:-60.0 * m.doubleValue]];
 	} else if (str(a[@"due"])) {
-		if (tied.count && !now && (was || !r.dueDateComponents))
-			fail(@"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them");
+		if (!now && (was || !r.dueDateComponents)) {
+			for (EKAlarm *x in tied) {
+				if (!x.absoluteDate && x.relativeOffset != 0)
+					fail(@"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them");
+				[r removeAlarm:x];
+				gone = YES;
+			}
+		}
 		for (EKAlarm *x in tied) {
 			if (!now || !x.absoluteDate) continue;
 			// A new alarm: the store may keep a changed one beside the old one.
@@ -548,7 +558,7 @@ static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 		// A due time alone does not ring.
 		if (now && !was && !tied.count) [r addAlarm:[EKAlarm alarmWithRelativeOffset:0]];
 	}
-	if (!at) return;
+	if (!at) return gone;
 	for (EKAlarm *x in [r.alarms copy])
 		if (!tiedToDue(x, now) && !isPlace(x)) [r removeAlarm:x];
 	for (id t in at) {
@@ -556,6 +566,7 @@ static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 		if (!d) fail(@"bad alarm time");
 		[r addAlarm:[EKAlarm alarmWithAbsoluteDate:d]];
 	}
+	return gone;
 }
 
 static void applyPlace(EKReminder *r, NSDictionary *a) {
@@ -659,18 +670,20 @@ static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 	if (rec && !comesAgain(r.recurrenceRules.firstObject, r.dueDateComponents)) fail(@"this repeat never comes again after the due date: change one of them");
 }
 
-// applyReminder changes what a holds and nothing else: a reminder may carry more than these tools can make.
-static void applyReminder(EKReminder *r, NSDictionary *a) {
+// applyReminder changes what a holds and nothing else: a reminder may carry more than these
+// tools can make. It returns what applyAlarms does.
+static BOOL applyReminder(EKReminder *r, NSDictionary *a) {
 	if (str(a[@"title"])) r.title = a[@"title"];
 	if (str(a[@"notes"])) r.notes = a[@"notes"];
 	if (str(a[@"url"])) r.URL = parseURL(a[@"url"]);
 	if (a[@"priority"]) r.priority = [a[@"priority"] unsignedIntegerValue];
 	NSDate *was = dueTime(r);
 	applyDates(r, a);
-	applyAlarms(r, a, was);
+	BOOL gone = applyAlarms(r, a, was);
 	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) ringOnce(r);
 	applyPlace(r, a);
 	applyRecurrence(r, a);
+	return gone;
 }
 
 // jsonNumber keeps out numbers JSON has no word for; writing one would raise.
@@ -728,7 +741,7 @@ static NSDictionary *reminderPlan(EKReminder *r) {
 }
 
 // reminderDict never fails: one reminder that cannot be read in full must not hide the others, or a change already saved.
-static NSDictionary *reminderDict(EKReminder *r) {
+static NSMutableDictionary *reminderDict(EKReminder *r) {
 	NSMutableDictionary *d = [reminderNames(r) mutableCopy];
 	@try {
 		[d addEntriesFromDictionary:reminderPlan(r)];
@@ -772,8 +785,8 @@ static void saveReminder(EKReminder *r) {
 }
 
 // savedReminder is the reminder as the store kept it, which may be less than it was given.
-static NSDictionary *savedReminder(EKReminder *r) {
-	NSDictionary *d = reminderDict(r);
+static NSMutableDictionary *savedReminder(EKReminder *r) {
+	NSMutableDictionary *d = reminderDict(r);
 	return [r refresh] ? reminderDict(r) : d;
 }
 
@@ -795,8 +808,10 @@ static NSArray *draftReminder(NSArray *steps) {
 	NSMutableArray *out = [NSMutableArray new];
 	for (NSDictionary *a in steps) {
 		if (a[@"foreign"]) addForeign(r);
-		applyReminder(r, a);
-		[out addObject:reminderDict(r)];
+		BOOL gone = applyReminder(r, a);
+		NSMutableDictionary *d = reminderDict(r);
+		d[@"dueAlarmGone"] = @(gone);
+		[out addObject:d];
 	}
 	return out;
 }
@@ -939,9 +954,10 @@ static id run(NSString *op, NSDictionary *a) {
 	}
 	if ([op isEqualToString:@"updateReminder"]) {
 		EKReminder *r = findReminder(str(a[@"id"]));
+		BOOL gone = NO;
 		@try {
 			if (str(a[@"listId"])) r.calendar = reminderList(a[@"listId"]);
-			applyReminder(r, a);
+			gone = applyReminder(r, a);
 			if (a[@"completed"]) r.completed = [a[@"completed"] boolValue];
 			if (str(a[@"completedAt"])) r.completionDate = parseTime(a[@"completedAt"]);
 			saveReminder(r);
@@ -949,7 +965,9 @@ static id run(NSString *op, NSDictionary *a) {
 			[r rollback];
 			@throw;
 		}
-		return savedReminder(r);
+		NSMutableDictionary *d = savedReminder(r);
+		d[@"dueAlarmGone"] = @(gone);
+		return d;
 	}
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);
 	if ([op isEqualToString:@"deleteReminder"]) {

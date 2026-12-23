@@ -295,9 +295,10 @@ func TestChangesThatWouldLoseSomethingAreRefusedInPlainWords(t *testing.T) {
 		patch ReminderPatch
 		want  string
 	}{
-		"a day for a time that rings": {ReminderPlan{Due: "2026-03-02T18:00:00"}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-02"}}, "give alarms"},
-		"no due date for a repeat":    {silent, ReminderPatch{ClearDue: true}, "clearRecurrence"},
-		"no due date for an alarm":    {timed, ReminderPatch{ClearDue: true, ClearRecurrence: true}, "give alarms"},
+		"a day for an earlier alarm":  {ReminderPlan{Due: "2026-03-02T18:00:00", Alarms: []int{30, 0}}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-02"}}, "give alarms"},
+		"no due date for a repeat":    {ReminderPlan{Due: "2026-03-02T18:00:00", Recurrence: daily()}, ReminderPatch{ClearDue: true}, "clearRecurrence"},
+		"no due date for an alarm":    {ReminderPlan{Due: "2026-03-02T18:00:00", Alarms: []int{30, 0}}, ReminderPatch{ClearDue: true}, "give alarms"},
+		"no due date for a start":     {timed, ReminderPatch{ClearDue: true, ClearRecurrence: true}, "clearStart"},
 		"an alarm on a day":           {ReminderPlan{Due: "2026-03-02"}, ReminderPatch{ReminderPlan: ReminderPlan{Alarms: []int{5}}}, "alarmsAt"},
 		"a repeat without a due date": {ReminderPlan{}, ReminderPatch{ReminderPlan: ReminderPlan{Recurrence: daily()}}, "needs a due date"},
 		"due before the start":        {timed, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-02-01T10:00:00"}}, "clearStart"},
@@ -316,9 +317,28 @@ func TestChangesThatWouldLoseSomethingAreRefusedInPlainWords(t *testing.T) {
 	}
 	s := newDraft(false)
 	made(t, s, timed)
-	r := changed(t, s, ReminderPatch{ClearDue: true, ClearRecurrence: true, ReminderPlan: ReminderPlan{Alarms: []int{}}})
-	if r.Due != "" || len(r.Alarms) != 0 || r.Recurrence != nil || r.Start == "" {
+	r := changed(t, s, ReminderPatch{ClearDue: true, ClearRecurrence: true, ClearStart: true})
+	if r.Due != "" || len(r.Alarms) != 0 || r.Recurrence != nil || r.Start != "" {
 		t.Errorf("all given at once: %+v", r)
+	}
+}
+
+func TestTheAlarmOfADueTimeGoesWithItAndTheAnswerSaysSo(t *testing.T) {
+	due, _ := When("2026-03-02T18:00:00").At()
+	app := ReminderPlan{Due: "2026-03-02T18:00:00", Alarms: []int{}, AlarmsAt: []time.Time{due}} // as the Reminders app writes it
+	for name, from := range map[string]ReminderPlan{"ours": {Due: "2026-03-02T18:00:00"}, "the app's": app} {
+		for _, to := range []ReminderPatch{{ClearDue: true}, {ReminderPlan: ReminderPlan{Due: "2026-03-02"}}} {
+			s := newDraft(false)
+			made(t, s, from)
+			if r := changed(t, s, to); r.Due == from.Due || len(r.Alarms)+len(r.AlarmsAt) != 0 || !strings.Contains(r.Also, "alarm") {
+				t.Errorf("%s: due %q, alarms %v at %v, also %q", name, r.Due, r.Alarms, r.AlarmsAt, r.Also)
+			}
+		}
+	}
+	s := newDraft(false)
+	made(t, s, ReminderPlan{Due: "2026-03-02T18:00:00", Alarms: []int{}, AlarmsAt: []time.Time{due.Add(-26 * time.Hour)}})
+	if r := changed(t, s, ReminderPatch{ClearDue: true}); len(r.AlarmsAt) != 1 || r.Also != "" {
+		t.Errorf("a set time went too: at %v, also %q", r.AlarmsAt, r.Also)
 	}
 }
 

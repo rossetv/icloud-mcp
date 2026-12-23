@@ -115,6 +115,7 @@ func (in reminderIDIn) AuditTargets() []string       { return []string{in.ID} }
 type reminderOut struct {
 	Reminder     eventkit.Reminder `json:"reminder"`
 	MatchedPlace *matchedPlace     `json:"matchedPlace,omitempty" jsonschema:"what Apple Maps found for the address given: tell the owner, so that a wrong one can be put right"`
+	Note         string            `json:"note,omitempty"`
 }
 
 type matchedPlace struct {
@@ -223,7 +224,7 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 			})
 
 		Destructive(ts, Tool{Name: "reminder_update",
-			Description: "Change a reminder. Each field given overwrites the old value; the old values are not kept. What is not given stays: its repeat, alarms and place too. When due moves, alarms move with it and alarmsAt stay. A reminder with alarms that becomes due on a day with no time, or loses its due date, needs alarms as well ([] for none); one that repeats needs clearRecurrence to lose its due date. To mark it done use reminder_complete." + reminderHelp + reminderText},
+			Description: "Change a reminder. Each field given overwrites the old value; the old values are not kept. What is not given stays: its repeat, alarms and place too. When due moves, alarms move with it and alarmsAt stay. A due time that goes takes the alarm at it along; an earlier alarm needs alarms as well ([] for none), and to lose the due date a repeat needs clearRecurrence and a start clearStart. To mark it done use reminder_complete." + reminderHelp + reminderText},
 			func(ctx context.Context, in updateReminderIn) (reminderOut, error) {
 				plan, matched, err := in.plan(ctx, find)
 				if err != nil {
@@ -232,7 +233,7 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 				r, err := s.UpdateReminder(ctx, in.ID, eventkit.ReminderPatch{ListID: in.ListID, Title: in.Title, Notes: in.Notes,
 					Priority: in.Priority, URL: in.URL, ReminderPlan: plan,
 					ClearDue: in.ClearDue, ClearStart: in.ClearStart, ClearRecurrence: in.ClearRecurrence, ClearPlace: in.ClearPlace})
-				return reminderOut{Reminder: r, MatchedPlace: matched}, err
+				return reminderOut{Reminder: r, MatchedPlace: matched, Note: r.Also}, err
 			})
 
 		Destructive(ts, Tool{Name: "reminder_complete",

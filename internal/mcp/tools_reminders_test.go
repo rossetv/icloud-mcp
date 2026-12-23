@@ -261,10 +261,13 @@ func TestWhatAReminderHoldsIsInTheAnswer(t *testing.T) {
 }
 
 func TestUpdateReminderMapsItsPatchAndIsDestructive(t *testing.T) {
-	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
+	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Also: "the alarm went"}}
 	res, entries := callWith(t, ReminderTools(f, noPlaces), "reminder_update", map[string]any{"id": "r1", "notes": "", "clearDue": true})
 	var out reminderOut
 	decode(t, res, &out)
+	if out.Note != "the alarm went" {
+		t.Errorf("note %q", out.Note)
+	}
 	p := f.gotPatch
 	if f.gotID != "r1" || p.Notes == nil || *p.Notes != "" || !p.ClearDue || p.Title != nil || p.Due != "" {
 		t.Errorf("patch %+v", p)

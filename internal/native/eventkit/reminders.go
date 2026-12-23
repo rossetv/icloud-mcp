@@ -129,6 +129,7 @@ type Reminder struct {
 	Completed        bool                 `json:"completed"`
 	CompletionDate   *time.Time           `json:"completionDate,omitempty"`
 	URL              string               `json:"url,omitempty"`
+	Also             string               `json:"-"` // what the change did besides what was asked
 }
 
 type wireReminder struct {
@@ -144,6 +145,7 @@ type wireReminder struct {
 	Completed                           bool
 	CompletionDate                      string
 	URL, Location                       string
+	DueAlarmGone                        bool // the alarm at the due time went, because that time did
 }
 
 // reminder reads what the bridge returned. What it cannot read goes in Other:
@@ -182,6 +184,9 @@ func (w wireReminder) reminder() Reminder {
 			continue
 		}
 		r.AlarmsAt = append(r.AlarmsAt, t.In(zone))
+	}
+	if w.DueAlarmGone {
+		r.Also = "the alarm at the due time was removed with that time"
 	}
 	for i, rec := range w.Recurrences {
 		if rec := rec.recurrence(zone); i == 0 {
