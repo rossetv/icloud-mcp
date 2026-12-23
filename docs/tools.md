@@ -11,7 +11,7 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 
 | | Looks | Adds or moves | Asks you first |
 |---|---|---|---|
-| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
+| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `upload_attachment` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
 | `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attendees` `delete_event` |
 | `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | `contact_` | `search` `read` | `create` | `update` `delete` |
@@ -23,6 +23,8 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 
 **Mail** sends only from Mail's own addresses, and cannot answer, move or trash a message in an On My Mac mailbox.
 `mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail.
+`mail_upload_attachment` files an attachment in another of your apps. It is there only once you
+[list that app](connect.md#upload-links), and does not ask you first, so a scheduled run can use it.
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
