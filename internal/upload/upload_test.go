@@ -3,6 +3,7 @@ package upload
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"golang.org/x/net/http2"
 )
 
 const token = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
@@ -35,10 +38,10 @@ func TestMain(m *testing.M) {
 
 // app starts an app that takes uploads under /drop/ and returns a client that may
 // post there, with the prefix.
-func app(t *testing.T, http2 bool, h http.HandlerFunc) (*Client, string) {
+func app(t *testing.T, h2 bool, h http.HandlerFunc) (*Client, string) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)
-	srv.EnableHTTP2 = http2
+	srv.EnableHTTP2 = h2
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -73,9 +76,9 @@ func noToken(t *testing.T, err error) {
 
 func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
 	file := bytes.Repeat([]byte("%PDF-1.7"), 1<<17)
-	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
+	for name, h2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
 		t.Run(name, func(t *testing.T) {
-			c, prefix := app(t, http2, func(w http.ResponseWriter, r *http.Request) {
+			c, prefix := app(t, h2, func(w http.ResponseWriter, r *http.Request) {
 				if b, _ := io.ReadAll(r.Body); r.Method != http.MethodPost || r.URL.Path != "/drop/"+token || !bytes.Equal(b, file) {
 					t.Errorf("got %s %s with %d bytes", r.Method, r.URL.Path, len(b))
 				}
@@ -230,10 +233,10 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 }
 
 func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
-	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
+	for name, h2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
 		t.Run(name, func(t *testing.T) {
-			c, prefix := app(t, http2, func(w http.ResponseWriter, r *http.Request) {
-				if (r.ProtoMajor == 2) != http2 {
+			c, prefix := app(t, h2, func(w http.ResponseWriter, r *http.Request) {
+				if (r.ProtoMajor == 2) != h2 {
 					t.Errorf("spoke %s", r.Proto)
 				}
 				w.WriteHeader(http.StatusGone)
@@ -270,11 +273,87 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 	noToken(t, err)
 }
 
+// h2App is an app that turns the first upload away as one it did not work on, which
+// HTTP/2 lets a client send again: at the headers, or once it has the whole file.
+// It takes every later one, and counts the files it got.
+func h2App(t *testing.T, afterFile bool) (c *Client, prefix string, files *atomic.Int32) {
+	t.Helper()
+	var tries atomic.Int32
+	files = &atomic.Int32{}
+	serve := func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+		if _, err := io.ReadFull(conn, make([]byte, len(http2.ClientPreface))); err != nil {
+			return
+		}
+		f := http2.NewFramer(conn, conn)
+		_ = f.WriteSettings()
+		turnedAway := false
+		for {
+			frame, err := f.ReadFrame()
+			if err != nil {
+				return
+			}
+			id := frame.Header().StreamID
+			switch frame := frame.(type) {
+			case *http2.SettingsFrame:
+				if !frame.IsAck() {
+					_ = f.WriteSettingsAck()
+				}
+			case *http2.HeadersFrame:
+				if turnedAway = tries.Add(1) == 1; turnedAway && !afterFile {
+					_ = f.WriteRSTStream(id, http2.ErrCodeRefusedStream)
+					continue
+				}
+				_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: []byte("\x08\x03100"), EndHeaders: true})
+			case *http2.DataFrame:
+				if !frame.StreamEnded() {
+					continue
+				}
+				files.Add(1)
+				if turnedAway {
+					_ = f.WriteRSTStream(id, http2.ErrCodeRefusedStream)
+					continue
+				}
+				_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: []byte("\x88"), EndHeaders: true}) // status 200
+				_ = f.WriteData(id, true, []byte("{}"))
+			}
+		}
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	srv.TLS = &tls.Config{NextProtos: []string{"h2"}}
+	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){"h2": serve}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	prefix = srv.URL + "/drop/"
+	return NewWith([]string{prefix}, roots), prefix, files
+}
+
+func TestAnUploadTurnedAwayBeforeTheFileWentOutIsSentAgain(t *testing.T) {
+	c, prefix, files := h2App(t, false)
+	if _, err := c.Post(context.Background(), prefix+token, []byte("file")); err != nil || files.Load() != 1 {
+		t.Errorf("got %v, and the app %d files", err, files.Load())
+	}
+}
+
+func TestAFileThatWentOutIsNeverSentAgainByItself(t *testing.T) {
+	c, prefix, files := h2App(t, true)
+	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+	if u := new(Unknown); !errors.As(err, &u) || files.Load() != 1 {
+		t.Errorf("got %v, and the app %d files", err, files.Load())
+	}
+}
+
 func TestAnAnswerThatNetHTTPCannotReadDoesNotShowTheToken(t *testing.T) {
 	c, prefix := app(t, false, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Location", "https://%zz/"+token)
-		w.WriteHeader(http.StatusFound)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 "+token+"\r\n\r\n")
+		_ = conn.Close()
 	})
 	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
 	if err == nil {

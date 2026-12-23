@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,6 +32,8 @@ var (
 	// ErrNotSent means the app was not reached, so nothing left this Mac.
 	ErrNotSent = errors.New("the app was not reached")
 )
+
+var errGoneOut = errors.New("the file is not sent twice")
 
 // Refused is an app's answer that it did not take the file.
 type Refused struct {
@@ -55,8 +56,8 @@ func (u *Unknown) Unwrap() error { return u.cause }
 
 // Client posts files to links that start with one of its prefixes.
 type Client struct {
-	prefixes []string
-	http     *http.Client
+	prefixes  []string
+	transport *http.Transport // used without an http.Client, which would add redirects
 }
 
 // New returns a client for the apps at prefixes, which the configuration has
@@ -65,18 +66,14 @@ func New(prefixes []string) *Client { return NewWith(prefixes, nil) }
 
 // NewWith is New with other root certificates than the Mac's own, for tests.
 func NewWith(prefixes []string, roots *x509.CertPool) *Client {
-	return &Client{prefixes: prefixes, http: &http.Client{
-		// No proxy, no redirect and no cookies, so the file goes nowhere else.
-		Transport: &http.Transport{
-			Proxy:                  nil,
-			DisableKeepAlives:      true,
-			DisableCompression:     true,
-			ForceAttemptHTTP2:      true,
-			ExpectContinueTimeout:  time.Second,
-			MaxResponseHeaderBytes: maxHeaders,
-			TLSClientConfig:        &tls.Config{RootCAs: roots},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	return &Client{prefixes: prefixes, transport: &http.Transport{
+		Proxy:                  nil, // the file goes nowhere else
+		DisableKeepAlives:      true,
+		DisableCompression:     true,
+		ForceAttemptHTTP2:      true,
+		ExpectContinueTimeout:  time.Second,
+		MaxResponseHeaderBytes: maxHeaders,
+		TLSClientConfig:        &tls.Config{RootCAs: roots},
 	}}
 }
 
@@ -98,16 +95,16 @@ func (c *Client) token(link string) (string, bool) {
 
 // Post sends file to link and returns the app's JSON answer once it has taken
 // it. Any error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none
-// of them holds the link: it is a secret, and the errors of net/http show it.
+// of them holds the link, which is a secret.
 func (c *Client) Post(ctx context.Context, link string, file []byte) (string, error) {
 	token, ok := c.token(link)
 	if !ok {
 		return "", ErrLink
 	}
-	body := &content{file: bytes.NewReader(file)}
+	var sent atomic.Bool
 	if len(file) == 0 {
 		// The headers are all there is to send.
-		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { body.sent.Store(true) }})
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, nil)
 	if err != nil {
@@ -115,18 +112,29 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if len(file) > 0 {
-		req.Body, req.ContentLength = io.NopCloser(body), int64(len(file))
+		// The transport asks for the body again to retry on another connection. Once
+		// any of it went out the app may have it, so there is no second one.
+		req.GetBody = func() (io.ReadCloser, error) {
+			if sent.Load() {
+				return nil, errGoneOut
+			}
+			return io.NopCloser(&content{file: bytes.NewReader(file), sent: &sent}), nil
+		}
+		req.Body, _ = req.GetBody()
+		req.ContentLength = int64(len(file))
 		// The app can refuse the link before the file goes out; a refusal in the
 		// middle of the file could be lost with the connection.
 		req.Header.Set("Expect", "100-continue")
 	}
-	res, err := c.http.Do(req)
+	res, err := c.transport.RoundTrip(req)
 	if err != nil {
-		cause := causeOf(err, token)
-		if body.sent.Load() {
-			return "", &Unknown{cause: cause}
+		if strings.Contains(err.Error(), token) {
+			err = nil // such as an answer that is not HTTP and repeats the link
 		}
-		return "", errors.Join(ErrNotSent, cause)
+		if sent.Load() {
+			return "", &Unknown{cause: err}
+		}
+		return "", errors.Join(ErrNotSent, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -153,21 +161,11 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
 }
 
-// causeOf is what went wrong below an error of net/http, whose own text holds the
-// link. It is nil when that holds the token too, as an unreadable redirect can.
-func causeOf(err error, token string) error {
-	var ue *url.Error
-	if !errors.As(err, &ue) || strings.Contains(ue.Err.Error(), token) {
-		return nil
-	}
-	return ue.Err
-}
-
 // content is a file on its way out. It notes when the first of it is asked for,
 // since from then on the app may have it.
 type content struct {
 	file *bytes.Reader // not embedded: its WriteTo would go past Read
-	sent atomic.Bool
+	sent *atomic.Bool
 }
 
 func (c *content) Read(p []byte) (int, error) {
