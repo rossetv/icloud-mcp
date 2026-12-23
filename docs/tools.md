@@ -30,10 +30,12 @@ calendar shared with you, check whose event it is: one with no guests has no org
 to invite, so a macOS update may break this tool; it then says so and changes nothing.
 
 **Reminders** due at a time without a time zone, such as a daily 10:00, stay at 10:00 when you travel. For a reminder
-at a place, Claude sends the address to Apple Maps and tells you what it found; the alert comes on your iPhone, not on
-a Mac that stays at home. With an alarm before the due time, the Reminders app may list the reminder at the alarm's time.
-Flags, tags, subtasks, sections, images, "When Messaging a Person", Urgent and Early Reminder are set in the Reminders
-app: Claude cannot see or set them, but an alarm before the due time does what Early Reminder does.
+at a place, name its town too: Claude sends the address to Apple Maps, tells you what it found, and saves nothing while
+that is in doubt. The alert comes on your iPhone, not on a Mac that stays at home. A monthly repeat on the 31st skips
+the shorter months; ask for the last day instead. With an alarm before the due time, the Reminders app may list the
+reminder at the alarm's time. Flags, tags, subtasks, sections, images, "When Messaging a Person", Urgent and Early
+Reminder are set in the Reminders app: Claude cannot see or set them, but an alarm before the due time does what Early
+Reminder does.
 
 **Notes** are not changed or trashed when shared, or when the account has no Recently Deleted. Nor are locked notes
 changed, or ones with attachments, checklists, tables or drawings. With very many notes, `notes_find` may stop early
