@@ -2,6 +2,7 @@ package messages
 
 import (
 	"bytes"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -22,7 +23,32 @@ func decodeAttributedBody(b []byte) (string, bool) {
 	if m < 0 || m+1 >= len(rest) {
 		return "", false
 	}
-	p := rest[m+1:]
+	return typedString(rest[m+1:])
+}
+
+// voiceTranscript pulls Apple's own transcript out of the attributedBody of a
+// voice message: the value of one attribute, a string after a few bytes that
+// only refer to classes named earlier. Best effort, like decodeAttributedBody.
+func voiceTranscript(b []byte) string {
+	_, rest, ok := bytes.Cut(b, []byte("IMAudioTranscription"))
+	if !ok {
+		return ""
+	}
+	// 0x81 and 0x82 start a length; the bytes above them do not.
+	for i := 0; i < len(rest) && i < 12; i++ {
+		if rest[i] <= 0x82 {
+			s, _ := typedString(rest[i:])
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// typedString reads a length-prefixed UTF-8 string at the start of p.
+func typedString(p []byte) (string, bool) {
+	if len(p) == 0 {
+		return "", false
+	}
 	var n, skip int
 	switch c := p[0]; {
 	case c < 0x80:

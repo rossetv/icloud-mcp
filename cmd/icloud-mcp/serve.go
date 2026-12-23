@@ -25,6 +25,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
 	"github.com/rossetv/icloud-mcp/internal/server"
+	"github.com/rossetv/icloud-mcp/internal/transcribe"
 )
 
 const (
@@ -106,7 +107,13 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	mailStore := lazyMail{newLazy("mail", "Mail has no data on this Mac; set up an account in Mail first",
 		func() (*mail.Store, error) { return mail.Open(home) }, log)}
 	messageStore := lazyMessages{newLazy("messages", "Messages has no history on this Mac; sign in to Messages first",
-		func() (*messages.Store, error) { return messages.Open(home) }, log)}
+		func() (*messages.Store, error) {
+			s, err := messages.Open(home)
+			if err == nil && cfg.TranscribeURL != "" {
+				s.Transcribe = transcribe.New(cfg.TranscribeURL).Transcribe
+			}
+			return s, err
+		}, log)}
 	driveStore := lazyDrive{newLazy("drive", "iCloud Drive is not turned on for this Mac",
 		func() (*drive.Drive, error) { return drive.New(home) }, log)}
 

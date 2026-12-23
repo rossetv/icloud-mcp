@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/marker"
@@ -60,7 +61,7 @@ create table handle(ROWID integer primary key, id text);
 create table chat(ROWID integer primary key, guid text, display_name text, service_name text, chat_identifier text);
 create table message(ROWID integer primary key, text text, attributedBody blob, handle_id integer, date integer,
   is_from_me integer, is_read integer default 1, cache_has_attachments integer default 0,
-  is_sent integer default 0, is_delivered integer default 0, error integer default 0, associated_message_type integer default 0, item_type integer default 0);
+  is_sent integer default 0, is_delivered integer default 0, error integer default 0, is_audio_message integer default 0, associated_message_type integer default 0, item_type integer default 0);
 create table chat_message_join(chat_id integer, message_id integer);
 create table chat_handle_join(chat_id integer, handle_id integer);
 create table attachment(ROWID integer primary key, filename text, transfer_name text, mime_type text, total_bytes integer);
@@ -252,10 +253,14 @@ func TestDecodeAttributedBody(t *testing.T) {
 
 func FuzzDecode(f *testing.F) {
 	f.Add(blob("hello"))
+	f.Add(voiceBlob("hello"))
 	f.Add([]byte("NSString+\x82\xff\xff\xff\xff"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if s, ok := decodeAttributedBody(b); !ok && s != "" {
 			t.Fatal("text without ok")
+		}
+		if !utf8.ValidString(voiceTranscript(b)) {
+			t.Fatal("transcript is not UTF-8")
 		}
 	})
 }

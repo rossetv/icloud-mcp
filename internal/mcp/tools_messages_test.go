@@ -52,7 +52,7 @@ func (f *fakeMessages) Messages(_ context.Context, chatID int64, before *time.Ti
 	return messages.MessagePage{More: true, Messages: []messages.Message{{
 		ID: 1, ChatID: chatID, From: "me", Text: "hi", Status: messages.StatusFailed,
 		Attachments: []messages.Attachment{{ID: 9, Name: "a.png", MIME: "image/png", Size: 4, Available: true}},
-	}}}, f.err
+	}, {ID: 2, ChatID: chatID, Voice: true, Transcript: "see you at eight"}}}, f.err
 }
 
 func (f *fakeMessages) Search(_ context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error) {
@@ -216,7 +216,7 @@ func TestMessagesReadMapsArgumentsAndShowsAttachments(t *testing.T) {
 	if rig.store.chatID != 7 || rig.store.limit != 3 || rig.store.before == nil || rig.store.before.Year() != 2026 {
 		t.Errorf("store got %d %d %v", rig.store.chatID, rig.store.limit, rig.store.before)
 	}
-	for _, want := range []string{`"more":true`, `"name":"a.png"`, `"available":true`} {
+	for _, want := range []string{`"more":true`, `"name":"a.png"`, `"available":true`, `"voice_message":true`, `"transcript":"see you at eight"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}

@@ -38,12 +38,14 @@ func (e env) cf(over map[string]string) string {
 		"gateway": fmt.Sprintf("%q", e.gwFile),
 		"audit":   `"/tmp/audit.log"`,
 		"limits":  `{}`,
+
+		"transcribe": `"http://127.0.0.1:8178/v1/audio/transcriptions"`,
 	}
 	for k, v := range over {
 		m[k] = v
 	}
-	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s}`,
-		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"])
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"])
 }
 
 func (e env) load(t *testing.T, body string) (Config, error) {
@@ -123,6 +125,11 @@ func TestLoadRefusals(t *testing.T) {
 		{"public host with path", map[string]string{"host": `"icloud.example.com/x"`}, "public_host"},
 		{"public host empty", map[string]string{"host": `""`}, "public_host"},
 		{"audit log relative", map[string]string{"audit": `"audit.log"`}, "audit_log"},
+		{"transcribe url elsewhere", map[string]string{"transcribe": `"http://192.0.2.1:8178/x"`}, "transcribe_url"},
+		{"transcribe url by name", map[string]string{"transcribe": `"http://localhost:8178/x"`}, "transcribe_url"},
+		{"transcribe url with a user", map[string]string{"transcribe": `"http://127.0.0.1@example.com:80/x"`}, "transcribe_url"},
+		{"transcribe url without port", map[string]string{"transcribe": `"http://127.0.0.1/x"`}, "transcribe_url"},
+		{"transcribe url without path", map[string]string{"transcribe": `"http://127.0.0.1:8178"`}, "transcribe_url"},
 		{"gateway file relative", map[string]string{"gateway": `"gw"`}, "gateway_secret_file"},
 		{"limit zero", map[string]string{"limits": `{"requests_per_minute":0}`}, "requests_per_minute"},
 		{"limit negative", map[string]string{"limits": `{"call_timeout_seconds":-1}`}, "call_timeout_seconds"},

@@ -68,7 +68,7 @@ func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, b
 	}
 	needle := strings.ToLower(text)
 	for _, m := range scanned {
-		if strings.Contains(strings.ToLower(m.Text), needle) {
+		if strings.Contains(strings.ToLower(m.Text), needle) || strings.Contains(strings.ToLower(m.Transcript), needle) {
 			res.Messages = append(res.Messages, m)
 		}
 	}

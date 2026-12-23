@@ -14,6 +14,9 @@ import (
 
 const maxAttachmentBytes = 25 << 20
 
+// heard goes with every transcript, so it is not taken for something typed.
+const heard = "a voice message, written down by speech recognition: some words may be wrong"
+
 var (
 	// ErrOutside means an attachment's path leaves the Messages attachments folder.
 	ErrOutside = errors.New("attachment is outside the Messages attachments folder")
@@ -68,16 +71,19 @@ func (s *Store) exists(filename string) bool {
 // Attachment opens one message attachment. A file that is not on this Mac
 // comes back as a result with its name, type and size only.
 func (s *Store) Attachment(ctx context.Context, id int64) (attach.Result, error) {
-	rows, err := s.db.Query(ctx, `SELECT COALESCE(transfer_name,''), COALESCE(mime_type,''), COALESCE(total_bytes,0), COALESCE(filename,'')
-FROM attachment WHERE ROWID=?`, id)
+	rows, err := s.db.Query(ctx, `SELECT COALESCE(transfer_name,''), COALESCE(mime_type,''), COALESCE(total_bytes,0), COALESCE(filename,''),
+ EXISTS(SELECT 1 FROM message_attachment_join j JOIN message m ON m.ROWID=j.message_id WHERE j.attachment_id=a.ROWID AND m.is_audio_message=1),
+ (SELECT m.attributedBody FROM message_attachment_join j JOIN message m ON m.ROWID=j.message_id WHERE j.attachment_id=a.ROWID AND m.is_audio_message=1 LIMIT 1)
+FROM attachment a WHERE a.ROWID=?`, id)
 	if err != nil {
 		return attach.Result{}, err
 	}
 	var name, mime, filename string
-	var size int64
+	var size, voice int64
+	var body []byte
 	found := rows.Next()
 	if found {
-		err = rows.Scan(&name, &mime, &size, &filename)
+		err = rows.Scan(&name, &mime, &size, &filename, &voice, &body)
 	} else {
 		err = rows.Err()
 	}
@@ -90,6 +96,14 @@ FROM attachment WHERE ROWID=?`, id)
 	}
 	if name == "" {
 		name = filepath.Base(filename)
+	}
+	if voice != 0 {
+		if mime == "" {
+			mime = "audio/x-caf"
+		}
+		if t := voiceTranscript(body); t != "" {
+			return attach.Result{Kind: attach.Text, Name: name, MIME: mime, Size: int(size), Text: t, Note: heard}, nil
+		}
 	}
 	missing := attach.Result{Kind: attach.Other, Name: name, MIME: mime, Size: int(size), Note: "not on this Mac"}
 	p, err := s.resolve(filename)
@@ -127,5 +141,26 @@ FROM attachment WHERE ROWID=?`, id)
 		missing.Note = "too large to open"
 		return missing, nil
 	}
+	if voice != 0 {
+		return s.listen(ctx, data, name, mime)
+	}
 	return attach.Open(ctx, data, name, mime, attach.DefaultLimits())
+}
+
+// listen gives a voice message as its words. The file itself is not decoded here.
+func (s *Store) listen(ctx context.Context, audio []byte, name, mime string) (attach.Result, error) {
+	res := attach.Result{Kind: attach.Other, Name: name, MIME: mime, Size: len(audio), Note: "a voice message with no transcript"}
+	if s.Transcribe == nil {
+		return res, nil
+	}
+	text, err := s.Transcribe(ctx, audio)
+	if err != nil {
+		return attach.Result{}, err
+	}
+	if text == "" {
+		res.Note = "a voice message in which no words were heard"
+		return res, nil
+	}
+	res.Kind, res.Text, res.Note = attach.Text, text, heard
+	return res, nil
 }
