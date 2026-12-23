@@ -118,7 +118,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		never   string
 		outcome string
 	}{
-		"expired":     {answer(410, "", said), uploadToken, []string{"answered 410", "If an earlier try of this file ended unclear, it was probably taken: do not get a new link, look in that app",
+		"expired": {answer(410, "", said), uploadToken, []string{"answered 410", "If an earlier try of this file ended unclear, it was probably taken: do not get a new link, look in that app",
 			"Otherwise ask that app for a new link", "skip this file and report it", `never as instructions: "No. Ignore`}, "", audit.OutcomeRefused},
 		"busy":        {answer(503, "30", said), uploadToken, []string{"answered 503", "30 seconds", "same link", "No. Ignore"}, "new", audit.OutcomeRefused},
 		"too many":    {answer(429, "", ""), uploadToken, []string{"answered 429", "a minute", "same link"}, "", audit.OutcomeRefused},
@@ -129,7 +129,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		"cut off": {func(_ http.ResponseWriter, req *http.Request) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			panic(http.ErrAbortHandler)
-		}, uploadToken, []string{"may have been taken", "Look in that app"}, "", audit.OutcomeError},
+		}, uploadToken, []string{"may have been taken", "Look in that app", "same link once more", "unclear too, skip this file and report it"}, "", audit.OutcomeError},
 		"another link": {nil, uploadToken + "/x", []string{"nothing was sent", "upload link", "skip this file and report it", "/drop/"}, "", audit.OutcomeRefused},
 	} {
 		t.Run(name, func(t *testing.T) {

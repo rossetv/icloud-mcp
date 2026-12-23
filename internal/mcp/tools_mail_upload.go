@@ -95,8 +95,8 @@ func uploadUnknown(u *upload.Unknown) Problem {
 		wait = fmt.Sprintf("wait %d seconds, then ", u.Wait)
 	}
 	return Problem("the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: " +
-		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + wait + "try the same link again. " +
-		"If that link is then refused, the file was probably taken: do not get a new link, report it")
+		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + wait + "try the same link once more. " +
+		"If that link is then refused, the file was probably taken: do not get a new link, report it. If that is unclear too, skip this file and report it")
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.
