@@ -146,7 +146,10 @@ func uploadRefused(r *upload.Refused) Problem {
 	case r.Status == http.StatusRequestTimeout || r.Status == http.StatusTooManyRequests || r.Status >= http.StatusInternalServerError:
 		next = "Wait a minute, then try the same link again" + unless + orSkip
 	case r.Status == http.StatusRequestEntityTooLarge || r.Status == http.StatusUnsupportedMediaType || r.Status == http.StatusUnprocessableEntity:
-		next = "It does not accept this file; skip this file and report it" + unless
+		next = "It does not accept this file; skip this file and report it"
+		if unless != "" {
+			next += unless + orSkip
+		}
 	default:
 		// A used link may be one that an earlier, unclear try used.
 		next = "If an earlier try of this file ended unclear, it was probably taken: do not get a new link, look in that app and report it. " +
