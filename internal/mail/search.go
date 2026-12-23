@@ -20,6 +20,9 @@ import (
 const (
 	defaultLimit = 25
 	maxLimit     = 100
+
+	// maxScanTime is the most time one search spends inside message bodies.
+	maxScanTime = 20 * time.Second
 )
 
 // Summary is one message in a list.
@@ -42,9 +45,10 @@ type Summary struct {
 // Page is one page of results.
 type Page struct {
 	Items      []Summary
-	NextCursor string // empty on the last page
-	Partial    bool   // the body scan did not cover every candidate
-	More       bool   // NewSince: the limit left messages for the next call
+	NextCursor string    // empty on the last page
+	Partial    bool      // the text search left older mail for the next page
+	SearchedTo time.Time // with Partial: the date the text search got back to
+	More       bool      // NewSince: the limit left messages for the next call
 }
 
 // Query filters a search; zero fields do not filter.
@@ -163,8 +167,19 @@ func wantFlag(b *bool, invert bool) int {
 	return 0
 }
 
-// Search lists messages newest first. With Text set it also looks inside the
-// bodies of the newest candidates the metadata did not match.
+// scanContext bounds the time a search spends inside message bodies: half of what
+// the call has left, so that the answer gets back before the call times out.
+func scanContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := maxScanTime
+	if end, ok := ctx.Deadline(); ok {
+		d = min(d, time.Until(end)/2)
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// Search lists messages newest first. With Text set it also looks inside the bodies
+// of the messages the metadata did not match, in batches from the newest on, until
+// there is something to show, nothing is left to search or its time is up.
 func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 	limit := clampLimit(q.Limit)
 	cur, err := decodeCursor(q.Cursor)
@@ -180,55 +195,56 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 		since = q.Since.Unix()
 	}
 	boxes := idList(slices.Clone(q.MailboxIDs))
-	run := func(mode, n int) ([]Summary, error) {
-		return s.list(ctx, searchSQL, boxes, likePattern(q.From), likePattern(q.To), likePattern(q.Subject),
+	run := func(ctx context.Context, mode int, from position, n int) ([]Summary, error) {
+		return s.rows(ctx, searchSQL, boxes, likePattern(q.From), likePattern(q.To), likePattern(q.Subject),
 			likePattern(q.Text), mode, since, before, wantFlag(q.Unread, true), wantFlag(q.Flagged, false),
-			cur.date, cur.id, n)
+			from.date, from.id, n)
 	}
 	mode := 0
 	if q.Text != "" {
 		mode = 1
 	}
-	items, err := run(mode, limit+1)
+	items, err := run(ctx, mode, cur, limit+1)
 	if err != nil {
 		return Page{}, err
 	}
 	var page Page
 	var boundary *position
 	if q.Text != "" {
-		cands, err := run(2, s.maxScan+1)
-		if err != nil {
+		sctx, cancel := s.scanContext(ctx)
+		defer cancel()
+		scan := bodyScan{needle: strings.ToLower(q.Text), files: &walkCache{}}
+		reached, finished := cur, false
+		// Anything older than the scan has reached waits: a newer body may still match.
+		shown := func(m Summary) bool { return !reached.newer(m.pos()) }
+		for !finished && !slices.ContainsFunc(items, shown) {
+			cands, err := run(sctx, 2, reached, s.maxScan+1)
+			if err != nil && sctx.Err() == nil {
+				return Page{}, err
+			}
+			batch := cands[:min(len(cands), s.maxScan)]
+			found, n := s.scanBodies(sctx, &scan, batch)
+			items = append(items, found...)
+			if n > 0 {
+				reached = batch[n-1].pos()
+			}
+			if err != nil || n < len(batch) {
+				break // out of time
+			}
+			finished = len(batch) == len(cands)
+		}
+		if err := ctx.Err(); err != nil {
 			return Page{}, err
 		}
-		incomplete := len(cands) > s.maxScan
-		if incomplete {
-			cands = cands[:s.maxScan]
-		}
-		needle := strings.ToLower(q.Text)
-		scanned := 0
-		files := &walkCache{}
-		var buf []byte
-		for _, c := range cands {
-			if ctx.Err() != nil {
-				incomplete = true
-				break
+		if !finished {
+			if reached == cur {
+				return Page{}, sctx.Err() // a page whose cursor stands still would be followed for ever
 			}
-			scanned++
-			if text, err := s.searchText(ctx, files, c, &buf); err == nil && strings.Contains(strings.ToLower(text), needle) {
-				items = append(items, c)
-			}
-		}
-		if incomplete {
-			page.Partial = true
-			if scanned > 0 {
-				p := cands[scanned-1].pos()
-				boundary = &p
-			}
+			items = slices.DeleteFunc(items, func(m Summary) bool { return !shown(m) })
+			page.Partial, page.SearchedTo = true, time.Unix(reached.date, 0).UTC()
+			boundary = &reached
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].pos().newer(items[j].pos()) })
-		if boundary != nil {
-			items = slices.DeleteFunc(items, func(m Summary) bool { return boundary.newer(m.pos()) })
-		}
 	}
 	if len(items) > limit {
 		items = items[:limit]
@@ -238,11 +254,48 @@ func (s *Store) Search(ctx context.Context, q Query) (Page, error) {
 	if boundary != nil {
 		page.NextCursor = encodeCursor(*boundary)
 	}
+	if err := s.addRecipients(ctx, items); err != nil {
+		return Page{}, err
+	}
 	page.Items = items
 	return page, nil
 }
 
+// bodyScan is what the batches of one search share.
+type bodyScan struct {
+	needle string
+	files  *walkCache
+	buf    []byte
+}
+
+// scanBodies returns the messages of batch with the needle in their body, and how
+// many were looked at before ctx ended.
+func (s *Store) scanBodies(ctx context.Context, scan *bodyScan, batch []Summary) (found []Summary, n int) {
+	for i, m := range batch {
+		if ctx.Err() != nil {
+			return found, i
+		}
+		text, err := s.searchText(ctx, scan.files, m, &scan.buf)
+		if err != nil && ctx.Err() != nil {
+			return found, i // cut short, not unreadable
+		}
+		if err == nil && strings.Contains(strings.ToLower(text), scan.needle) {
+			found = append(found, m)
+		}
+	}
+	return found, len(batch)
+}
+
 func (s *Store) list(ctx context.Context, sql string, args ...any) ([]Summary, error) {
+	out, err := s.rows(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return out, s.addRecipients(ctx, out)
+}
+
+// rows is list without the recipients, which take a query for each message.
+func (s *Store) rows(ctx context.Context, sql string, args ...any) ([]Summary, error) {
 	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
@@ -268,12 +321,17 @@ func (s *Store) list(ctx context.Context, sql string, args ...any) ([]Summary, e
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		if out[i].To, err = s.recipients(ctx, out[i].ID, 3); err != nil {
-			return nil, err
+	return out, nil
+}
+
+func (s *Store) addRecipients(ctx context.Context, items []Summary) error {
+	for i := range items {
+		var err error
+		if items[i].To, err = s.recipients(ctx, items[i].ID, 3); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (s *Store) recipients(ctx context.Context, id int64, n int) ([]string, error) {

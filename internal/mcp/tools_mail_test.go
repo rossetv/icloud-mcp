@@ -374,6 +374,30 @@ func TestMailSearchMapsItsArguments(t *testing.T) {
 	}
 }
 
+func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
+	note := func(p mail.Page) string {
+		r := newMailRig(t)
+		r.store.page = p
+		var out struct{ Note string }
+		if err := json.Unmarshal(r.call(t, "mail_search", map[string]any{"text": "figures"}).StructuredContent, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Note
+	}
+	empty := note(mail.Page{NextCursor: "next", Partial: true, SearchedTo: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)})
+	for _, want := range []string{"not finished", "2026-01-02", "next_cursor"} {
+		if !strings.Contains(empty, want) {
+			t.Errorf("the note %q lacks %q", empty, want)
+		}
+	}
+	if some := note(mail.Page{NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9}}}); !strings.Contains(some, "next_cursor") || strings.Contains(some, "nothing") {
+		t.Errorf("a page with a match says %q", some)
+	}
+	if done := note(mail.Page{}); done != "" {
+		t.Errorf("a finished search says %q", done)
+	}
+}
+
 func TestMailSearchRefusesABadDate(t *testing.T) {
 	r := newMailRig(t)
 	res := r.call(t, "mail_search", map[string]any{"since": "last week"})

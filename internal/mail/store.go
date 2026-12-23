@@ -55,7 +55,9 @@ type Store struct {
 	db      *sqlite.DB
 	root    string // .../Library/Mail/V<n>
 	now     func() time.Time
-	maxScan int
+	maxScan int // messages in one batch of a text search
+	// scanContext ends when a text search must stop looking inside bodies.
+	scanContext func(context.Context) (context.Context, context.CancelFunc)
 }
 
 // Open opens the newest Mail data version under home.
@@ -84,7 +86,7 @@ func Open(home string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, root: root, now: time.Now, maxScan: 200}, nil
+	return &Store{db: db, root: root, now: time.Now, maxScan: 200, scanContext: scanContext}, nil
 }
 
 // Close closes the database.
