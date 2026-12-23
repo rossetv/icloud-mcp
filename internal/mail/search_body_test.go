@@ -218,6 +218,8 @@ func TestSearchTextCountsTheMessagesItCouldNotSearchInFull(t *testing.T) {
 		{subject: "cut", body: long + "needle"},
 		{subject: "cut before its text", raw: head + "text/html\r\n\r\n<p>hello</p><style>" + strings.Repeat("p{} ", 250_000) + "</style><p>needle</p>\r\n"},
 		{subject: "text not downloaded", partial: true, raw: head + "text/plain\r\n\r\n"},
+		{subject: "more parts than are read", raw: head + "multipart/mixed; boundary=b\r\n\r\n" +
+			strings.Repeat("--b\r\n\r\nhello\r\n", 250) + "--b\r\n\r\nneedle\r\n--b--\r\n"},
 		{subject: "whole", body: "nothing"},
 		{subject: "long, with the word at its start", body: "needle " + long},
 	} {
@@ -229,11 +231,11 @@ func TestSearchTextCountsTheMessagesItCouldNotSearchInFull(t *testing.T) {
 	ctx := context.Background()
 
 	p, err := s.Search(ctx, Query{Text: "needle"})
-	if err != nil || !slices.Equal(ids(p.Items), []int64{6}) || p.Unsearched != 4 {
+	if err != nil || !slices.Equal(ids(p.Items), []int64{7}) || p.Unsearched != 5 {
 		t.Errorf("a page with a match: %v, %d not searched in full, %v", ids(p.Items), p.Unsearched, err)
 	}
 	p, err = s.Search(ctx, Query{Text: "absent"})
-	if err != nil || len(p.Items) != 0 || p.Partial || p.Unsearched != 5 {
+	if err != nil || len(p.Items) != 0 || p.Partial || p.Unsearched != 6 {
 		t.Errorf("no match: %v, %d not searched in full, partial=%v, %v", ids(p.Items), p.Unsearched, p.Partial, err)
 	}
 }
