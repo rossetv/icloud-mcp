@@ -131,8 +131,8 @@ func TestEveryOptionOfAReminderReachesTheStore(t *testing.T) {
 			rec.DaysOfYear[0] != 5 || rec.SetPositions[0] != -2 {
 			t.Fatalf("%s: recurrence %+v", tool, rec)
 		}
-		if got := rec.Until.UTC().Format(time.RFC3339); got != "2026-12-31T23:59:59Z" {
-			t.Errorf("%s: a repeat until a day leaves part of it out: %s", tool, got)
+		if rec.LastDay != "2026-12-31" || rec.Until != nil {
+			t.Errorf("%s: a repeat until a day ends on %q or at %v", tool, rec.LastDay, rec.Until)
 		}
 		if pl == nil || pl.Title != "Office" || *pl.Latitude != 53.5 || *pl.Longitude != -6.5 || pl.Radius != 150 || pl.When != "leaving" {
 			t.Errorf("%s: place %+v", tool, pl)

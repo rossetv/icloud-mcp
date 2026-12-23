@@ -170,7 +170,7 @@ func (w wireReminder) reminder() Reminder {
 		r.AlarmsAt = append(r.AlarmsAt, t.In(zone))
 	}
 	for i, rec := range w.Recurrences {
-		if rec := rec.recurrence(); i == 0 {
+		if rec := rec.recurrence(zone); i == 0 {
 			r.Recurrence = &rec
 		} else {
 			r.OtherRecurrences = append(r.OtherRecurrences, rec)
@@ -288,7 +288,7 @@ func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string
 type ReminderPlan struct {
 	Due        When
 	Start      When
-	TimeZone   string // the zone of a due and start with a time; this Mac's when they have a zone and this is empty
+	TimeZone   string // the zone of a due and start with a time; empty is the one the due date has now, or this Mac's
 	Recurrence *ReminderRecurrence
 	Alarms     []int // minutes before the due time; nil rings at a due time that is new, empty is silent
 	AlarmsAt   []time.Time

@@ -95,7 +95,7 @@ func TestEveryOptionReadsBackAsItWasSet(t *testing.T) {
 		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"Last Fri", "2nd tue", "mon"},
 			Months: []int{3, 9}, SetPositions: []int{-1}},
 		Alarms: []int{30, 0}, AlarmsAt: []time.Time{at}, Place: office()})
-	at, until = at.In(r.AlarmsAt[0].Location()), until.In(time.Local)
+	at, until = at.In(r.AlarmsAt[0].Location()), until.In(r.AlarmsAt[0].Location())
 	want := Reminder{Title: "Water the plants", Notes: "the big ones", Priority: 1, URL: "https://example.com/plants",
 		Due: "2026-03-02T18:00:00-05:00", Start: "2026-03-01T09:00:00-05:00", TimeZone: "America/New_York",
 		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"last friday", "second tuesday", "monday"},
@@ -184,6 +184,28 @@ func TestADueTimeWithAZoneIsOneMomentAndOneWithoutIsAClock(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestAChangedDueTimeStaysOnTheClockItWasOn(t *testing.T) {
+	s := newDraft(false)
+	made(t, s, ReminderPlan{Due: "2026-07-02T10:00:00", TimeZone: "America/New_York", Recurrence: daily()})
+	r := changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-02T11:00:00-04:00"}})
+	if r.Due != "2026-07-02T11:00:00-04:00" || r.TimeZone != "America/New_York" {
+		t.Errorf("a time in New York moved to %q in %q", r.Due, r.TimeZone)
+	}
+	r = changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "daily"}, LastDay: "2026-12-31"}}})
+	if got := r.Recurrence.Until.Format(time.RFC3339); got != "2026-12-31T23:59:59-05:00" {
+		t.Errorf("the last day ends at %s, not with the day in New York", got)
+	}
+	s = newDraft(false)
+	made(t, s, ReminderPlan{Due: "2026-07-02T10:00:00"})
+	eleven := time.Date(2026, 7, 2, 11, 0, 0, 0, time.Local).Format(time.RFC3339)
+	if r = changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: When(eleven)}}); r.Due != "2026-07-02T11:00:00" || r.TimeZone != "" {
+		t.Errorf("a clock time moved to %q in %q", r.Due, r.TimeZone)
+	}
+	if r = changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-02T12:00:00", TimeZone: "Asia/Tokyo"}}); r.TimeZone != "Asia/Tokyo" {
+		t.Errorf("the zone asked for became %q", r.TimeZone)
 	}
 }
 
@@ -301,6 +323,8 @@ func TestReminderPlansAreCheckedBeforeTheBridge(t *testing.T) {
 		"day 100, but in march":       repeat("yearly", ReminderRecurrence{DaysOfYear: []int{100}, Months: []int{3}}),
 		"day 100, but a monday":       repeat("yearly", ReminderRecurrence{DaysOfYear: []int{100}, Weekdays: []string{"mon"}}),
 		"day 367":                     repeat("yearly", ReminderRecurrence{DaysOfYear: []int{-367}}),
+		"a last day and a count":      {Due: due, Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "daily", Count: 2}, LastDay: "2026-12-31"}},
+		"a last day with a time":      {Due: due, Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "daily"}, LastDay: "2026-12-31T10:00:00"}},
 		"a position in nothing":       repeat("monthly", ReminderRecurrence{SetPositions: []int{1}}),
 		"a place with no name":        {Place: &Place{Latitude: ptr(1.0), Longitude: ptr(1.0)}},
 		"a place with no coordinates": {Place: &Place{Title: "Office"}},

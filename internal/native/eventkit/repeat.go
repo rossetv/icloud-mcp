@@ -18,6 +18,7 @@ type ReminderRecurrence struct {
 	WeeksOfYear  []int    `json:"weeksOfYear,omitempty"`
 	DaysOfYear   []int    `json:"daysOfYear,omitempty"`
 	SetPositions []int    `json:"setPositions,omitempty"`
+	LastDay      When     `json:"-"` // ends it with this day, on the clock of the due date; not with Until or Count
 }
 
 // wireDay is a weekday, 1 for Sunday, and which one of the month or year; 0 is every one.
@@ -34,6 +35,7 @@ type wireRecurrence struct {
 	WeeksOfYear  []int     `json:"weeksOfYear,omitempty"`
 	DaysOfYear   []int     `json:"daysOfYear,omitempty"`
 	SetPositions []int     `json:"setPositions,omitempty"`
+	LastDay      When      `json:"lastDay,omitempty"`
 }
 
 var ordinals = []string{"every", "first", "second", "third", "fourth", "fifth"}
@@ -96,6 +98,11 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 		return nil, err
 	}
 	out := &wireRecurrence{Recurrence: *base, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
+	if r.LastDay != "" {
+		if out.LastDay, err = r.LastDay.wire("until", ""); err != nil || !out.LastDay.AllDay() || base.Count > 0 || base.Until != nil {
+			return nil, Invalid("until must be a day like 2026-12-31 or a time with a zone, and not with count")
+		}
+	}
 	every := base.Frequency
 	for _, s := range r.Weekdays {
 		d, ok := parseWeekday(s)
@@ -135,11 +142,11 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 	return out, nil
 }
 
-func (w wireRecurrence) recurrence() ReminderRecurrence {
+func (w wireRecurrence) recurrence(zone *time.Location) ReminderRecurrence {
 	r := ReminderRecurrence{Recurrence: w.Recurrence, MonthDays: w.MonthDays, Months: w.Months, WeeksOfYear: w.WeeksOfYear,
 		DaysOfYear: w.DaysOfYear, SetPositions: w.SetPositions}
 	if r.Until != nil {
-		r.Until = ptr(r.Until.In(time.Local))
+		r.Until = ptr(r.Until.In(zone))
 	}
 	for _, d := range w.Days {
 		r.Weekdays = append(r.Weekdays, d.String())

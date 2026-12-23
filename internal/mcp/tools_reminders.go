@@ -48,7 +48,7 @@ type findRemindersOut struct {
 // reminderPlanIn is when, how often and where a reminder goes off.
 type reminderPlanIn struct {
 	Due        *string               `json:"due,omitempty" jsonschema:"when it is due, in one of three forms. 2026-03-01T10:00:00, with no zone, is 10:00 wherever the owner is, also when travelling: for habits and anything by the clock on the wall. 2026-03-01T10:00:00+01:00 is one moment in the world: for calls and deadlines shared with others. 2026-03-01 is that day with no time. When it repeats, this is the first time, so a day the repeat falls on"`
-	TimeZone   string                `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin that ties due to the clock there, summer time included; default none for a due with no zone, and the Mac's zone for one with a zone"`
+	TimeZone   string                `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin that ties due to the clock there, summer time included. Default for a due with a zone: on a change the zone the reminder has, or none if it has none; else the Mac's"`
 	Start      *string               `json:"start,omitempty" jsonschema:"when it can be started, in the same form as due; it does not ring, and the Reminders app does not show it"`
 	Recurrence *reminderRecurrenceIn `json:"recurrence,omitempty" jsonschema:"how it repeats, like {\"frequency\":\"daily\"}; needs due"`
 	Alarms     []int                 `json:"alarms,omitempty" jsonschema:"minutes before the due time at which it rings: [0] at the due time, [30,0] also half an hour before, [] not at all. Left out, a reminder that gets a due time rings at that time, and alarms already there stay"`
@@ -280,7 +280,7 @@ func (in reminderPlanIn) plan(ctx context.Context, find PlaceFinder) (p eventkit
 			}
 		}
 	}
-	if p.Recurrence, err = in.Recurrence.rule(in.TimeZone); err != nil {
+	if p.Recurrence, err = in.Recurrence.rule(); err != nil {
 		return p, nil, err
 	}
 	p.Place, matched, err = in.Place.place(ctx, find)
@@ -345,29 +345,18 @@ func whichPlace(found []places.Place) Choice {
 	return Choice(b.String())
 }
 
-// rule reads a repeat; one that ends on a day takes that whole day in, on the clock of zone.
-func (r *reminderRecurrenceIn) rule(zone string) (*eventkit.ReminderRecurrence, error) {
+// rule reads a repeat; until is a day, or a moment.
+func (r *reminderRecurrenceIn) rule() (*eventkit.ReminderRecurrence, error) {
 	if r == nil {
 		return nil, nil
 	}
-	rec := eventkit.ReminderRecurrence{Recurrence: eventkit.Recurrence{Frequency: r.Frequency, Interval: r.Interval, Count: r.Count},
+	rec := &eventkit.ReminderRecurrence{Recurrence: eventkit.Recurrence{Frequency: r.Frequency, Interval: r.Interval, Count: r.Count},
 		Weekdays: r.Weekdays, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
-	if r.Until == "" {
-		return &rec, nil
+	if day := eventkit.When(r.Until); day.AllDay() {
+		rec.LastDay = day
+		return rec, nil
 	}
-	until, err := parseTime("until", r.Until, true)
-	if err != nil {
-		return nil, err
-	}
-	loc := time.Local
-	if zone != "" {
-		if loc, err = time.LoadLocation(zone); err != nil {
-			return nil, Problem("unknown time zone")
-		}
-	}
-	if day, err := time.ParseInLocation(time.DateOnly, r.Until, loc); err == nil {
-		until = day.AddDate(0, 0, 1).Add(-time.Second)
-	}
-	rec.Until = &until
-	return &rec, nil
+	var err error
+	rec.Until, err = parseOptionalTime("until", r.Until)
+	return rec, err
 }

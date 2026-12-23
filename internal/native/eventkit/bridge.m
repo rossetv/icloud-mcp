@@ -470,12 +470,14 @@ static void applyDates(EKReminder *r, NSDictionary *a) {
 	NSTimeZone *zone = str(a[@"timeZone"]) ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : NSTimeZone.systemTimeZone;
 	if (!zone) fail(@"unknown time zone");
 	NSDateComponents *due = r.dueDateComponents, *start = ownStart(r);
+	// A new time stays on the clock it was on, which may be none, unless a zone is named.
+	if (timed(due) && !str(a[@"timeZone"])) zone = due.timeZone;
 	if (dueText) {
 		due = dueText.length ? parseWhen(dueText, zone) : nil;
 		if (dueText.length && !due) fail(@"bad due time");
 	}
 	if (startText.length) {
-		start = parseWhen(startText, due.timeZone ?: zone);
+		start = parseWhen(startText, timed(due) ? due.timeZone : zone);
 		if (!start) fail(@"bad start time");
 		if (due && !sameForm(start, due)) fail(@"give start in the same form as the due date");
 	} else if (startText) {
@@ -622,6 +624,14 @@ static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
 static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 	NSDictionary *rec = [a[@"recurrence"] isKindOfClass:NSDictionary.class] ? a[@"recurrence"] : nil;
 	if (rec || [a[@"clearRecurrence"] boolValue]) {
+		NSDateComponents *last = str(rec[@"lastDay"]) ? parseWhen(rec[@"lastDay"], nil) : nil;
+		if (last) {
+			last.day += 1;
+			NSDate *over = [gregorian(r.dueDateComponents.timeZone) dateFromComponents:clockOf(last)];
+			NSMutableDictionary *full = [rec mutableCopy];
+			full[@"until"] = fmtTime([over dateByAddingTimeInterval:-1], NO);
+			rec = full;
+		}
 		EKRecurrenceRule *rule = rec ? ruleFrom(rec) : nil;
 		for (EKRecurrenceRule *old in [r.recurrenceRules copy]) [r removeRecurrenceRule:old];
 		if (rule) [r addRecurrenceRule:rule];
