@@ -44,11 +44,17 @@ func New(d Deps) (http.Handler, error) {
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
 	}
-	srv := sdk.NewServer(&sdk.Implementation{Name: "icloud-mcp", Version: d.Version},
-		&sdk.ServerOptions{Instructions: instructions})
-	ts := &Toolset{srv: srv, deps: d, names: map[string]bool{}}
+	ts := &Toolset{deps: d, names: map[string]bool{}}
 	for _, r := range d.Tools {
 		r(ts)
+	}
+	text := instructions
+	if ts.names[uploadTool] {
+		text += uploadInstructions
+	}
+	srv := sdk.NewServer(&sdk.Implementation{Name: "icloud-mcp", Version: d.Version}, &sdk.ServerOptions{Instructions: text})
+	for _, add := range ts.adds {
+		add(srv)
 	}
 	if err := errors.Join(ts.errs...); err != nil {
 		return nil, err

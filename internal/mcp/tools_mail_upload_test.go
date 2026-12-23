@@ -83,6 +83,16 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 	}
 }
 
+func TestTheInstructionsExceptUploadsFromConfirmingOnlyWhenThereAreAny(t *testing.T) {
+	says := func(c *upload.Client) bool {
+		tools := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), c)
+		return strings.Contains(greet(t, newHandler(t, testDeps(&fakeAudit{}, tools))).Instructions, "mail_upload_attachment")
+	}
+	if !says(testUploads()) || says(upload.New(nil)) {
+		t.Errorf("with an app listed %v, with none %v", says(testUploads()), says(upload.New(nil)))
+	}
+}
+
 func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 	r := newUploadRig(t, func(w http.ResponseWriter, req *http.Request) {
 		if b, _ := io.ReadAll(req.Body); string(b) != "hello" {

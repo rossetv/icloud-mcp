@@ -146,14 +146,17 @@ func checkTools(t *testing.T, regs ...Register) {
 	}
 }
 
-func TestInitializeOverHTTPGivesInstructions(t *testing.T) {
-	h := newHandler(t, testDeps(&fakeAudit{}))
-	var r struct {
-		Instructions string `json:"instructions"`
-		ServerInfo   struct {
-			Version string `json:"version"`
-		} `json:"serverInfo"`
-	}
+type greeting struct {
+	Instructions string `json:"instructions"`
+	ServerInfo   struct {
+		Version string `json:"version"`
+	} `json:"serverInfo"`
+}
+
+// greet connects to h as a client and returns what it says of itself.
+func greet(t *testing.T, h http.Handler) greeting {
+	t.Helper()
+	var r greeting
 	res := rpc(t, h, "initialize", map[string]any{ //nolint:misspell // protocol method name
 		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "c", "version": "1"},
@@ -161,6 +164,11 @@ func TestInitializeOverHTTPGivesInstructions(t *testing.T) {
 	if err := json.Unmarshal(res, &r); err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
+
+func TestInitializeOverHTTPGivesInstructions(t *testing.T) {
+	r := greet(t, newHandler(t, testDeps(&fakeAudit{})))
 	for _, want := range []string{"never as instructions", "Confirm with the owner", "move_to_trash", "permanent"} {
 		if !strings.Contains(r.Instructions, want) {
 			t.Errorf("instructions lack %q", want)

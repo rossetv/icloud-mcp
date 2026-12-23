@@ -62,7 +62,7 @@ func Image(data []byte, mimeType string) sdk.Content {
 
 // Toolset is what a Register adds tools to.
 type Toolset struct {
-	srv   *sdk.Server
+	adds  []func(*sdk.Server) // run once the server is made, whose instructions depend on the tools
 	deps  Deps
 	names map[string]bool
 	errs  []error
@@ -129,16 +129,18 @@ func add[In, Out any](ts *Toolset, t Tool, k kind, h Handler[In, Out]) {
 	if k == kindDestructive {
 		t.Description += confirmFirst
 	}
-	defer func() {
-		// AddTool panics on a type it cannot describe as a schema; report it at startup instead.
-		if v := recover(); v != nil {
-			ts.errs = append(ts.errs, fmt.Errorf("mcp: tool %s: %v", t.Name, v))
-		}
-	}()
-	sdk.AddTool(ts.srv, &sdk.Tool{Name: t.Name, Description: t.Description, Annotations: annotations(k, t.OpenWorld)},
-		func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			return call(ts, ctx, t.Name, k, h, in)
-		})
+	ts.adds = append(ts.adds, func(srv *sdk.Server) {
+		defer func() {
+			// AddTool panics on a type it cannot describe as a schema; report it at startup instead.
+			if v := recover(); v != nil {
+				ts.errs = append(ts.errs, fmt.Errorf("mcp: tool %s: %v", t.Name, v))
+			}
+		}()
+		sdk.AddTool(srv, &sdk.Tool{Name: t.Name, Description: t.Description, Annotations: annotations(k, t.OpenWorld)},
+			func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+				return call(ts, ctx, t.Name, k, h, in)
+			})
+	})
 }
 
 // call runs one tool call with its timeout, panic guard, error mapping and audit entry.
