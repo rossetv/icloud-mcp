@@ -210,6 +210,11 @@ func TestAChangedDueTimeStaysOnTheClockItWasOn(t *testing.T) {
 }
 
 func TestAMomentWithNoNamedZoneIsKeptAsThatMoment(t *testing.T) {
+	// The clocks go forward over this time, which is still a time someone can write.
+	made(t, newDraft(false), ReminderPlan{Due: "2026-03-08T02:30:00", TimeZone: "America/New_York"})
+	if r := made(t, newDraft(false), ReminderPlan{Due: "2026-07-02T10:00:00.250Z", TimeZone: "UTC"}); r.Due != "2026-07-02T10:00:00Z" {
+		t.Errorf("a moment with fractions became %q", r.Due)
+	}
 	r := made(t, newDraft(false), ReminderPlan{Due: "2026-03-01T09:30:00-08:00"})
 	if at, ok := r.Due.At(); !ok || at.Unix() != 1772386200 || r.TimeZone == "" {
 		t.Errorf("due %q in zone %q", r.Due, r.TimeZone)
@@ -326,6 +331,11 @@ func TestReminderPlansAreCheckedBeforeTheBridge(t *testing.T) {
 	for name, p := range map[string]ReminderPlan{
 		"due in words":                {Due: "tomorrow"},
 		"a day that does not exist":   {Due: "2026-02-30"},
+		"a clock time with fractions": {Due: "2026-07-02T10:00:00.000"},
+		"a zone and fractions":        {Due: "2026-07-02T10:00:00.000", TimeZone: "Asia/Tokyo"},
+		"an hour of one digit":        {Due: "2026-07-02T9:00:00"},
+		"one digit and a zone":        {Due: "2026-07-02T9:00:00Z"},
+		"no seconds":                  {Due: "2026-07-02T10:00"},
 		"start in words":              {Due: due, Start: "soon"},
 		"a zone for a day":            {Due: "2026-03-02", TimeZone: "Europe/Dublin"},
 		"a zone and no due":           {TimeZone: "Europe/Dublin"},

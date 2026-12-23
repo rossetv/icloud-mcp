@@ -18,38 +18,52 @@ type When string
 
 const clockTime = "2006-01-02T15:04:05"
 
+// read finds the form w is written in, and the moment it names on the clock of
+// loc. The form is "" when w is in none of them exactly: time.Parse is laxer.
+func (w When) read(loc *time.Location) (at time.Time, form string) {
+	for _, form := range []string{time.RFC3339, clockTime, time.DateOnly} {
+		t, err := time.Parse(form, string(w))
+		if err != nil {
+			continue
+		}
+		// Only a moment may have fractions of a second. Any time is fine here, also one that a change of clocks skips in loc.
+		if t.Format(form) == string(w) || form == time.RFC3339 && strings.HasPrefix(string(w), t.Format(clockTime)) {
+			at, _ = time.ParseInLocation(form, string(w), loc)
+			return at, form
+		}
+	}
+	return time.Time{}, ""
+}
+
 // At is the moment it names, false when it is in no known form. A day starts at
 // midnight; that and a time with no zone are on this Mac's clock.
 func (w When) At() (time.Time, bool) {
-	for _, form := range []string{time.RFC3339, clockTime, time.DateOnly} {
-		if t, err := time.ParseInLocation(form, string(w), time.Local); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
+	t, form := w.read(time.Local)
+	return t, form != ""
 }
 
 // AllDay reports whether it is a day with no time.
-func (w When) AllDay() bool { return len(w) == len(time.DateOnly) }
-
-func (w When) floating() bool { return len(w) == len(clockTime) }
+func (w When) AllDay() bool {
+	_, form := w.read(time.UTC)
+	return form == time.DateOnly
+}
 
 // wire writes it for the bridge; with a zone, a time with none is on that zone's clock.
 func (w When) wire(field, zone string) (When, error) {
-	t, ok := w.At()
-	switch {
-	case !ok:
-		return "", Invalid(field + " must be a date like 2026-03-01, a time like 2026-03-01T10:00:00, or a time with a zone like 2026-03-01T10:00:00+00:00")
-	case zone != "" && w.AllDay():
-		return "", Invalid("timeZone needs a " + field + " with a time")
-	case zone != "" && w.floating():
-		loc, err := time.LoadLocation(zone)
-		if err != nil {
+	loc := time.UTC
+	if zone != "" {
+		var err error
+		if loc, err = time.LoadLocation(zone); err != nil {
 			return "", Invalid("unknown time zone")
 		}
-		t, _ = time.ParseInLocation(clockTime, string(w), loc)
-		return When(wireTime(t, false)), nil
-	case w.AllDay(), w.floating():
+	}
+	t, form := w.read(loc)
+	switch {
+	case form == "":
+		return "", Invalid(field + " must be a date like 2026-03-01, a time like 2026-03-01T10:00:00, or a time with a zone like 2026-03-01T10:00:00+00:00")
+	case zone != "" && form == time.DateOnly:
+		return "", Invalid("timeZone needs a " + field + " with a time")
+	case zone == "" && form != time.RFC3339:
 		return w, nil
 	}
 	return When(wireTime(t, false)), nil
@@ -145,15 +159,15 @@ func (w wireReminder) reminder() Reminder {
 		src When
 		dst *When
 	}{{w.Due, &r.Due}, {w.Start, &r.Start}} {
-		t, ok := f.src.At()
+		t, form := f.src.read(zone)
 		switch {
 		case f.src == "":
-		case !ok:
+		case form == "":
 			r.Other = append(r.Other, "a date that cannot be read")
-		case f.src.AllDay() || f.src.floating():
-			*f.dst = f.src
-		default:
+		case form == time.RFC3339:
 			*f.dst = When(t.In(zone).Format(time.RFC3339))
+		default:
+			*f.dst = f.src
 		}
 	}
 	if t, err := parseWire(w.CompletionDate, ""); err != nil {
