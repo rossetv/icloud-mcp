@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,19 @@ import (
 )
 
 const token = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
+
+var proxied atomic.Bool
+
+// TestMain names a proxy in the environment, which Go reads only once in a process.
+func TestMain(m *testing.M) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied.Store(true) }))
+	for name, value := range map[string]string{"HTTPS_PROXY": proxy.URL, "https_proxy": proxy.URL, "NO_PROXY": "", "no_proxy": ""} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
 
 // app starts an app that takes uploads under /drop/ and returns a client that may
 // post there, with the prefix.
@@ -214,6 +228,16 @@ func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
 				t.Errorf("got %v", err)
 			}
 		})
+	}
+}
+
+func TestAProxyFromTheEnvironmentIsNotUsed(t *testing.T) {
+	_, prefix := app(t, false, func(http.ResponseWriter, *http.Request) {})
+	// Go never uses a proxy for 127.0.0.1, but does for this other name of the same Mac.
+	prefix = strings.Replace(prefix, "127.0.0.1", "0.0.0.0", 1)
+	_, _ = NewWith([]string{prefix}, x509.NewCertPool()).Post(context.Background(), prefix+token, []byte("file"))
+	if proxied.Load() {
+		t.Error("the proxy was asked")
 	}
 }
 
