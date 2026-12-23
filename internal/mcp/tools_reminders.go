@@ -47,11 +47,11 @@ type findRemindersOut struct {
 
 // reminderPlanIn is when, how often and where a reminder goes off.
 type reminderPlanIn struct {
-	Due        string                `json:"due,omitempty" jsonschema:"when it is due, in one of three forms. 2026-03-01T10:00:00, with no zone, is 10:00 wherever the owner is, also when travelling: for habits and anything by the clock on the wall. 2026-03-01T10:00:00+01:00 is one moment in the world: for calls and deadlines shared with others. 2026-03-01 is that day with no time. When it repeats, this is the first time, so a day the repeat falls on"`
+	Due        *string               `json:"due,omitempty" jsonschema:"when it is due, in one of three forms. 2026-03-01T10:00:00, with no zone, is 10:00 wherever the owner is, also when travelling: for habits and anything by the clock on the wall. 2026-03-01T10:00:00+01:00 is one moment in the world: for calls and deadlines shared with others. 2026-03-01 is that day with no time. When it repeats, this is the first time, so a day the repeat falls on"`
 	TimeZone   string                `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin that ties due to the clock there, summer time included; default none for a due with no zone, and the Mac's zone for one with a zone"`
-	Start      string                `json:"start,omitempty" jsonschema:"when it can be started, in the same form as due; it does not ring, and the Reminders app does not show it"`
+	Start      *string               `json:"start,omitempty" jsonschema:"when it can be started, in the same form as due; it does not ring, and the Reminders app does not show it"`
 	Recurrence *reminderRecurrenceIn `json:"recurrence,omitempty" jsonschema:"how it repeats, like {\"frequency\":\"daily\"}; needs due"`
-	Alarms     []int                 `json:"alarms,omitempty" jsonschema:"minutes before the due time at which it rings: [0] at the due time, [30,0] also half an hour before, [] never. Left out, a reminder that gets a due time rings at that time, and alarms already there stay"`
+	Alarms     []int                 `json:"alarms,omitempty" jsonschema:"minutes before the due time at which it rings: [0] at the due time, [30,0] also half an hour before, [] not at all. Left out, a reminder that gets a due time rings at that time, and alarms already there stay"`
 	AlarmsAt   []string              `json:"alarmsAt,omitempty" jsonschema:"set times at which it rings, RFC 3339 with a time zone. They stay when due moves, so for a repeating reminder use alarms. [] removes them"`
 	Place      *placeIn              `json:"place,omitempty" jsonschema:"rings on arriving at or leaving a place, with or without a due date; replaces the place there"`
 }
@@ -201,7 +201,7 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 				return out, nil
 			})
 
-		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder, optionally repeating, with alarms or at a place. A due time rings by itself. A habit such as vitamins at 10:00 every day is due 2026-03-01T10:00:00, with no zone, and recurrence {\"frequency\":\"daily\"}. When more than one list can take it, say which with listId: ask the owner if it is not clear." + reminderHelp},
+		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder, optionally repeating, with alarms or at a place. A due time rings by itself. For a habit, such as vitamins at 10:00 every day, give due like 2026-03-01T10:00:00, with no zone, and recurrence {\"frequency\":\"daily\"}. When more than one list can take it, say which with listId: ask the owner if it is not clear." + reminderHelp},
 			func(ctx context.Context, in createReminderIn) (reminderOut, error) {
 				ri := eventkit.ReminderInput{ListID: in.ListID, Title: in.Title, Notes: in.Notes, Priority: in.Priority, URL: in.URL}
 				if ri.ListID == "" {
@@ -255,7 +255,21 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 
 // plan reads the fields, and looks up the place last, once the rest could be read.
 func (in reminderPlanIn) plan(ctx context.Context, find PlaceFinder) (p eventkit.ReminderPlan, matched *matchedPlace, err error) {
-	p = eventkit.ReminderPlan{Due: eventkit.When(in.Due), Start: eventkit.When(in.Start), TimeZone: in.TimeZone, Alarms: in.Alarms}
+	p = eventkit.ReminderPlan{TimeZone: in.TimeZone, Alarms: in.Alarms}
+	for _, f := range []struct {
+		src  *string
+		dst  *eventkit.When
+		none Problem
+	}{{in.Due, &p.Due, "due is empty: leave it out, or remove the due date with clearDue"},
+		{in.Start, &p.Start, "start is empty: leave it out, or remove the start date with clearStart"}} {
+		if f.src == nil {
+			continue
+		}
+		if *f.src == "" {
+			return p, nil, f.none
+		}
+		*f.dst = eventkit.When(*f.src)
+	}
 	if in.AlarmsAt != nil {
 		p.AlarmsAt = make([]time.Time, len(in.AlarmsAt))
 		for i, s := range in.AlarmsAt {

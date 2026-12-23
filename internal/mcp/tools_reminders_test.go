@@ -225,6 +225,14 @@ func TestAnUpdateTellsWhatIsLeftOutFromWhatIsRemoved(t *testing.T) {
 	}
 }
 
+func TestAnEmptyDueIsNotPassedOver(t *testing.T) {
+	f := &fakeReminders{}
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_update", map[string]any{"id": "r1", "title": "Milk", "due": ""})
+	if !res.IsError || !strings.Contains(res.text(), "clearDue") || f.gotID != "" {
+		t.Errorf("result %q", res.text())
+	}
+}
+
 func TestWhatAReminderHoldsIsInTheAnswer(t *testing.T) {
 	lat, lon := 53.5, -6.5
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Due: "2026-03-01T10:00:00", Alarms: []float64{0},
