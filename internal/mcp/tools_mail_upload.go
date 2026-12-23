@@ -13,6 +13,10 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/upload"
 )
 
+// maxUploads is how many attachments are held for an upload at once. One can be
+// 30 MB, and the process's soft memory limit is 256 MB.
+const maxUploads = 3
+
 // maxReasonRunes caps what another app's own words may take of an error.
 const maxReasonRunes = 250
 
@@ -64,6 +68,12 @@ type mailUploadedOut struct {
 func (o mailUploadedOut) Audit() audit.Entry { return audit.Entry{ItemIDs: mailIds(o.id)} }
 
 func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (mailUploadedOut, error) {
+	select {
+	case m.turns <- struct{}{}:
+		defer func() { <-m.turns }()
+	case <-ctx.Done():
+		return mailUploadedOut{}, Problem("nothing was sent: other uploads were still under way. When they are done, try the same link again" + orSkip)
+	}
 	data, name, err := m.partOf(ctx, mailPartIn{MessageID: in.ID, Index: in.Index})
 	if errors.Is(err, mime.ErrTooLarge) {
 		return mailUploadedOut{}, Problem("nothing was sent: that attachment is too large to send; skip this file and report it")

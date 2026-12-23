@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mail"
@@ -32,6 +33,7 @@ type uploadRig struct {
 	*mailRig
 	prefix string
 	log    *bytes.Buffer
+	deps   Deps
 }
 
 // newUploadRig serves the mail tools with an app that answers uploads with h.
@@ -43,9 +45,10 @@ func newUploadRig(t *testing.T, h http.HandlerFunc) *uploadRig {
 	roots.AddCert(srv.Certificate())
 	r := &uploadRig{mailRig: newMailRig(t), prefix: srv.URL + "/drop/", log: &bytes.Buffer{}}
 	r.store.raw = map[int64][]byte{7: rfc822(mailOriginal)}
-	d := testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{r.prefix}, roots)))
-	d.Logger = slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	r.h = newHandler(t, d)
+	r.deps = testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{r.prefix}, roots)))
+	r.deps.CallTimeout = 10 * time.Second
+	r.deps.Logger = slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.h = newHandler(t, r.deps)
 	return r
 }
 
@@ -184,15 +187,26 @@ func TestAnAttachmentThatCannotBeReadIsNotSentAndIsToBeSkipped(t *testing.T) {
 	}
 }
 
-func TestSeveralUploadsRunAtOnce(t *testing.T) {
-	const n = 8
-	var here sync.WaitGroup
-	here.Add(n)
+func TestThreeUploadsRunAtOnceAndTheOthersWaitTheirTurn(t *testing.T) {
+	const n = 9
+	var held, most atomic.Int32 // attachments in memory
+	var three sync.WaitGroup
+	three.Add(3)
+	var answered atomic.Int32
 	r := newUploadRig(t, func(w http.ResponseWriter, _ *http.Request) {
-		here.Done()
-		here.Wait() // no upload is answered until all are under way
+		if answered.Add(1) <= 3 {
+			three.Done()
+		}
+		three.Wait() // the first three are answered only once all of them are here
+		held.Add(-1)
 		_, _ = io.WriteString(w, `{}`)
 	})
+	r.store.partial = func(int64, int) ([]byte, string, error) {
+		now := held.Add(1)
+		for m := most.Load(); now > m && !most.CompareAndSwap(m, now); m = most.Load() {
+		}
+		return []byte("hello"), "data.bin", nil
+	}
 	var calls sync.WaitGroup
 	for i := range n {
 		calls.Go(func() {
@@ -202,4 +216,32 @@ func TestSeveralUploadsRunAtOnce(t *testing.T) {
 		})
 	}
 	calls.Wait()
+	if most.Load() != 3 {
+		t.Errorf("%d attachments were held at once, want 3", most.Load())
+	}
+}
+
+func TestAnUploadWhoseTurnDoesNotComeIsNotSent(t *testing.T) {
+	r := newUploadRig(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) })
+	var reading, calls sync.WaitGroup
+	reading.Add(3)
+	free := make(chan struct{})
+	r.store.partial = func(int64, int) ([]byte, string, error) {
+		reading.Done()
+		<-free
+		return []byte("hello"), "data.bin", nil
+	}
+	for range 3 {
+		calls.Go(func() { r.upload(t, r.prefix+uploadToken) })
+	}
+	reading.Wait()
+	r.deps.CallTimeout = 10 * time.Millisecond
+	res := callTool(t, newHandler(t, r.deps), "mail_upload_attachment", map[string]any{"id": 7, "index": 0, "link": r.prefix + uploadToken})
+	close(free)
+	calls.Wait()
+	for _, want := range []string{"nothing was sent", "same link", "skip this file and report it"} {
+		if !strings.Contains(res.text(), want) {
+			t.Errorf("%q lacks %q", res.text(), want)
+		}
+	}
 }
