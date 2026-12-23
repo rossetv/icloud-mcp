@@ -19,6 +19,10 @@ const uploadTool = "mail_upload_attachment"
 // 30 MB, and the process's soft memory limit is 256 MB.
 const maxUploads = 3
 
+// maxWait is the longest wait, in seconds, that a run is told to sit out. A link
+// lasts some 15 minutes.
+const maxWait = 300
+
 // maxReasonRunes caps what another app's own words may take of an error.
 const maxReasonRunes = 250
 
@@ -102,13 +106,16 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (mailUploadedOu
 
 // uploadUnknown says how to find out what became of a file.
 func uploadUnknown(u *upload.Unknown) Problem {
-	wait := ""
-	if u.Wait > 0 {
-		wait = fmt.Sprintf("wait %d seconds, then ", u.Wait)
+	again := "try the same link once more. " +
+		"If that link is then refused, the file was probably taken: do not get a new link, report it. If that is unclear too, skip this file and report it"
+	switch {
+	case u.Wait > maxWait:
+		again = fmt.Sprintf("skip this file and report it, since that app asks to wait %d seconds", u.Wait)
+	case u.Wait > 0:
+		again = fmt.Sprintf("wait %d seconds, then ", u.Wait) + again
 	}
 	return Problem("the file went out but no clear answer came back, so it may have been taken. Look in that app whether the file is there: " +
-		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + wait + "try the same link once more. " +
-		"If that link is then refused, the file was probably taken: do not get a new link, report it. If that is unclear too, skip this file and report it")
+		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + again)
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.
@@ -119,6 +126,8 @@ func uploadRefused(r *upload.Refused) Problem {
 	switch {
 	case r.Status < http.StatusBadRequest:
 		next = "A redirect is never followed; skip this file and report it"
+	case r.Wait > maxWait:
+		next = fmt.Sprintf("It asks to wait %d seconds, which is too long; skip this file and report it", r.Wait)
 	case r.Wait > 0:
 		next = fmt.Sprintf("Wait %d seconds, then try the same link again", r.Wait) + orSkip
 	case r.Status == http.StatusRequestTimeout || r.Status == http.StatusTooManyRequests || r.Status >= http.StatusInternalServerError:
