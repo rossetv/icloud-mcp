@@ -375,15 +375,16 @@ func TestMailSearchMapsItsArguments(t *testing.T) {
 }
 
 func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
-	note := func(p mail.Page) string {
+	noteAt := func(cursor string, p mail.Page) string {
 		r := newMailRig(t)
 		r.store.page = p
 		var out struct{ Note string }
-		if err := json.Unmarshal(r.call(t, "mail_search", map[string]any{"text": "figures"}).StructuredContent, &out); err != nil {
+		if err := json.Unmarshal(r.call(t, "mail_search", map[string]any{"text": "figures", "cursor": cursor}).StructuredContent, &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Note
 	}
+	note := func(p mail.Page) string { return noteAt("", p) }
 	empty := note(mail.Page{NextCursor: "next", Partial: true, SearchedTo: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)})
 	for _, want := range []string{"not finished", "2026-01-02", "next_cursor"} {
 		if !strings.Contains(empty, want) {
@@ -403,7 +404,22 @@ func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
 		"older mail left": {Unsearched: 3, NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9}}},
 	} {
 		got := note(p)
-		if !strings.Contains(got, "the text of 3 of the messages could not be searched in full") || strings.Contains(got, "next_cursor") != p.Partial {
+		if !strings.Contains(got, "the text of 3 messages in this part of the search could not be searched in full") || strings.Contains(got, "next_cursor") != p.Partial {
+			t.Errorf("%s: the note is %q", name, got)
+		}
+	}
+	const last = "nothing more was found after the earlier pages"
+	if got := noteAt("c", mail.Page{}); got != last {
+		t.Errorf("an empty last page says %q", got)
+	}
+	if got := noteAt("c", mail.Page{Unsearched: 3}); !strings.HasPrefix(got, last) || !strings.Contains(got, "3 messages") {
+		t.Errorf("an empty last page with unread mail says %q", got)
+	}
+	for name, p := range map[string]mail.Page{
+		"last page with a match": {Items: []mail.Summary{{ID: 9}}},
+		"out of time":            {NextCursor: "next", Partial: true},
+	} {
+		if got := noteAt("c", p); strings.Contains(got, last) {
 			t.Errorf("%s: the note is %q", name, got)
 		}
 	}
