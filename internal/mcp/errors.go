@@ -19,7 +19,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/upload"
 )
 
-const maxErrorRunes = 600
+const maxErrorRunes = 800
 
 // Problem is an error whose text Claude sees as is: short plain words it can act on.
 type Problem string
