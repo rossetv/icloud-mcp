@@ -125,13 +125,13 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	}
 	var reason string
 	_ = json.Unmarshal(fields["error"], &reason) // no reason is one of the answers
-	// A bare 5xx may come from a proxy that gave up on an app still at work.
-	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
-		return "", ErrUnknown
-	}
 	wait, err := strconv.Atoi(res.Header.Get("Retry-After"))
 	if err != nil || wait < 0 {
 		wait = 0
+	}
+	// A bare 5xx may come from a proxy that gave up on an app still at work.
+	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" && wait == 0 {
+		return "", ErrUnknown
 	}
 	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
 }
