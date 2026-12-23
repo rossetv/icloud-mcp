@@ -268,6 +268,41 @@ func TestAReminderRingsOnceAtAnyMoment(t *testing.T) {
 	}
 }
 
+func TestASetAlarmThatJoinsTheDueTimeIsToldOf(t *testing.T) {
+	due, _ := When("2026-07-02T09:00:00").At()
+	at := func(d time.Duration) []time.Time { return []time.Time{due.Add(d)} }
+	for name, c := range map[string]struct {
+		from ReminderPlan
+		to   ReminderPatch
+		want string
+	}{
+		"the due time moves onto it":     {ReminderPlan{Due: "2026-07-01T09:00:00", AlarmsAt: at(0)}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-02T09:00:00"}}, "at the due time"},
+		"with no other alarm there":      {ReminderPlan{Due: "2026-07-01T09:00:00", Alarms: []int{30}, AlarmsAt: at(0)}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-02T09:00:00"}}, "at the due time"},
+		"an earlier alarm moves onto it": {ReminderPlan{Due: "2026-07-01T09:00:00", Alarms: []int{30}, AlarmsAt: at(-30 * time.Minute)}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-02T09:00:00"}}, "30 minutes before"},
+		"it is set at the due time":      {ReminderPlan{Due: "2026-07-02T09:00:00"}, ReminderPatch{ReminderPlan: ReminderPlan{AlarmsAt: at(0)}}, "at the due time"},
+		"the due time moves elsewhere":   {ReminderPlan{Due: "2026-07-01T09:00:00", AlarmsAt: at(0)}, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-07-03T09:00:00"}}, ""},
+		"the app's own alarm of it":      {ReminderPlan{Due: "2026-07-02T09:00:00", Alarms: []int{}, AlarmsAt: at(0)}, ReminderPatch{ReminderPlan: ReminderPlan{AlarmsAt: at(time.Hour)}}, ""},
+		"another field":                  {ReminderPlan{Due: "2026-07-02T09:00:00", Alarms: []int{}, AlarmsAt: at(0)}, ReminderPatch{Title: ptr("Milk")}, ""},
+	} {
+		s := newDraft(false)
+		made(t, s, c.from)
+		if r := changed(t, s, c.to); !strings.Contains(r.Also, c.want) || (c.want == "") != (r.Also == "") {
+			t.Errorf("%s: also %q", name, r.Also)
+		}
+	}
+}
+
+func TestADueTimePastTheEndOfItsRepeatIsSavedAndToldOf(t *testing.T) {
+	s := newDraft(false)
+	made(t, s, ReminderPlan{Due: "2026-03-01T10:00:00", Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "daily"}, LastDay: "2026-03-31"}})
+	if r := changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-03-31T10:00:00"}}); r.Also != "" {
+		t.Errorf("on the last day: also %q", r.Also)
+	}
+	if r := changed(t, s, ReminderPatch{ReminderPlan: ReminderPlan{Due: "2026-04-01T10:00:00"}}); r.Due != "2026-04-01T10:00:00" || r.Recurrence == nil || !strings.Contains(r.Also, "repeat") {
+		t.Errorf("a day later: due %q, repeat %+v, also %q", r.Due, r.Recurrence, r.Also)
+	}
+}
+
 func TestAReminderThatGetsADueTimeRingsAtItUnlessItWasToldNotTo(t *testing.T) {
 	for name, c := range map[string]struct {
 		from ReminderPlan

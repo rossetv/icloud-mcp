@@ -524,9 +524,32 @@ static void ringOnce(EKReminder *r) {
 	}
 }
 
-// applyAlarms changes only the kind of alarm it is given; was is the due time before. It
-// reports whether the alarm at the due time went, because that time did.
-static BOOL applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
+// tellJoined notes each set alarm that now stands at a moment counted from the due time,
+// since it moves with that time from here on. One at the due time before did already.
+static void tellJoined(EKReminder *r, NSDictionary *a, NSDate *was, NSMutableArray *also) {
+	NSDate *due = dueTime(r);
+	if (!due) return;
+	for (EKAlarm *x in r.alarms) {
+		if (isPlace(x) || !x.absoluteDate || x.type == EKAlarmTypeEmail) continue;
+		BOOL given = NO;
+		if ([a[@"alarmsAt"] isKindOfClass:NSArray.class])
+			for (id t in a[@"alarmsAt"]) given |= atDue(x, parseTime(str(t)));
+		if (atDue(x, was) && !given) continue;
+		if (atDue(x, due)) {
+			[also addObject:@"the set alarm at that moment is now the one at the due time and will move with it"];
+			continue;
+		}
+		for (EKAlarm *y in r.alarms) {
+			if (isPlace(y) || y.absoluteDate || !atDue(x, [due dateByAddingTimeInterval:y.relativeOffset])) continue;
+			[also addObject:[NSString stringWithFormat:@"the set alarm at that moment is now the one %g minutes %@ the due time and will move with it",
+				fabs(y.relativeOffset) / 60, y.relativeOffset < 0 ? @"before" : @"after"]];
+			break;
+		}
+	}
+}
+
+// applyAlarms changes only the kind of alarm it is given; was is the due time before.
+static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was, NSMutableArray *also) {
 	NSDate *now = dueTime(r);
 	NSArray *before = [a[@"alarms"] isKindOfClass:NSArray.class] ? a[@"alarms"] : nil;
 	NSArray *at = [a[@"alarmsAt"] isKindOfClass:NSArray.class] ? a[@"alarmsAt"] : nil;
@@ -546,6 +569,7 @@ static BOOL applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 				[r removeAlarm:x];
 				gone = YES;
 			}
+			if (gone) [also addObject:@"the alarm at the due time was removed with that time"];
 		}
 		for (EKAlarm *x in tied) {
 			if (!now || !x.absoluteDate) continue;
@@ -558,7 +582,7 @@ static BOOL applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 		// A due time alone does not ring.
 		if (now && !was && !tied.count) [r addAlarm:[EKAlarm alarmWithRelativeOffset:0]];
 	}
-	if (!at) return gone;
+	if (!at) return;
 	for (EKAlarm *x in [r.alarms copy])
 		if (!tiedToDue(x, now) && !isPlace(x)) [r removeAlarm:x];
 	for (id t in at) {
@@ -566,7 +590,6 @@ static BOOL applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 		if (!d) fail(@"bad alarm time");
 		[r addAlarm:[EKAlarm alarmWithAbsoluteDate:d]];
 	}
-	return gone;
 }
 
 static void applyPlace(EKReminder *r, NSDictionary *a) {
@@ -648,6 +671,14 @@ static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
 	return anyPast(hits, count, rule.setPositions, dueDay);
 }
 
+// isOver reports whether every repeat of a reminder ended before it is due.
+static BOOL isOver(EKReminder *r) {
+	NSDate *due = instantOf(r.dueDateComponents);
+	for (EKRecurrenceRule *rule in r.recurrenceRules)
+		if (!due || !rule.recurrenceEnd.endDate || [rule.recurrenceEnd.endDate compare:due] != NSOrderedAscending) return NO;
+	return r.recurrenceRules.count > 0;
+}
+
 static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 	NSDictionary *rec = [a[@"recurrence"] isKindOfClass:NSDictionary.class] ? a[@"recurrence"] : nil;
 	if (rec || [a[@"clearRecurrence"] boolValue]) {
@@ -671,19 +702,24 @@ static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 }
 
 // applyReminder changes what a holds and nothing else: a reminder may carry more than these
-// tools can make. It returns what applyAlarms does.
-static BOOL applyReminder(EKReminder *r, NSDictionary *a) {
+// tools can make. It returns what the change did besides, for the answer.
+static NSArray *applyReminder(EKReminder *r, NSDictionary *a) {
 	if (str(a[@"title"])) r.title = a[@"title"];
 	if (str(a[@"notes"])) r.notes = a[@"notes"];
 	if (str(a[@"url"])) r.URL = parseURL(a[@"url"]);
 	if (a[@"priority"]) r.priority = [a[@"priority"] unsignedIntegerValue];
 	NSDate *was = dueTime(r);
 	applyDates(r, a);
-	BOOL gone = applyAlarms(r, a, was);
-	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) ringOnce(r);
+	NSMutableArray *also = [NSMutableArray new];
+	applyAlarms(r, a, was, also);
+	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) {
+		tellJoined(r, a, was, also);
+		ringOnce(r);
+	}
 	applyPlace(r, a);
 	applyRecurrence(r, a);
-	return gone;
+	if (str(a[@"due"]) && isOver(r)) [also addObject:@"the due date is past the end of its repeat, so it will not come again"];
+	return also;
 }
 
 // jsonNumber keeps out numbers JSON has no word for; writing one would raise.
@@ -808,9 +844,9 @@ static NSArray *draftReminder(NSArray *steps) {
 	NSMutableArray *out = [NSMutableArray new];
 	for (NSDictionary *a in steps) {
 		if (a[@"foreign"]) addForeign(r);
-		BOOL gone = applyReminder(r, a);
+		NSArray *also = applyReminder(r, a);
 		NSMutableDictionary *d = reminderDict(r);
-		d[@"dueAlarmGone"] = @(gone);
+		d[@"also"] = also;
 		[out addObject:d];
 	}
 	return out;
@@ -948,16 +984,18 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"createReminder"]) {
 		EKReminder *r = [EKReminder reminderWithEventStore:store()];
 		r.calendar = reminderList(str(a[@"listId"]));
-		applyReminder(r, a);
+		NSArray *also = applyReminder(r, a);
 		saveReminder(r);
-		return savedReminder(r);
+		NSMutableDictionary *d = savedReminder(r);
+		d[@"also"] = also;
+		return d;
 	}
 	if ([op isEqualToString:@"updateReminder"]) {
 		EKReminder *r = findReminder(str(a[@"id"]));
-		BOOL gone = NO;
+		NSArray *also = nil;
 		@try {
 			if (str(a[@"listId"])) r.calendar = reminderList(a[@"listId"]);
-			gone = applyReminder(r, a);
+			also = applyReminder(r, a);
 			if (a[@"completed"]) r.completed = [a[@"completed"] boolValue];
 			if (str(a[@"completedAt"])) r.completionDate = parseTime(a[@"completedAt"]);
 			saveReminder(r);
@@ -966,7 +1004,7 @@ static id run(NSString *op, NSDictionary *a) {
 			@throw;
 		}
 		NSMutableDictionary *d = savedReminder(r);
-		d[@"dueAlarmGone"] = @(gone);
+		d[@"also"] = also;
 		return d;
 	}
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);

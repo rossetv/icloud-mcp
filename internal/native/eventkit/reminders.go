@@ -144,7 +144,7 @@ type wireReminder struct {
 	Completed                           bool
 	CompletionDate                      string
 	URL, Location                       string
-	DueAlarmGone                        bool // the alarm at the due time went, because that time did
+	Also                                []string // fixed words of the bridge
 }
 
 // reminder reads what the bridge returned. What it cannot read goes in Other:
@@ -184,9 +184,7 @@ func (w wireReminder) reminder() Reminder {
 		}
 		r.AlarmsAt = append(r.AlarmsAt, t.In(zone))
 	}
-	if w.DueAlarmGone {
-		r.Also = "the alarm at the due time was removed with that time"
-	}
+	r.Also = strings.Join(w.Also, "; ")
 	for i, rec := range w.Recurrences {
 		if rec := rec.recurrence(zone); i == 0 {
 			r.Recurrence = &rec
