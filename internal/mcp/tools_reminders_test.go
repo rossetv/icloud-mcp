@@ -226,6 +226,25 @@ func TestABigPlaceInTheListComesWithItsSize(t *testing.T) {
 	}
 }
 
+// With nobody to ask, Claude does what the refusal says and nothing more.
+func TestFollowingTheListToTheLetterSavesThePlaceInOneCall(t *testing.T) {
+	park := places.Place{Name: "Example Park", Address: "Park Road, Springfield", Latitude: 53.5, Longitude: -6.5, Radius: 2434}
+	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
+	find := func(context.Context, string) ([]places.Place, error) { return []places.Place{park}, nil }
+	res, _ := callWith(t, ReminderTools(f, find), "reminder_create", map[string]any{"title": "Buy milk", "place": map[string]any{"address": "Example Park"}})
+	told, _, _ := strings.Cut(res.text(), "otherwise")
+	again := map[string]any{}
+	for field, v := range map[string]any{"address": "Example Park", "latitude": 53.5, "longitude": -6.5, "radius": 2434} {
+		if strings.Contains(told, field) {
+			again[field] = v
+		}
+	}
+	res, _ = callWith(t, ReminderTools(f, noPlaces), "reminder_create", map[string]any{"title": "Buy milk", "place": again})
+	if p := f.gotCreate.Place; res.IsError || p == nil || p.Title == "" || p.Latitude == nil || p.Longitude == nil || p.Radius != 2434 {
+		t.Errorf("told %q, which gives the place %+v, result %q", told, p, res.text())
+	}
+}
+
 func TestCoordinatesNeedNoLookup(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
 	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_create", map[string]any{"title": "Buy milk",

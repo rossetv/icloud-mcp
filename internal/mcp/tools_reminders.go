@@ -68,7 +68,7 @@ type reminderRecurrenceIn struct {
 
 type placeIn struct {
 	Address   string   `json:"address,omitempty" jsonschema:"a street address or the name of a place, with its town: Example Park, Springfield. It goes to Apple Maps. When that is not certain nothing is saved and it lists what it found: take one only if plainly meant, else ask the owner; with nobody to ask leave the place out and say so"`
-	Latitude  *float64 `json:"latitude,omitempty" jsonschema:"with longitude, instead of a lookup; from the owner or that list, never guessed"`
+	Latitude  *float64 `json:"latitude,omitempty" jsonschema:"with longitude, and no lookup; from the owner or that list, never guessed"`
 	Longitude *float64 `json:"longitude,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"like Home; default the name found, or the address"`
 	Radius    float64  `json:"radius,omitempty" jsonschema:"metres; default the size of the place found, or Apple's own"`
@@ -343,7 +343,7 @@ const maxPlacesShown = 5
 // whichPlace says what was found when that leaves a doubt.
 func whichPlace(found []places.Place) Choice {
 	var b strings.Builder
-	b.WriteString("nothing was saved: it is not certain which place is meant. If one of these plainly is, call again with its latitude, longitude and radius if it has one; otherwise give a fuller address or ask the owner. Apple Maps found:")
+	b.WriteString("nothing was saved: it is not certain which place is meant. If one of these plainly is, call again with the same address and its latitude, longitude and radius if it has one; otherwise give a fuller address or ask the owner. Apple Maps found:")
 	for _, p := range found[:min(len(found), maxPlacesShown)] {
 		b.WriteString("\n- " + placeLine(p))
 	}
