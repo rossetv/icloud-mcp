@@ -91,7 +91,6 @@ func TestSearchTextGoesOnThroughOlderMailUntilItFindsSomething(t *testing.T) {
 	f.add(msg{id: 10, subject: "s", body: "nothing", date: noon.Add(-10 * time.Hour)})
 	f.add(msg{id: 11, subject: "s", body: "nothing", date: noon.Add(-11 * time.Hour)})
 	f.add(msg{id: 12, subject: "needle in subject", date: noon.Add(-12 * time.Hour)})
-	f.add(msg{id: 13, subject: "s", body: "nothing", date: noon.Add(-13 * time.Hour)})
 	s := f.open()
 	s.maxScan = 2
 	ctx := context.Background()
@@ -172,6 +171,9 @@ func TestSearchTextPagesGiveEachMatchOnceWhereverTheTimeRunsOut(t *testing.T) {
 								t.Fatalf("an empty page with time left: partial=%v, searched to %v", p.Partial, p.SearchedTo)
 							}
 						}
+						if len(p.Items) > limit {
+							t.Fatalf("%d messages on a page of %d", len(p.Items), limit)
+						}
 						got = append(got, ids(p.Items)...)
 						if cursor = p.NextCursor; cursor == "" {
 							break
@@ -186,6 +188,21 @@ func TestSearchTextPagesGiveEachMatchOnceWhereverTheTimeRunsOut(t *testing.T) {
 	}
 	if emptyPages == 0 {
 		t.Error("the time never ran out before a match")
+	}
+}
+
+func TestSearchTextFindsAMessageThatStartsToMatchDuringTheSearch(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "s", body: "nothing", date: noon})
+	f.add(msg{id: 2, subject: "s", body: "nothing", date: noon.Add(-time.Hour)})
+	s := f.open()
+	s.scanContext = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		f.run("UPDATE summaries SET summary = 'about the needle' WHERE ROWID = 2;")
+		return scanContext(ctx)
+	}
+	p, err := s.Search(context.Background(), Query{Text: "needle"})
+	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Errorf("got %v %v", ids(p.Items), err)
 	}
 }
 
