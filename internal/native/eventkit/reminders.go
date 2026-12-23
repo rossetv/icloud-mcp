@@ -2,6 +2,7 @@ package eventkit
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"sort"
 	"strings"
@@ -109,27 +110,25 @@ func (p *Place) wire() (*Place, error) {
 // Reminder is one reminder. Alarms are minutes before the due time, and AlarmsAt
 // set times. What another program put on it that has no field here is in Other.
 type Reminder struct {
-	ID               string               `json:"id"`
-	ListID           string               `json:"listId"`
-	List             string               `json:"list"`
-	Title            string               `json:"title"`
-	Notes            string               `json:"notes,omitempty"`
-	Due              When                 `json:"due,omitempty" jsonschema:"a date alone is that day with no time; a time with no zone is that time wherever the owner is"`
-	TimeZone         string               `json:"timeZone,omitempty" jsonschema:"the zone of due and start; none when they have no zone"`
-	Start            When                 `json:"start,omitempty" jsonschema:"left out when it is the same as due"`
-	Recurrence       *ReminderRecurrence  `json:"recurrence,omitempty"`
-	OtherRecurrences []ReminderRecurrence `json:"otherRecurrences,omitempty" jsonschema:"more repeats, set by another app"`
-	Alarms           []float64            `json:"alarms,omitempty" jsonschema:"minutes before the due time that it rings; 0 is at the due time, below 0 after it"`
-	AlarmsAt         []time.Time          `json:"alarmsAt,omitempty" jsonschema:"set times at which it rings"`
-	Place            *Place               `json:"place,omitempty"`
-	OtherPlaces      []Place              `json:"otherPlaces,omitempty" jsonschema:"more places, set by another app"`
-	Location         string               `json:"location,omitempty" jsonschema:"a line of text set by another app; it does not ring"`
-	Other            []string             `json:"other,omitempty" jsonschema:"what else it holds that cannot be shown in full"`
-	Priority         int                  `json:"priority"`
-	Completed        bool                 `json:"completed"`
-	CompletionDate   *time.Time           `json:"completionDate,omitempty"`
-	URL              string               `json:"url,omitempty"`
-	Also             string               `json:"-"` // what the change did besides what was asked
+	ID             string              `json:"id"`
+	ListID         string              `json:"listId"`
+	List           string              `json:"list"`
+	Title          string              `json:"title"`
+	Notes          string              `json:"notes,omitempty"`
+	Due            When                `json:"due,omitempty" jsonschema:"with no zone: that time wherever the owner is"`
+	TimeZone       string              `json:"timeZone,omitempty"`
+	Start          When                `json:"start,omitempty"` // left out when it is the same as Due
+	Recurrence     *ReminderRecurrence `json:"recurrence,omitempty"`
+	Alarms         []float64           `json:"alarms,omitempty" jsonschema:"minutes before the due time"`
+	AlarmsAt       []time.Time         `json:"alarmsAt,omitempty"`
+	Place          *Place              `json:"place,omitempty"`
+	Location       string              `json:"location,omitempty" jsonschema:"text set by another app; it does not ring"`
+	Other          []string            `json:"other,omitempty" jsonschema:"what else another app put on it"`
+	Priority       int                 `json:"priority"`
+	Completed      bool                `json:"completed"`
+	CompletionDate *time.Time          `json:"completionDate,omitempty"`
+	URL            string              `json:"url,omitempty"`
+	Also           string              `json:"-"` // what the change did besides what was asked
 }
 
 type wireReminder struct {
@@ -192,17 +191,24 @@ func (w wireReminder) reminder() Reminder {
 		if rec := rec.recurrence(zone); i == 0 {
 			r.Recurrence = &rec
 		} else {
-			r.OtherRecurrences = append(r.OtherRecurrences, rec)
+			r.another("repeat", rec)
 		}
 	}
 	for i, p := range w.Places {
 		if i == 0 {
 			r.Place = &p
 		} else {
-			r.OtherPlaces = append(r.OtherPlaces, p)
+			r.another("place", p)
 		}
 	}
 	return r
+}
+
+// another keeps in Other what a reminder has more than one of, which only another app can do.
+func (r *Reminder) another(what string, v any) {
+	if b, err := json.Marshal(v); err == nil {
+		r.Other = append(r.Other, "another "+what+": "+string(b))
+	}
 }
 
 // reminderQuery makes the bridge fetch only the reminders that can match.

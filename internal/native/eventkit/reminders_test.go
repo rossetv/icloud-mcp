@@ -145,11 +145,11 @@ func TestChangingOneFieldLeavesTheRest(t *testing.T) {
 func TestWhatAnotherProgramPutOnAReminderIsShownAndKept(t *testing.T) {
 	s := newDraft(true)
 	r := made(t, s, ReminderPlan{Due: "2026-03-02T18:00:00"})
-	if slices.Sort(r.Alarms); !slices.Equal(r.Alarms, []float64{-10, 1.5}) || !slices.Equal(r.Other, []string{"an alarm that sends an email"}) || r.Location != "Room 4" {
+	if slices.Sort(r.Alarms); !slices.Equal(r.Alarms, []float64{-10, 1.5}) || len(r.Other) != 2 || r.Other[0] != "an alarm that sends an email" || !strings.HasPrefix(r.Other[1], `another repeat: {"frequency":`) || r.Location != "Room 4" {
 		t.Errorf("alarms %v, other %v, location %q", r.Alarms, r.Other, r.Location)
 	}
-	if r.Place == nil || r.Place.Title != "Car" || r.Place.Latitude != nil || r.Place.When != "" || r.Recurrence == nil || len(r.OtherRecurrences) != 1 {
-		t.Errorf("place %+v, repeats %+v and %+v", r.Place, r.Recurrence, r.OtherRecurrences)
+	if r.Place == nil || r.Place.Title != "Car" || r.Place.Latitude != nil || r.Place.When != "" || r.Recurrence == nil {
+		t.Errorf("place %+v, repeat %+v", r.Place, r.Recurrence)
 	}
 	r.Title, r.Due = "Milk", "2026-03-04T18:00:00"
 	got := changed(t, s, ReminderPatch{Title: ptr("Milk"), ReminderPlan: ReminderPlan{Due: "2026-03-04T18:00:00"}})

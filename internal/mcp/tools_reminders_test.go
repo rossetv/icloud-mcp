@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -73,6 +74,19 @@ func noPlaces(context.Context, string) ([]places.Place, error) {
 
 func TestReminderToolsCarryTheirHints(t *testing.T) {
 	checkTools(t, ReminderTools(&fakeReminders{}, noPlaces))
+}
+
+// Every session pays for the whole tool list, so a tool must not take more of it than it needs.
+func TestTheReminderToolsStaySmall(t *testing.T) {
+	for _, tool := range listTools(t, ReminderTools(&fakeReminders{}, noPlaces)) {
+		b, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) > 5000 {
+			t.Errorf("%s takes %d characters of the tool list", tool.Name, len(b))
+		}
+	}
 }
 
 func TestFindRemindersPassesItsFiltersAndSaysWhenThereIsMore(t *testing.T) {
@@ -167,8 +181,8 @@ func TestAnAddressBecomesThePlaceThatAppleMapsFound(t *testing.T) {
 		}
 		var out reminderOut
 		decode(t, res, &out)
-		if m := out.MatchedPlace; m == nil || *m != (matchedPlace{"Example Park", "1 Park Road, Springfield", 53.5, -6.5}) {
-			t.Errorf("%s: matched %+v", tool, m)
+		if m := out.MatchedPlace; m != "Example Park, 1 Park Road, Springfield (latitude 53.50000, longitude -6.50000, radius 900)" {
+			t.Errorf("%s: matched %q", tool, m)
 		}
 	}
 }
@@ -299,7 +313,10 @@ func TestCompleteReminderDefaultsToDone(t *testing.T) {
 func TestDeleteReminderNamesWhatWasDeletedAndIsAuditedAsPermanent(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1", Title: "Milk"}}
 	res, entries := callWith(t, ReminderTools(f, noPlaces), "reminder_delete", map[string]any{"id": "r1"})
-	var out reminderDeletedOut
+	var out struct {
+		Deleted   eventkit.Reminder
+		Permanent bool
+	}
 	decode(t, res, &out)
 	if out.Deleted.Title != "Milk" || !out.Permanent {
 		t.Errorf("result %+v", out)
