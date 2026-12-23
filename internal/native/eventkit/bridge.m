@@ -506,6 +506,22 @@ static BOOL atDue(EKAlarm *x, NSDate *due) { return due && x.absoluteDate && fab
 
 static BOOL tiedToDue(EKAlarm *x, NSDate *due) { return !isPlace(x) && (!x.absoluteDate || atDue(x, due)); }
 
+// ringOnce keeps one alarm for each moment, and of two the one that moves with the due time.
+static void ringOnce(EKReminder *r) {
+	NSDate *due = dueTime(r);
+	NSMutableSet *moments = [NSMutableSet new];
+	for (NSNumber *set in @[@NO, @YES]) {
+		for (EKAlarm *x in [r.alarms copy]) {
+			if (isPlace(x) || x.type == EKAlarmTypeEmail || (x.absoluteDate != nil) != set.boolValue) continue;
+			NSDate *at = x.absoluteDate ?: [due dateByAddingTimeInterval:x.relativeOffset];
+			if (!at) continue;
+			NSNumber *second = @(llround(at.timeIntervalSince1970));
+			if ([moments containsObject:second]) [r removeAlarm:x];
+			[moments addObject:second];
+		}
+	}
+}
+
 // applyAlarms changes only the kind of alarm it is given; was is the due time before.
 static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was) {
 	NSDate *now = dueTime(r);
@@ -652,6 +668,7 @@ static void applyReminder(EKReminder *r, NSDictionary *a) {
 	NSDate *was = dueTime(r);
 	applyDates(r, a);
 	applyAlarms(r, a, was);
+	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) ringOnce(r);
 	applyPlace(r, a);
 	applyRecurrence(r, a);
 }

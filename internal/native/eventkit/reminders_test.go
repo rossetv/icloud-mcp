@@ -234,6 +234,35 @@ func TestTheAlarmOfADueTimeFollowsItAndASetTimeStays(t *testing.T) {
 	}
 }
 
+func TestAReminderRingsOnceAtAnyMoment(t *testing.T) {
+	due, ok := When("2026-07-02T09:00:00").At()
+	if !ok {
+		t.Fatal("no time")
+	}
+	at := func(d time.Duration) []time.Time { return []time.Time{due.Add(d)} }
+	for name, c := range map[string]struct {
+		from ReminderPlan
+		then *ReminderPlan
+		want []float64
+	}{
+		"a set time at the due time":            {ReminderPlan{Due: "2026-07-02T09:00:00", AlarmsAt: at(0)}, nil, []float64{0}},
+		"a set time put at the due time":        {ReminderPlan{Due: "2026-07-02T09:00:00"}, &ReminderPlan{AlarmsAt: at(0)}, []float64{0}},
+		"a day with an alarm that gets a time":  {ReminderPlan{Due: "2026-07-02", AlarmsAt: at(0)}, &ReminderPlan{Due: "2026-07-02T09:00:00"}, []float64{0}},
+		"a due time moved onto a set time":      {ReminderPlan{Due: "2026-07-01T09:00:00", AlarmsAt: at(0)}, &ReminderPlan{Due: "2026-07-02T09:00:00"}, []float64{0}},
+		"the same alarm twice":                  {ReminderPlan{Due: "2026-07-02T09:00:00", Alarms: []int{30, 30, 0}}, nil, []float64{0, 30}},
+		"a set time half an hour before as due": {ReminderPlan{Due: "2026-07-02T09:00:00", Alarms: []int{30}, AlarmsAt: at(-30 * time.Minute)}, nil, []float64{30}},
+	} {
+		s := newDraft(false)
+		r := made(t, s, c.from)
+		if c.then != nil {
+			r = changed(t, s, ReminderPatch{ReminderPlan: *c.then})
+		}
+		if slices.Sort(r.Alarms); !slices.Equal(r.Alarms, c.want) || len(r.AlarmsAt) != 0 {
+			t.Errorf("%s: alarms %v at %v, want %v", name, r.Alarms, r.AlarmsAt, c.want)
+		}
+	}
+}
+
 func TestAReminderThatGetsADueTimeRingsAtItUnlessItWasToldNotTo(t *testing.T) {
 	for name, c := range map[string]struct {
 		from ReminderPlan
