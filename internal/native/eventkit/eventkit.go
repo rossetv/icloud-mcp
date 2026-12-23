@@ -142,7 +142,7 @@ func bridgeError(msg string) error {
 		"alarms count from a due time, and there is none: give due with a time, or use alarmsAt",
 		"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them",
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
-		"the repeat ends before the due date", "an alarm comes earlier than the repeat allows",
+		"the repeat ends before the due date", "this repeat never comes again after the due date: change one of them", "an alarm comes earlier than the repeat allows",
 		"the account of this list does not take a place":
 		return Invalid(msg)
 	}

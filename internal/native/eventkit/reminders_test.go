@@ -93,13 +93,13 @@ func TestEveryOptionReadsBackAsItWasSet(t *testing.T) {
 	at := time.Date(2026, 2, 27, 8, 0, 0, 0, time.UTC)
 	r := made(t, newDraft(false), ReminderPlan{Due: "2026-03-02T18:00:00", TimeZone: "America/New_York", Start: "2026-03-01T09:00:00",
 		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"Last Fri", "2nd tue", "mon"},
-			Months: []int{3, 9}, WeeksOfYear: []int{-1}, DaysOfYear: []int{100}, SetPositions: []int{-1}},
+			Months: []int{3, 9}, SetPositions: []int{-1}},
 		Alarms: []int{30, 0}, AlarmsAt: []time.Time{at}, Place: office()})
 	at, until = at.In(r.AlarmsAt[0].Location()), until.In(time.Local)
 	want := Reminder{Title: "Water the plants", Notes: "the big ones", Priority: 1, URL: "https://example.com/plants",
 		Due: "2026-03-02T18:00:00-05:00", Start: "2026-03-01T09:00:00-05:00", TimeZone: "America/New_York",
 		Recurrence: &ReminderRecurrence{Recurrence: Recurrence{Frequency: "yearly", Interval: 2, Until: &until}, Weekdays: []string{"last friday", "second tuesday", "monday"},
-			Months: []int{3, 9}, WeeksOfYear: []int{-1}, DaysOfYear: []int{100}, SetPositions: []int{-1}},
+			Months: []int{3, 9}, SetPositions: []int{-1}},
 		Alarms: []float64{0, 30}, AlarmsAt: []time.Time{at}, Place: office()}
 	if got, want := text(t, r), text(t, want); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -293,7 +293,13 @@ func TestReminderPlansAreCheckedBeforeTheBridge(t *testing.T) {
 		"day 0":                       repeat("monthly", ReminderRecurrence{MonthDays: []int{0}}),
 		"months by month":             repeat("monthly", ReminderRecurrence{Months: []int{1}}),
 		"month -1":                    repeat("yearly", ReminderRecurrence{Months: []int{-1}}),
-		"week 54":                     repeat("yearly", ReminderRecurrence{WeeksOfYear: []int{54}}),
+		"a week of the year":          repeat("yearly", ReminderRecurrence{WeeksOfYear: []int{10}}),
+		"a week and its monday":       repeat("yearly", ReminderRecurrence{WeeksOfYear: []int{-1}, Weekdays: []string{"mon"}}),
+		"the 20th monday of a year":   repeat("yearly", ReminderRecurrence{Weekdays: []string{"20 monday"}}),
+		"the 10th monday of march":    repeat("yearly", ReminderRecurrence{Weekdays: []string{"10 monday"}, Months: []int{3}}),
+		"a yearly friday, no month":   repeat("yearly", ReminderRecurrence{Weekdays: []string{"last friday"}}),
+		"day 100, but in march":       repeat("yearly", ReminderRecurrence{DaysOfYear: []int{100}, Months: []int{3}}),
+		"day 100, but a monday":       repeat("yearly", ReminderRecurrence{DaysOfYear: []int{100}, Weekdays: []string{"mon"}}),
 		"day 367":                     repeat("yearly", ReminderRecurrence{DaysOfYear: []int{-367}}),
 		"a position in nothing":       repeat("monthly", ReminderRecurrence{SetPositions: []int{1}}),
 		"a place with no name":        {Place: &Place{Latitude: ptr(1.0), Longitude: ptr(1.0)}},
@@ -315,6 +321,41 @@ func TestReminderPlansAreCheckedBeforeTheBridge(t *testing.T) {
 	var inv Invalid
 	if _, err := s.UpdateReminder(t.Context(), "r", ReminderPatch{ClearPlace: true, ReminderPlan: ReminderPlan{Place: office()}}); !errors.As(err, &inv) {
 		t.Errorf("a place set and cleared at once: err = %v", err)
+	}
+}
+
+// EventKit takes a rule that never falls on another day, and the reminder is then gone once it is done.
+func TestARepeatThatNeverComesAgainIsRefused(t *testing.T) {
+	rule := func(frequency string, interval int, r ReminderRecurrence) *ReminderRecurrence {
+		r.Frequency, r.Interval = frequency, interval
+		return &r
+	}
+	for name, c := range map[string]struct {
+		due  When
+		rec  *ReminderRecurrence
+		want bool
+	}{
+		"the last working day":                {"2026-01-30", rule("monthly", 1, ReminderRecurrence{Weekdays: []string{"mon", "tue", "wed", "thu", "fri"}, SetPositions: []int{-1}}), true},
+		"the 31st, in months that have one":   {"2026-01-31", rule("monthly", 1, ReminderRecurrence{MonthDays: []int{31}}), true},
+		"the 31st of every april":             {"2026-04-30", rule("monthly", 12, ReminderRecurrence{MonthDays: []int{31}}), false},
+		"friday the 13th":                     {"2026-02-13T09:00:00", rule("monthly", 1, ReminderRecurrence{Weekdays: []string{"fri"}, MonthDays: []int{13}}), true},
+		"the first monday, but on the 20th":   {"2026-03-02", rule("monthly", 1, ReminderRecurrence{Weekdays: []string{"first monday"}, MonthDays: []int{20}}), false},
+		"the 40th working day of a month":     {"2026-03-02", rule("monthly", 1, ReminderRecurrence{Weekdays: []string{"mon", "tue"}, SetPositions: []int{40}}), false},
+		"the third of two days of a week":     {"2026-03-02", rule("weekly", 2, ReminderRecurrence{Weekdays: []string{"mon", "tue"}, SetPositions: []int{3}}), false},
+		"29 february":                         {"2028-02-29", rule("yearly", 1, ReminderRecurrence{}), true},
+		"29 february every 3 years":           {"2028-02-29", rule("yearly", 3, ReminderRecurrence{}), true},
+		"the 31st of january in february":     {"2026-01-31", rule("yearly", 1, ReminderRecurrence{Months: []int{2}}), false},
+		"once in 999 years":                   {"2026-03-02", rule("yearly", 999, ReminderRecurrence{}), false},
+		"the last friday of march and of may": {"2026-03-27", rule("yearly", 1, ReminderRecurrence{Weekdays: []string{"last friday"}, Months: []int{3, 5}}), true},
+		"the last day of a year":              {"2026-12-31", rule("yearly", 1, ReminderRecurrence{DaysOfYear: []int{-1}}), true},
+		"every 3 days":                        {"2026-03-02", rule("daily", 3, ReminderRecurrence{}), true},
+		"every other week":                    {"2026-03-02", rule("weekly", 2, ReminderRecurrence{}), true},
+	} {
+		_, err := newDraft(false).CreateReminder(t.Context(), ReminderInput{Title: "x", ReminderPlan: ReminderPlan{Due: c.due, Recurrence: c.rec}})
+		var inv Invalid
+		if c.want && err != nil || !c.want && !errors.As(err, &inv) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }
 

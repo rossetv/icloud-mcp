@@ -117,7 +117,7 @@ func TestEveryOptionOfAReminderReachesTheStore(t *testing.T) {
 	f := &fakeReminders{returned: eventkit.Reminder{ID: "r1"}}
 	args := map[string]any{"due": "2026-03-02T18:00:00", "timeZone": "Europe/Dublin", "start": "2026-03-01T09:00:00",
 		"recurrence": map[string]any{"frequency": "monthly", "interval": 2, "until": "2026-12-31", "weekdays": []string{"last friday"},
-			"monthDays": []int{-1}, "months": []int{3}, "weeksOfYear": []int{4}, "daysOfYear": []int{5}, "setPositions": []int{-2}},
+			"monthDays": []int{-1}, "months": []int{3}, "daysOfYear": []int{5}, "setPositions": []int{-2}},
 		"alarms": []int{30, 0}, "alarmsAt": []string{"2026-03-01T08:00:00+00:00"},
 		"place": map[string]any{"title": "Office", "latitude": 53.5, "longitude": -6.5, "radius": 150, "when": "leaving"}}
 	check := func(tool string, p eventkit.ReminderPlan) {
@@ -128,7 +128,7 @@ func TestEveryOptionOfAReminderReachesTheStore(t *testing.T) {
 			t.Errorf("%s: plan %+v", tool, p)
 		}
 		if rec == nil || rec.Interval != 2 || rec.Weekdays[0] != "last friday" || rec.MonthDays[0] != -1 || rec.Months[0] != 3 ||
-			rec.WeeksOfYear[0] != 4 || rec.DaysOfYear[0] != 5 || rec.SetPositions[0] != -2 {
+			rec.DaysOfYear[0] != 5 || rec.SetPositions[0] != -2 {
 			t.Fatalf("%s: recurrence %+v", tool, rec)
 		}
 		if got := rec.Until.UTC().Format(time.RFC3339); got != "2026-12-31T23:59:59Z" {

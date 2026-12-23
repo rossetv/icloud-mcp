@@ -555,6 +555,70 @@ static void applyPlace(EKReminder *r, NSDictionary *a) {
 	[r addAlarm:x];
 }
 
+static int daysIn(int year, int month) {
+	BOOL leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+	return month == 2 ? 28 + leap : 30 + (month + month / 8) % 2;
+}
+
+// has reports whether numbers holds n of total, counted from the start or from the end.
+static BOOL has(NSArray<NSNumber *> *numbers, int n, int total) { return [numbers containsObject:@(n)] || [numbers containsObject:@(n - total - 1)]; }
+
+static BOOL anyPast(const int *hits, int count, NSArray *positions, int due) {
+	for (int i = 0; i < count; i++)
+		if (hits[i] > due && (!positions.count || has(positions, i + 1, count))) return YES;
+	return NO;
+}
+
+// comesAgain works out whether a repeat falls on a day after the due date. EventKit takes
+// one that never does, and the reminder is then gone once it is done. Reminders works out
+// dates up to 2050. A day is counted from 1 January of the due year.
+static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
+	EKRecurrenceFrequency every = rule.frequency;
+	NSArray *days = rule.daysOfTheWeek, *monthDays = rule.daysOfTheMonth, *months = rule.monthsOfTheYear, *yearDays = rule.daysOfTheYear;
+	int dueDay = (int)due.day - 1, hits[366], count = 0;
+	for (int m = 1; m < due.month; m++) dueDay += daysIn((int)due.year, m);
+	NSDateComponents *noon = clockOf(due);
+	noon.hour = 12;
+	NSCalendar *cal = gregorian(nil);
+	int dueWeekday = (int)[cal component:NSCalendarUnitWeekday fromDate:[cal dateFromComponents:noon]] - 1; // 0 is Sunday
+	int monday = dueDay - (dueWeekday + 6) % 7, day = 0;
+	long period = -1;
+	for (int y = (int)due.year; y <= 2050; y++) {
+		int inYear = 337 + daysIn(y, 2), yearDay = 0;
+		for (int m = 1; m <= 12; m++) {
+			int inMonth = daysIn(y, m);
+			for (int d = 1; d <= inMonth; d++, day++) {
+				yearDay++;
+				int weekday = ((dueWeekday + day - dueDay) % 7 + 7) % 7;
+				long now = every == EKRecurrenceFrequencyDaily ? day - dueDay
+					: every == EKRecurrenceFrequencyWeekly ? (day < monday ? -1 : (day - monday) / 7)
+					: every == EKRecurrenceFrequencyMonthly ? (y - due.year) * 12 + m - due.month : y - due.year;
+				if (now < 0 || now % rule.interval) continue;
+				if (now != period) {
+					if (anyPast(hits, count, rule.setPositions, dueDay)) return YES;
+					period = now;
+					count = 0;
+				}
+				if (months.count && ![months containsObject:@(m)]) continue;
+				if (monthDays.count && !has(monthDays, d, inMonth)) continue;
+				if (yearDays.count && !has(yearDays, yearDay, inYear)) continue;
+				if (days.count) {
+					BOOL on = NO;
+					for (EKRecurrenceDayOfWeek *w in days)
+						on |= w.dayOfTheWeek == weekday + 1 && (!w.weekNumber || w.weekNumber == (d - 1) / 7 + 1 || w.weekNumber == -((inMonth - d) / 7 + 1));
+					if (!on) continue;
+				} else if (every == EKRecurrenceFrequencyWeekly ? weekday != dueWeekday
+					: every != EKRecurrenceFrequencyDaily && !monthDays.count && !yearDays.count &&
+						(d != due.day || (every == EKRecurrenceFrequencyYearly && !months.count && m != due.month))) {
+					continue;
+				}
+				hits[count++] = day;
+			}
+		}
+	}
+	return anyPast(hits, count, rule.setPositions, dueDay);
+}
+
 static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 	NSDictionary *rec = [a[@"recurrence"] isKindOfClass:NSDictionary.class] ? a[@"recurrence"] : nil;
 	if (rec || [a[@"clearRecurrence"] boolValue]) {
@@ -566,6 +630,7 @@ static void applyRecurrence(EKReminder *r, NSDictionary *a) {
 	}
 	if ((rec || str(a[@"due"])) && r.recurrenceRules.count && !r.dueDateComponents)
 		fail(@"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence");
+	if (rec && !comesAgain(r.recurrenceRules.firstObject, r.dueDateComponents)) fail(@"this repeat never comes again after the due date: change one of them");
 }
 
 // applyReminder changes what a holds and nothing else: a reminder may carry more than these tools can make.

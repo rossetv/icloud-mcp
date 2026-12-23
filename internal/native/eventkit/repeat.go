@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// ReminderRecurrence repeats a reminder by everything EventKit offers. Weekdays
-// are words such as "monday" or, by month or year, "last friday"; the numbers
-// count from the end when negative.
+// ReminderRecurrence repeats a reminder. Weekdays are words such as "monday" or,
+// by month or year, "last friday"; the numbers count from the end when negative.
+// WeeksOfYear is only read: a reminder with it never comes again.
 type ReminderRecurrence struct {
 	Recurrence
 	Weekdays     []string `json:"weekdays,omitempty"`
@@ -95,8 +95,7 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &wireRecurrence{Recurrence: *base, MonthDays: r.MonthDays, Months: r.Months, WeeksOfYear: r.WeeksOfYear,
-		DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
+	out := &wireRecurrence{Recurrence: *base, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
 	every := base.Frequency
 	for _, s := range r.Weekdays {
 		d, ok := parseWeekday(s)
@@ -106,8 +105,8 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 			return nil, Invalid(`weekdays must be days like "monday" or, by month or year, "last friday" or "second tuesday"`)
 		case every == "weekly" && week != 0:
 			return nil, Invalid(`a weekday with a position, like "last friday", needs monthly or yearly`)
-		case every == "monthly" && week > 5, week > 53:
-			return nil, Invalid("a month has at most 5 of a weekday, a year 53")
+		case week > 5:
+			return nil, Invalid("a month has at most 5 of a weekday")
 		}
 		out.Days = append(out.Days, d)
 	}
@@ -116,17 +115,21 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 		return nil, Invalid("weekdays do not go with daily: for chosen days of the week use weekly")
 	case every != "monthly" && len(r.MonthDays) > 0:
 		return nil, Invalid("monthDays goes with monthly only; a yearly repeat falls on the date it is due")
-	case every != "yearly" && len(r.Months)+len(r.WeeksOfYear)+len(r.DaysOfYear) > 0:
-		return nil, Invalid("months, weeksOfYear and daysOfYear go with yearly only")
+	case len(r.WeeksOfYear) > 0:
+		return nil, Invalid("Reminders never brings back a repeat by the week of the year: use months with weekdays, or daysOfYear")
+	case every != "yearly" && len(r.Months)+len(r.DaysOfYear) > 0:
+		return nil, Invalid("months and daysOfYear go with yearly only")
+	case every == "yearly" && len(r.Weekdays) > 0 && len(r.Months) == 0:
+		return nil, Invalid(`yearly weekdays need months, like "last friday" with months [3]`)
+	case len(r.DaysOfYear) > 0 && len(r.Weekdays)+len(r.Months) > 0:
+		return nil, Invalid("daysOfYear does not go with weekdays or months")
 	case !within(r.MonthDays, 31, true):
 		return nil, Invalid("monthDays must be 1 to 31, or -1 to -31 from the end")
 	case !within(r.Months, 12, false):
 		return nil, Invalid("months must be 1 to 12")
-	case !within(r.WeeksOfYear, 53, true):
-		return nil, Invalid("weeksOfYear must be 1 to 53, or -1 to -53 from the end")
 	case !within(r.DaysOfYear, 366, true), !within(r.SetPositions, 366, true):
 		return nil, Invalid("daysOfYear and setPositions must be 1 to 366, or -1 to -366 from the end")
-	case len(r.SetPositions) > 0 && len(r.Weekdays)+len(r.MonthDays)+len(r.Months)+len(r.WeeksOfYear)+len(r.DaysOfYear) == 0:
+	case len(r.SetPositions) > 0 && len(r.Weekdays)+len(r.MonthDays)+len(r.Months)+len(r.DaysOfYear) == 0:
 		return nil, Invalid("setPositions picks from the other days given, so it needs some, like weekdays")
 	}
 	return out, nil

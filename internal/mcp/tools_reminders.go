@@ -59,10 +59,9 @@ type reminderPlanIn struct {
 type reminderRecurrenceIn struct {
 	recurrenceIn
 	Until        string   `json:"until,omitempty" jsonschema:"the last day it repeats, like 2026-12-31, or a moment, RFC 3339 with a time zone; not with count"`
-	Weekdays     []string `json:"weekdays,omitempty" jsonschema:"weekly: the days, like [\"mon\",\"thursday\"]. Monthly or yearly: also which one, like \"last friday\", \"second tuesday\" or \"-2 monday\""`
-	MonthDays    []int    `json:"monthDays,omitempty" jsonschema:"monthly: days of the month, 1 to 31; -1 is the last day"`
-	Months       []int    `json:"months,omitempty" jsonschema:"yearly: months, 1 to 12"`
-	WeeksOfYear  []int    `json:"weeksOfYear,omitempty" jsonschema:"yearly: weeks, 1 to 53, or -1 for the last"`
+	Weekdays     []string `json:"weekdays,omitempty" jsonschema:"weekly: the days, like [\"mon\",\"thursday\"]. Monthly, or yearly with months: also which one, like \"last friday\", \"second tuesday\" or \"-2 monday\""`
+	MonthDays    []int    `json:"monthDays,omitempty" jsonschema:"monthly: days of the month, 1 to 31; 29 to 31 skip the months without them, -1 is the last day"`
+	Months       []int    `json:"months,omitempty" jsonschema:"yearly: months, 1 to 12, for the date or the weekdays"`
 	DaysOfYear   []int    `json:"daysOfYear,omitempty" jsonschema:"yearly: days, 1 to 366, or -1 for the last"`
 	SetPositions []int    `json:"setPositions,omitempty" jsonschema:"keep only these of the days the other fields give in each period: monthly with weekdays mon to fri and [-1] is the last working day"`
 }
@@ -352,7 +351,7 @@ func (r *reminderRecurrenceIn) rule(zone string) (*eventkit.ReminderRecurrence, 
 		return nil, nil
 	}
 	rec := eventkit.ReminderRecurrence{Recurrence: eventkit.Recurrence{Frequency: r.Frequency, Interval: r.Interval, Count: r.Count},
-		Weekdays: r.Weekdays, MonthDays: r.MonthDays, Months: r.Months, WeeksOfYear: r.WeeksOfYear, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
+		Weekdays: r.Weekdays, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
 	if r.Until == "" {
 		return &rec, nil
 	}
