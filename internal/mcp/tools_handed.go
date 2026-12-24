@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/added"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
@@ -42,8 +43,9 @@ type HandedMessages interface {
 	ChatByGUID(ctx context.Context, guid string) (messages.ChatInfo, error)
 }
 
-// NameOf gives the name the owner's contacts have for a number or address, or "".
-type NameOf func(ctx context.Context, handle string) (string, error)
+// NameOf gives the name the owner's contacts have for a number or address, or "",
+// and the number or address as they hold it.
+type NameOf func(ctx context.Context, handle string) (name string, as []string, err error)
 
 type handedTools struct {
 	store    *waiting.Store
@@ -52,13 +54,15 @@ type handedTools struct {
 	chats    HandedMessages
 	messages MessageSender
 	nameOf   NameOf
+	book     *added.Book
 	now      func() time.Time
 }
 
 // HandedTools adds the tools that send files waiting in store. link is what a
-// link to this app's own /drop starts with. With no store there are none.
-func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMessages, sender MessageSender, nameOf NameOf) Register {
-	h := &handedTools{store: store, link: link, mail: &mailTools{app: mail}, chats: chats, messages: sender, nameOf: nameOf}
+// link to this app's own /drop starts with, and book what Claude itself put into
+// the contacts. With no store there are none.
+func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMessages, sender MessageSender, nameOf NameOf, book *added.Book) Register {
+	h := &handedTools{store: store, link: link, mail: &mailTools{app: mail}, chats: chats, messages: sender, nameOf: nameOf, book: book}
 	return func(ts *Toolset) {
 		if store == nil {
 			return
@@ -255,17 +259,31 @@ func ago(n int, unit string) string {
 	return fmt.Sprintf("%d %s ago", n, unit)
 }
 
+// contact gives the name the owner's contacts have for handle, or "", and when
+// Claude put it there under that name, or zero.
+func (h *handedTools) contact(ctx context.Context, handle string) (name string, byClaude time.Time, err error) {
+	name, as, err := h.nameOf(ctx, handle)
+	if err == nil && name != "" {
+		byClaude, err = h.book.Since(as...)
+	}
+	return name, byClaude, err
+}
+
 // person is a number or address as a question shows it, with the name the
 // owner's contacts have for it. No other name is ever shown.
 func (h *handedTools) person(ctx context.Context, handle string) string {
-	name, err := h.nameOf(ctx, handle)
+	name, byClaude, err := h.contact(ctx, handle)
 	switch {
 	case err != nil:
 		return bare(handle) + " (your contacts could not be checked)"
 	case name == "":
 		return bare(handle) + " (not in your contacts)"
 	}
-	return shown(name) + ", " + bare(handle)
+	words := shown(name) + ", " + bare(handle)
+	if !byClaude.IsZero() {
+		words += " (added to your contacts by Claude on " + byClaude.Local().Format("2 January 2006") + ")"
+	}
+	return words
 }
 
 // seen refuses text holding characters a question would leave out, which the
@@ -556,15 +574,16 @@ func (o handedMessageOut) Audit() audit.Entry {
 	return e
 }
 
-// known says how many of a group's others are not in the contacts.
+// known says how many of a group's others are not in the contacts. One that
+// Claude put there is not.
 func (h *handedTools) known(ctx context.Context, handles []string) string {
 	unknown := 0
 	for _, handle := range handles {
-		name, err := h.nameOf(ctx, handle)
+		name, byClaude, err := h.contact(ctx, handle)
 		if err != nil {
 			return " (your contacts could not be checked)"
 		}
-		if name == "" {
+		if name == "" || !byClaude.IsZero() {
 			unknown++
 		}
 	}

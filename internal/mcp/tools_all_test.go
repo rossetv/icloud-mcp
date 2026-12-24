@@ -22,9 +22,9 @@ func allTools(t *testing.T) []Register {
 		NoteTools(&fakeNotes{}),
 		CalendarTools(&fakeCalendar{}, noPlaces, EventFiles{}),
 		ReminderTools(&fakeReminders{}, noPlaces),
-		ContactTools(&fakeContacts{}),
+		ContactTools(&fakeContacts{}, testBook(t)),
 		DriveTools(&fakeDrive{}, testCopies()),
-		HandedTools(testWaiting(t), testOwnLink, &fakeMailApp{}, &fakeChats{}, &fakeSender{}, noName),
+		HandedTools(testWaiting(t), testOwnLink, &fakeMailApp{}, &fakeChats{}, &fakeSender{}, noName, testBook(t)),
 	}
 }
 

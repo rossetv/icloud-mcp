@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/access"
+	"github.com/rossetv/icloud-mcp/internal/added"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/drive"
@@ -88,10 +89,12 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	}
 	defer func() { _ = auditLog.Close() }()
 
-	markers, err := marker.Open(filepath.Join(dataHome, "Library", "Application Support", "icloud-mcp", "markers"))
+	data := filepath.Join(dataHome, "Library", "Application Support", "icloud-mcp")
+	markers, err := marker.Open(filepath.Join(data, "markers"))
 	if err != nil {
 		return fmt.Errorf("markers: %w", err)
 	}
+	contactsByClaude := added.Open(filepath.Join(data, "contacts-by-claude.json"))
 
 	mailScript, err := mailapp.Compile()
 	if err != nil {
@@ -155,11 +158,11 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			mcp.MailTools(mailStore, mailer, markers, stageDir, copies),
 			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Stage: stage}),
 			mcp.ReminderTools(events, places.Find),
-			mcp.ContactTools(mcp.NativeContacts{}),
+			mcp.ContactTools(mcp.NativeContacts{}, contactsByClaude),
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore, copies),
 			mcp.MessageTools(messageStore, sender, markers, stage, copies),
-			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.NameFor),
+			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.NameFor, contactsByClaude),
 		},
 	})
 	if err != nil {

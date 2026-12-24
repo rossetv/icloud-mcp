@@ -190,9 +190,9 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 			r.sender.err = err
 			return MessageTools(r.store, r.sender, r.markers, r.stage.stage, nil)
 		}, "messages_send_text", map[string]any{"to": "+15555550123", "text": "hi"}, true},
-		"contacts read": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+		"contacts read": {func(t *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}, testBook(t)) },
 			"contact_read", map[string]any{"id": "c1"}, false},
-		"contacts write": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+		"contacts write": {func(t *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}, testBook(t)) },
 			"contact_delete", map[string]any{"id": "c1"}, true},
 		"calendar read": {func(_ *testing.T, err error) Register {
 			return CalendarTools(&fakeCalendar{err: err}, noPlaces, EventFiles{})

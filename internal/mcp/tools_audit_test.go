@@ -63,8 +63,8 @@ func TestAFailedChangeRecordsWhatItWasAimedAt(t *testing.T) {
 		{"reminder_update", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1", "title": "x"}, "rm1"},
 		{"reminder_complete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},
 		{"reminder_delete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},
-		{"contact_update", ContactTools(&fakeContacts{err: boom}), map[string]any{"id": "ct1", "nickname": "x"}, "ct1"},
-		{"contact_delete", ContactTools(&fakeContacts{err: boom}), map[string]any{"id": "ct1"}, "ct1"},
+		{"contact_update", ContactTools(&fakeContacts{err: boom}, testBook(t)), map[string]any{"id": "ct1", "nickname": "x"}, "ct1"},
+		{"contact_delete", ContactTools(&fakeContacts{err: boom}, testBook(t)), map[string]any{"id": "ct1"}, "ct1"},
 		{"drive_create_folder", DriveTools(&fakeDrive{err: boom}, nil), map[string]any{"path": "Docs/New"}, "Docs/New"},
 	}
 	for _, c := range cases {

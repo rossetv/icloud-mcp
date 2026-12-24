@@ -2,6 +2,7 @@ package contacts
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -39,16 +40,29 @@ func TestNameForMatchesOnlyTheExactNumberOrAddress(t *testing.T) {
 		"Ann National":       "",
 		"":                   "",
 	} {
-		got, err := NameFor(context.Background(), handle)
+		got, _, err := NameFor(context.Background(), handle)
 		if err != nil || got != want {
 			t.Errorf("NameFor(%q) = %q, %v; want %q", handle, got, err, want)
 		}
 	}
 }
 
+func TestNameForGivesEveryFormTheHolderHas(t *testing.T) {
+	book(t, "ie")
+	for handle, want := range map[string][]string{
+		"+353870000003":      {"+353 (0)87 000-0003", "087 000 0003"},
+		"ann@example.com":    {"Ann@Example.com"},
+		"shared@example.com": nil,
+	} {
+		if _, as, err := NameFor(context.Background(), handle); err != nil || !slices.Equal(as, want) {
+			t.Errorf("NameFor(%q) as %q, %v; want %q", handle, as, err, want)
+		}
+	}
+}
+
 func TestNameForLeavesNationalNumbersUnmatchedWhenTheCountryIsUnknown(t *testing.T) {
 	book(t, "")
-	if got, err := NameFor(context.Background(), "+353870000001"); err != nil || got != "" {
+	if got, _, err := NameFor(context.Background(), "+353870000001"); err != nil || got != "" {
 		t.Fatalf("%q %v", got, err)
 	}
 }

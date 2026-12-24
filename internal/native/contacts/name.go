@@ -7,8 +7,9 @@ import (
 
 // NameFor returns the name the person's address book gives the holder of handle,
 // an exact phone number or email address. It is empty when no contact has it, and
-// when more than one does.
-func NameFor(ctx context.Context, handle string) (string, error) {
+// when more than one does. as is the number or address as that contact holds it,
+// more than once if it holds it in more than one form.
+func NameFor(ctx context.Context, handle string) (name string, as []string, err error) {
 	handle = strings.TrimSpace(handle)
 	var r struct {
 		Region string `json:"region"`
@@ -19,31 +20,34 @@ func NameFor(ctx context.Context, handle string) (string, error) {
 		} `json:"people"`
 	}
 	if err := call(ctx, "all", map[string]any{}, &r); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	region := strings.ToUpper(r.Region)
 	isEmail := validEmail(handle)
 	number := international(handle, region)
 	if !isEmail && number == "" {
-		return "", nil
+		return "", nil, nil
 	}
-	name, holders := "", 0
+	holders := 0
 	for _, p := range r.People {
 		values, same := p.Phones, func(v string) bool { return international(v, region) == number }
 		if isEmail {
 			values, same = p.Emails, func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), handle) }
 		}
+		var held []string
 		for _, v := range values {
 			if same(v) {
-				name, holders = p.Name, holders+1
-				break
+				held = append(held, v)
 			}
+		}
+		if held != nil {
+			name, as, holders = p.Name, held, holders+1
 		}
 	}
 	if holders != 1 {
-		return "", nil
+		return "", nil, nil
 	}
-	return name, nil
+	return name, as, nil
 }
 
 // Calling codes of the regions whose national numbers are a 0 and then the number.

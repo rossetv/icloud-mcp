@@ -48,6 +48,10 @@ recipient's number or address, with a name only from your contacts; for a group,
 are not in your contacts, and for one with no name, who; the way it goes; the message; and for email the sender and
 subject.
 
+A name Claude put into your contacts itself, or changed there, comes with "added to your contacts by Claude" and the
+date, and in a group that person counts as not in your contacts. So check the number or address, not the name. If the app
+cannot keep its note of these, it refuses to write a contact with a number or address, and says so.
+
 A yes counts once, for exactly what was shown, within 5 minutes and no later than 2 minutes before the file's time is
 up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
 show the question, or a run with nobody there, gets a refusal and nothing is sent.

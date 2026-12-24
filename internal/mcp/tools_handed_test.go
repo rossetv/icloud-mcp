@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/rossetv/icloud-mcp/internal/added"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
@@ -35,7 +36,7 @@ func testWaiting(t *testing.T) *waiting.Store {
 	return s
 }
 
-func noName(context.Context, string) (string, error) { return "", nil }
+func noName(context.Context, string) (string, []string, error) { return "", nil, nil }
 
 type fakeChats struct {
 	*fakeMessages
@@ -77,6 +78,8 @@ type handedRig struct {
 	sender *handedSender
 	audit  *fakeAudit
 	names  map[string]string
+	people *fakeContacts
+	path   string // of the note of what Claude put into the contacts
 	nameEr error
 	later  time.Duration // how far the server's clock is ahead
 	h      http.Handler
@@ -84,14 +87,22 @@ type handedRig struct {
 
 func newHandedRig(t *testing.T) *handedRig {
 	t.Helper()
-	r := &handedRig{store: testWaiting(t), sender: &handedSender{}, audit: &fakeAudit{}, names: map[string]string{},
+	r := &handedRig{store: testWaiting(t), sender: &handedSender{}, people: &fakeContacts{},
+		path: filepath.Join(t.TempDir(), "contacts.json"), audit: &fakeAudit{}, names: map[string]string{},
 		mail:  &fakeMailApp{accounts: []mailapp.Account{{Name: "iCloud", Addresses: []string{"me@example.com", "other@example.com"}}}},
 		chats: &fakeChats{fakeMessages: &fakeMessages{}, chats: map[string]messages.ChatInfo{}}}
-	d := testDeps(r.audit, HandedTools(r.store, testOwnLink, r.mail, r.chats, r.sender,
-		func(_ context.Context, h string) (string, error) { return r.names[h], r.nameEr }))
+	r.start(t)
+	return r
+}
+
+// start makes the server anew over the same files, as a restart does.
+func (r *handedRig) start(t *testing.T) {
+	t.Helper()
+	book := added.Open(r.path)
+	d := testDeps(r.audit, ContactTools(r.people, book), HandedTools(r.store, testOwnLink, r.mail, r.chats, r.sender,
+		func(_ context.Context, h string) (string, []string, error) { return r.names[h], []string{h}, r.nameEr }, book))
 	d.Now = func() time.Time { return time.Now().Add(r.later) }
 	r.h = newHandler(t, d)
-	return r
 }
 
 func (r *handedRig) call(t *testing.T, name string, args any, state, answer string) askResult {
@@ -389,6 +400,49 @@ func TestHandedQuestionNamesWhoAConversationReaches(t *testing.T) {
 	has(t, words, "+15555550123 (your contacts could not be checked)")
 	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;chat1"})
 	has(t, words, "to the group ‘Family’, 3 people (your contacts could not be checked),")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;chat2"})
+	has(t, words, "to a group with no name, 5 people (your contacts could not be checked): +15555550121,")
+}
+
+func TestHandedQuestionSaysWhoClaudeAddedToTheContactsItself(t *testing.T) {
+	const stranger, friend = "+15555550101", "+15555550102"
+	r := newHandedRig(t)
+	id := r.hand(t, "a.pdf", pdf, longAgo)
+	r.chats.chats = map[string]messages.ChatInfo{
+		"iMessage;+;named":   {Group: true, Name: "Family", Participants: []string{stranger, friend}},
+		"iMessage;+;unnamed": {Group: true, Participants: []string{stranger, friend}},
+	}
+	r.names[stranger], r.names[friend] = "Elena Marsh", "Sam Reed"
+	r.people.returned = contacts.Contact{ID: "c1", Name: "Elena Marsh"}
+	res := r.call(t, "contact_create", m{"givenName": "Elena", "familyName": "Marsh",
+		"phones": []m{{"value": "+1 (555) 555-0101"}}, "emails": []m{{"value": "Elena@example.com"}}}, "", "")
+	if res.IsError {
+		t.Fatal(res.text())
+	}
+	day := time.Now().Format("2 January 2006")
+	r.start(t)
+
+	words, _ := r.ask(t, handedMessagesTool, m{"file_id": id, "to": stranger})
+	has(t, words, "to ‘Elena Marsh’, "+stranger+" (added to your contacts by Claude on "+day+"), the file")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "to": friend})
+	has(t, words, "to ‘Sam Reed’, "+friend+", the file")
+	for _, chat := range []string{"iMessage;+;named", "iMessage;+;unnamed"} {
+		words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": chat})
+		has(t, words, "3 people, 1 of them not in your contacts")
+	}
+	r.names["elena@example.com"] = "Elena Marsh"
+	words, _ = r.ask(t, handedMailTool, m{"file_ids": []string{id}, "to": []string{"elena@example.com"}})
+	has(t, words, "elena@example.com (added to your contacts by Claude on "+day+")")
+
+	// With the note unreadable no contact is taken for the person's own.
+	if err := os.WriteFile(r.path, []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.start(t)
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "to": stranger})
+	has(t, words, "to "+stranger+" (your contacts could not be checked), the file")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;named"})
+	has(t, words, "3 people (your contacts could not be checked)")
 }
 
 func TestHandedSayWhatToDoAfterAFailedSend(t *testing.T) {
