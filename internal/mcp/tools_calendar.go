@@ -19,7 +19,7 @@ type CalendarStore interface {
 	Event(ctx context.Context, id string, occurrence *time.Time) (eventkit.Event, error)
 	CreateEvent(ctx context.Context, in eventkit.EventInput) (eventkit.Event, error)
 	UpdateEvent(ctx context.Context, id string, occurrence *time.Time, p eventkit.EventPatch, span eventkit.Span) (eventkit.Event, error)
-	AddFiles(ctx context.Context, id string, occurrence *time.Time, span eventkit.Span, paths []string, guests int) (eventkit.Event, error)
+	AddFiles(ctx context.Context, id string, occurrence *time.Time, span eventkit.Span, paths []string, told eventkit.Guests) (eventkit.Event, error)
 	RemoveFile(ctx context.Context, id string, occurrence *time.Time, span eventkit.Span, attachmentID string) (eventkit.Event, error)
 	AddAttendees(ctx context.Context, id string, occurrence *time.Time, people []eventkit.Invitee, span eventkit.Span) (eventkit.Event, int, error)
 	DeleteEvent(ctx context.Context, id string, occurrence *time.Time, span eventkit.Span) (eventkit.Event, error)

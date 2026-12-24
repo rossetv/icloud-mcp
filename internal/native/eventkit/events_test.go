@@ -18,6 +18,15 @@ type draft struct {
 	*Store
 	full, foreign, guest, old bool
 	zone                      string // the Mac's, when it matters
+
+	// For a repeat, the other occurrences that the store would list, and whether those are all there can be.
+	others []other
+	sure   bool
+}
+
+type other struct {
+	Start string `json:"start"`
+	Guest string `json:"guest,omitempty"`
 }
 
 // TestMain removes the copies EventKit made of the files that were attached. It never does so itself.
@@ -46,8 +55,11 @@ func newEvent(d draft) draft {
 					r.Args[key] = true
 				}
 			}
-		} else if len(steps) > 0 && d.old {
-			r.Args["old"] = true
+		} else {
+			r.Args["others"], r.Args["sure"] = d.others, d.sure
+			if d.old {
+				r.Args["old"] = true
+			}
 		}
 		next := append(steps[:len(steps):len(steps)], r.Args)
 		body, _ := json.Marshal(request{Op: "draftEvent", Args: map[string]any{"steps": next, "full": d.full, "zone": d.zone}})
@@ -403,7 +415,7 @@ func TestACountOfTheFilesTellsWhatWasLost(t *testing.T) {
 		"all kept":                      {`"x.txt"`, `{"name":"x.txt"},{"name":"x.txt"}`, ""},
 	} {
 		_, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","had":[` + c.had + `],"attachments":[` + c.have + `]}}`})
-		e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x.txt"}, 0)
+		e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x.txt"}, Guests{})
 		if err != nil || strings.Contains(e.Also, "NOT kept") != (c.lost != "") || !strings.Contains(e.Also, c.lost) {
 			t.Errorf("%s: also %q, %v", name, e.Also, err)
 		}
@@ -425,7 +437,7 @@ func TestFilesKeepTheirNamesOnAnEvent(t *testing.T) {
 	}
 	d := newEvent(draft{full: true})
 	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
-	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, paths, 0)
+	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, paths, Guests{})
 	if err != nil || len(e.Attachments) != 4 || strings.Contains(e.Also, "NOT kept") {
 		t.Fatalf("%+v, also %q, %v", e.Attachments, e.Also, err)
 	}
@@ -466,7 +478,7 @@ func TestFilesAreRefusedBeforeAnythingIsAttached(t *testing.T) {
 	} {
 		d := newEvent(c.d)
 		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
-		_, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, c.files, 0)
+		_, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, c.files, Guests{})
 		if inv := Invalid(""); !errors.As(err, &inv) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
@@ -475,7 +487,7 @@ func TestFilesAreRefusedBeforeAnythingIsAttached(t *testing.T) {
 
 func TestAFileThatWasNotKeptIsNamedAndGuestsAreCounted(t *testing.T) {
 	f, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","had":[],"attachments":[{"id":"a","name":"Cafe\u0301.txt"},{"id":"b","name":"x.txt"}]}}`})
-	e, err := s.AddFiles(t.Context(), "e", nil, "all", []string{"/s/Caf\u00e9.txt", "/s/x.txt", "/s/y.txt"}, 2)
+	e, err := s.AddFiles(t.Context(), "e", nil, "all", []string{"/s/Caf\u00e9.txt", "/s/x.txt", "/s/y.txt"}, Guests{Known: 2})
 	if err != nil || !strings.Contains(e.Also, `NOT kept`) || !strings.Contains(e.Also, `"y.txt"`) || strings.Contains(e.Also, "x.txt") || strings.Contains(e.Also, "Caf") {
 		t.Errorf("also %q, %v", e.Also, err)
 	}
@@ -485,9 +497,9 @@ func TestAFileThatWasNotKeptIsNamedAndGuestsAreCounted(t *testing.T) {
 	if e, err = s.RemoveFile(t.Context(), "e", nil, "", "a"); err != nil || !strings.Contains(e.Also, "STILL there") {
 		t.Errorf("also %q, %v", e.Also, err)
 	}
-	f.replies["attachments"] = `{"error":"guests 3"}`
+	f.replies["attachments"] = `{"error":"guests 3 unsure"}`
 	var g Guests
-	if _, err = s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x"}, 0); !errors.As(err, &g) || g != 3 {
+	if _, err = s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x"}, Guests{}); !errors.As(err, &g) || g != (Guests{3, true}) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -499,7 +511,7 @@ func TestAnAttachmentGoesByItsID(t *testing.T) {
 	}
 	d := newEvent(draft{full: true})
 	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
-	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, 0)
+	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, Guests{})
 	if err != nil || len(e.Attachments) != 1 || e.Attachments[0].ID == "" {
 		t.Fatalf("%+v, %v", e.Attachments, err)
 	}
@@ -535,11 +547,11 @@ func TestGuestsAreNotSentAnythingWithoutAWord(t *testing.T) {
 	}
 	for _, told := range []int{0, 2} {
 		var g Guests
-		if _, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, told); !errors.As(err, &g) || g != 1 {
+		if _, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, Guests{Known: told}); !errors.As(err, &g) || g.Known != 1 || g.Unsure {
 			t.Errorf("told of %d guests: err = %v", told, err)
 		}
 	}
-	if e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, 1); err != nil || len(e.Attachments) != 1 || !strings.Contains(e.Also, "guests") {
+	if e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, Guests{Known: 1}); err != nil || len(e.Attachments) != 1 || !strings.Contains(e.Also, "guests") {
 		t.Errorf("attachments %+v, also %q, %v", e.Attachments, e.Also, err)
 	}
 }
@@ -623,5 +635,54 @@ func TestAMomentGivenToAFloatingEventIsToldOf(t *testing.T) {
 	}
 	if e := d.change(t, EventPatch{TimeZone: ptr("Europe/Dublin"), EventPlan: EventPlan{Start: "2026-07-03T11:00:00Z"}}, ThisEvent); e.Floating || e.Also != "" {
 		t.Errorf("with a zone: floating %v, also %q", e.Floating, e.Also)
+	}
+}
+
+func ticket(t *testing.T) []string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "ticket.pdf")
+	if err := os.WriteFile(p, []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{p}
+}
+
+// EventKit copies a file on a repeat to the occurrences changed by hand, which can have guests of their own.
+func TestGuestsOfOccurrencesChangedByHandAreCounted(t *testing.T) {
+	files := ticket(t)
+	pat, sam := "pat@example.org", "sam@example.com"
+	for name, c := range map[string]struct {
+		d    draft
+		want Guests
+	}{
+		"on two of them":              {draft{sure: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", sam}}}, Guests{Known: 2}},
+		"the same one twice":          {draft{sure: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", "PAT@example.org"}}}, Guests{Known: 1}},
+		"on the first one as well":    {draft{sure: true, guest: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", sam}}}, Guests{Known: 2}},
+		"none, but not all are known": {draft{others: []other{{"2026-03-03T18:00:00Z", ""}}}, Guests{Unsure: true}},
+		"one, and maybe more":         {draft{others: []other{{"2026-03-03T18:00:00Z", pat}}}, Guests{Known: 1, Unsure: true}},
+	} {
+		c.d.full = true
+		d := newEvent(c.d)
+		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+		for _, told := range []Guests{{}, {Known: c.want.Known}, {Known: c.want.Known + 1, Unsure: true}} {
+			if told == c.want {
+				continue
+			}
+			var g Guests
+			if _, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, told); !errors.As(err, &g) || g != c.want {
+				t.Errorf("%s, told %+v: err = %v", name, told, err)
+			}
+		}
+		if e := d.change(t, EventPatch{Title: ptr("Doctor")}, FutureEvents); !strings.Contains(e.Also, "guests") {
+			t.Errorf("%s: a new title: also %q", name, e.Also)
+		}
+		if e, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, c.want); err != nil || len(e.Attachments) != 1 {
+			t.Errorf("%s, told the truth: %v", name, err)
+		}
+	}
+	d := newEvent(draft{full: true, sure: true, others: []other{{"2026-03-03T18:00:00Z", ""}}})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	if e, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, Guests{}); err != nil || strings.Contains(e.Also, "guests") {
+		t.Errorf("a repeat known to have none: also %q, %v", e.Also, err)
 	}
 }

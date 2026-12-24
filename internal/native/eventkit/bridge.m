@@ -27,6 +27,8 @@ static const NSTimeInterval kFetchTimeout = 30;
 - (void)addAttachment:(id)attachment;
 - (void)removeAttachment:(id)attachment;
 - (BOOL)supportsAddingAttachments;
+- (NSSet *)detachedItems;    // the occurrences of a repeat that were changed by hand
+- (NSString *)recurrenceSet; // set when a repeat was split, so that a part of it is another event
 @end
 
 @protocol AttachmentExtras
@@ -892,10 +894,75 @@ static NSDateComponents *firstOf(EKEvent *e) {
 	return c;
 }
 
-static NSUInteger guestsOf(EKEvent *e) {
-	NSUInteger n = 0;
-	for (EKParticipant *p in e.attendees) n += !p.isCurrentUser;
-	return n;
+// Series is what a change can reach: an event alone, or all that the store lists of its repeat.
+@interface Series : NSObject
+@property(nonatomic) NSDate *first;             // when a repeat begins; nil for an event that does not repeat
+@property(nonatomic) NSArray<EKEvent *> *found; // in order of start
+@property(nonatomic) BOOL sure;                 // no occurrence changed by hand can be missing
+@end
+
+@implementation Series
+- (NSUInteger)guests {
+	NSMutableSet *who = [NSMutableSet new];
+	for (EKEvent *e in self.found)
+		for (EKParticipant *p in e.attendees)
+			if (!p.isCurrentUser) [who addObject:(partEmail(p).length ? partEmail(p) : p.name ?: @"").lowercaseString];
+	return who.count;
+}
+@end
+
+static BOOL repeats(EKEvent *e) { return e.hasRecurrenceRules || e.isDetached; }
+
+static NSArray *byStart(NSArray *events) {
+	return [events sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"startDate" ascending:YES]]];
+}
+
+static NSString *seriesID(EKEvent *e) { return [e.calendarItemExternalIdentifier componentsSeparatedByString:@"/RID="].firstObject; }
+
+static const NSTimeInterval kYear = 366 * 86400;
+
+// changedByHand adds what EventKit itself holds as changed by hand to found, and reports whether that could be read.
+static BOOL changedByHand(EKEvent *e, NSMutableSet *found) {
+	if (!takes(e, @selector(detachedItems), "@") || !takes(e, @selector(recurrenceSet), "@")) return NO;
+	@try {
+		for (id x in [(id<EventExtras>)e detachedItems])
+			if ([x isKindOfClass:EKEvent.class]) [found addObject:x];
+		return ![(id<EventExtras>)e recurrenceSet];
+	} @catch (NSException *ex) {
+		return NO;
+	}
+}
+
+// seriesOf lists a repeat from a year before it begins to a year after its end or, when it has no last
+// day, to four years from now: then a later occurrence changed by hand can be missing. EventKit looks
+// through at most four years at a time.
+static Series *seriesOf(EKEvent *e, NSDictionary *a) {
+	Series *s = [Series new];
+	s.found = @[e];
+	s.sure = YES;
+	if (!repeats(e)) return s;
+	EKEvent *master = [store() eventWithIdentifier:e.eventIdentifier] ?: e;
+	s.first = master.startDate;
+	if (spanOf(a) != EKSpanFutureEvents) return s;
+	NSDate *over = nil;
+	for (EKRecurrenceRule *rule in master.recurrenceRules) over = rule.recurrenceEnd.endDate;
+	BOOL ends = over && master.recurrenceRules.count == 1;
+	NSDate *from = [s.first dateByAddingTimeInterval:-kYear], *to = [ends ? over : [e.startDate laterDate:NSDate.date] dateByAddingTimeInterval:ends ? kYear : 4 * kYear];
+	NSMutableSet *found = [NSMutableSet setWithObject:e];
+	s.sure = changedByHand(master, found) && ends;
+	for (int part = 0; [from compare:to] == NSOrderedAscending; part++) {
+		if (part == 25) {
+			s.sure = NO;
+			break;
+		}
+		NSDate *next = [from dateByAddingTimeInterval:3 * kYear];
+		NSPredicate *p = [store() predicateForEventsWithStartDate:from endDate:[next earlierDate:to] calendars:e.calendar ? @[e.calendar] : nil];
+		for (EKEvent *x in [store() eventsMatchingPredicate:p])
+			if ([x.eventIdentifier isEqualToString:e.eventIdentifier] || (seriesID(e) && [seriesID(x) isEqualToString:seriesID(e)])) [found addObject:x];
+		from = next;
+	}
+	s.found = byStart(found.allObjects);
+	return s;
 }
 
 static NSString *statusName(EKEventStatus s) {
@@ -1189,9 +1256,10 @@ static void changeFiles(EKEvent *e, NSDictionary *a) {
 }
 
 // needGuests refuses to put a file before guests nobody was told about: the call has to say how many there are.
-static void needGuests(EKEvent *e, NSDictionary *a) {
-	NSUInteger guests = guestsOf(e);
-	if (a[@"files"] && guests != [a[@"guests"] unsignedIntegerValue]) fail([NSString stringWithFormat:@"guests %lu", (unsigned long)guests]);
+// EventKit copies a file on a repeat to every occurrence that was changed by hand, so their guests count too.
+static void needGuests(Series *s, NSDictionary *a) {
+	if (a[@"files"] && (s.guests != [a[@"guests"] unsignedIntegerValue] || !s.sure != [a[@"unsure"] boolValue]))
+		fail([NSString stringWithFormat:@"guests %lu%@", (unsigned long)s.guests, s.sure ? @"" : @" unsure"]);
 }
 
 // savedEvent reads an event back from the store, so that the answer says what was kept and not what was asked.
@@ -1217,13 +1285,14 @@ static void tellRest(NSDictionary *a, EKEvent *e, NSMutableArray *also) {
 }
 
 // tellGuests says when others learn of a change. What is only the owner's own, such as an alarm, does not count.
-static void tellGuests(NSDictionary *a, EKEvent *e, NSMutableArray *also) {
-	NSUInteger guests = guestsOf(e);
+static void tellGuests(NSDictionary *a, EKEvent *e, Series *s, NSMutableArray *also) {
 	NSMutableSet *changed = [NSMutableSet setWithArray:a.allKeys];
 	[changed minusSet:[NSSet setWithArray:@[@"id", @"occurrence", @"span", @"alarms", @"alarmsAt", @"availability", @"travelTime", @"privacy"]]];
-	if (!guests || !changed.count) return;
+	if ((!s.guests && s.sure) || !changed.count) return;
 	if (e.organizer && !e.organizer.isCurrentUser) [also addObject:@"someone else organises this event, so the change may stay in this calendar only"];
-	else [also addObject:[NSString stringWithFormat:@"the calendar's server may send its guests an update: %lu", (unsigned long)guests]];
+	else if (!s.guests) [also addObject:@"occurrences changed by hand can have guests of their own, and not all of those could be looked at: the calendar's server may send such guests an update"];
+	else [also addObject:[NSString stringWithFormat:@"the calendar's server may send its guests an update: %lu%@", (unsigned long)s.guests,
+		s.sure ? @"" : @", and perhaps more on occurrences changed by hand that could not be looked at"]];
 }
 
 static EKReminder *findReminder(NSString *rid) {
@@ -1336,25 +1405,48 @@ static void addForeignToEvent(EKEvent *e) {
 	for (EKAlarm *x in @[email, loud, place]) [e addAlarm:x];
 }
 
+static void addGuest(EKEvent *e, NSString *email) {
+	[e addAttendee:[NSClassFromString(@"EKAttendee") attendeeWithName:@"Sam Example" emailAddress:email]];
+}
+
+// draftSeries stands for seriesOf, with the other occurrences that a test names.
+static Series *draftSeries(EKEvent *e, NSDictionary *a) {
+	NSMutableArray *found = [NSMutableArray arrayWithObject:e];
+	Series *s = [Series new];
+	s.sure = !repeats(e) || [a[@"sure"] boolValue];
+	s.first = repeats(e) ? e.startDate : nil;
+	for (NSDictionary *o in numbers(a[@"others"])) {
+		EKEvent *x = [EKEvent eventWithEventStore:store()];
+		x.startDate = parseTime(o[@"start"]);
+		if (str(o[@"guest"])) addGuest(x, o[@"guest"]);
+		[found addObject:x];
+	}
+	s.found = byStart(found);
+	return s;
+}
+
 static NSArray *draftSteps(NSDictionary *a) {
 	DraftEvent *e = (DraftEvent *)[DraftEvent eventWithEventStore:store()];
 	e.full = [a[@"full"] boolValue];
 	NSMutableArray *out = [NSMutableArray new];
-	for (NSDictionary *step in a[@"steps"]) {
-		e.old = [step[@"old"] boolValue];
-		if (step[@"guest"]) [e addAttendee:[NSClassFromString(@"EKAttendee") attendeeWithName:@"Sam Example" emailAddress:@"sam@example.com"]];
+	for (NSDictionary *full in a[@"steps"]) {
+		NSMutableDictionary *step = [full mutableCopy]; // without what is only for the test
+		[step removeObjectsForKeys:@[@"old", @"guest", @"foreign", @"others", @"sure"]];
+		e.old = [full[@"old"] boolValue];
+		if (full[@"guest"]) addGuest(e, @"sam@example.com");
+		Series *series = draftSeries(e, full);
 		if (step[@"id"]) {
 			needOccurrence(e, step);
 			wholeOnly(e, step);
-			needGuests(e, step);
+			needGuests(series, step);
 		}
 		NSMutableArray *also = [NSMutableArray new];
 		NSArray *had = fileNames(e);
 		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
 		else also = applyEvent(e, step);
-		if (step[@"foreign"]) addForeignToEvent(e);
+		if (full[@"foreign"]) addForeignToEvent(e);
 		tellRest(step, e, also);
-		tellGuests(step, e, also);
+		tellGuests(step, e, series, also);
 		NSMutableDictionary *d = eventDict(e, YES);
 		d[@"also"] = also;
 		d[@"had"] = had;
@@ -1452,6 +1544,7 @@ static id run(NSString *op, NSDictionary *a) {
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
 		wholeOnly(e, a);
+		Series *series = seriesOf(e, a);
 		__block NSMutableArray *also = nil;
 		changeAndSave(e, spanOf(a), ^{
 			if (str(a[@"calendarId"])) {
@@ -1463,7 +1556,7 @@ static id run(NSString *op, NSDictionary *a) {
 			also = applyEvent(e, a);
 		});
 		tellRest(a, e, also);
-		tellGuests(a, e, also);
+		tellGuests(a, e, series, also);
 		return savedEvent(e, also);
 	}
 	if ([op isEqualToString:@"attachments"]) {
@@ -1471,11 +1564,12 @@ static id run(NSString *op, NSDictionary *a) {
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
 		wholeOnly(e, a);
-		needGuests(e, a);
+		Series *series = seriesOf(e, a);
+		needGuests(series, a);
 		NSArray *had = fileNames(e);
 		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
 		NSMutableArray *also = [NSMutableArray new];
-		tellGuests(a, e, also);
+		tellGuests(a, e, series, also);
 		NSMutableDictionary *d = savedEvent(e, also);
 		d[@"had"] = had;
 		return d;

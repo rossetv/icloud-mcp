@@ -31,7 +31,7 @@ type fakeCalendar struct {
 	gotSpan    eventkit.Span
 	gotPeople  []eventkit.Invitee
 	gotFiles   []string
-	gotGuests  int
+	gotGuests  eventkit.Guests
 	returnedEv eventkit.Event
 }
 
@@ -64,7 +64,7 @@ func (f *fakeCalendar) AddAttendees(_ context.Context, id string, occ *time.Time
 	return f.returnedEv, 1, f.err
 }
 
-func (f *fakeCalendar) AddFiles(_ context.Context, id string, occ *time.Time, span eventkit.Span, paths []string, guests int) (eventkit.Event, error) {
+func (f *fakeCalendar) AddFiles(_ context.Context, id string, occ *time.Time, span eventkit.Span, paths []string, guests eventkit.Guests) (eventkit.Event, error) {
 	f.gotID, f.gotOcc, f.gotSpan, f.gotFiles, f.gotGuests = id, occ, span, paths, guests
 	return f.returnedEv, f.err
 }

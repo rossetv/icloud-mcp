@@ -112,10 +112,15 @@ type Invalid string
 
 func (e Invalid) Error() string { return string(e) }
 
-// Guests means a file was not attached, since the call did not say how many guests the event has: this many.
-type Guests int
+// Guests is how many guests an event has, over all the occurrences of a repeat. Unsure means that not all
+// of those changed by hand could be looked at, so there may be more. As an error it means that a file was
+// not attached, since the owner had been told something else.
+type Guests struct {
+	Known  int
+	Unsure bool
+}
 
-func (e Guests) Error() string { return "the event has " + strconv.Itoa(int(e)) + " guests" }
+func (g Guests) Error() string { return "the event has " + strconv.Itoa(g.Known) + " guests" }
 
 // The conditions of the calendar store the tools report in plain words.
 var (
@@ -171,9 +176,10 @@ func bridgeError(msg string) error {
 		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
 	}
-	if n, ok := strings.CutPrefix(msg, "guests "); ok {
-		if guests, err := strconv.Atoi(n); err == nil {
-			return Guests(guests)
+	if rest, ok := strings.CutPrefix(msg, "guests "); ok {
+		n, unsure := strings.CutSuffix(rest, " unsure")
+		if known, err := strconv.Atoi(n); err == nil {
+			return Guests{known, unsure}
 		}
 	}
 	return errors.New(msg)

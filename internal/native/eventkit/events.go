@@ -736,20 +736,21 @@ type fileArgs struct {
 	Span         Span     `json:"span"`
 	Files        []string `json:"files,omitempty"`
 	Guests       int      `json:"guests,omitempty"`
+	Unsure       bool     `json:"unsure,omitempty"`
 	AttachmentID string   `json:"attachmentId,omitempty"`
 }
 
-// AddFiles attaches the files at paths, which the caller staged, to an event. guests is how many
-// guests the owner was told it has; when that is wrong nothing is attached and the error is Guests.
+// AddFiles attaches the files at paths, which the caller staged, to an event. told is what the
+// owner was told of its guests; when that is wrong nothing is attached and the error is Guests.
 // EventKit takes its own copy of a file at once, but only the calendar's server makes it safe.
-func (s *Store) AddFiles(ctx context.Context, id string, occurrenceStart *time.Time, span Span, paths []string, guests int) (Event, error) {
+func (s *Store) AddFiles(ctx context.Context, id string, occurrenceStart *time.Time, span Span, paths []string, told Guests) (Event, error) {
 	if len(paths) == 0 {
 		return Event{}, errField("a file")
 	}
-	if guests < 0 {
+	if told.Known < 0 {
 		return Event{}, Invalid("guests must be 0 or more")
 	}
-	e, w, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, Files: paths, Guests: guests})
+	e, w, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, Files: paths, Guests: told.Known, Unsure: told.Unsure})
 	if err != nil {
 		return e, err
 	}

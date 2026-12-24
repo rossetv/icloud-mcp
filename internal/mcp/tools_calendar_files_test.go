@@ -44,12 +44,12 @@ func (f *fakeFiles) tools(s CalendarStore) Register {
 func TestFilesOfDriveAndMailReachTheEventUnderTheirNames(t *testing.T) {
 	f := &fakeFiles{data: []byte("x"), name: "ticket (1).pdf"}
 	s := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1", Also: "guests may be told"}}
-	res, entries := callWith(t, f.tools(s), "calendar_add_attachments", map[string]any{"id": "ev1", "guests": 3,
+	res, entries := callWith(t, f.tools(s), "calendar_add_attachments", map[string]any{"id": "ev1", "guests": 3, "unknownGuests": true,
 		"files": []map[string]any{{"path": "Trip/ticket (1).pdf"}, {"message_id": 7, "index": 2}}})
 	var out eventOut
 	decode(t, res, &out)
-	if want := []string{"/staged/ticket (1).pdf", "/staged/ticket (1).pdf"}; !slices.Equal(s.gotFiles, want) || s.gotGuests != 3 || s.gotID != "ev1" {
-		t.Errorf("attached %q to %q for %d guests", s.gotFiles, s.gotID, s.gotGuests)
+	if want := []string{"/staged/ticket (1).pdf", "/staged/ticket (1).pdf"}; !slices.Equal(s.gotFiles, want) || s.gotGuests != (eventkit.Guests{Known: 3, Unsure: true}) || s.gotID != "ev1" {
+		t.Errorf("attached %q to %q for %+v", s.gotFiles, s.gotID, s.gotGuests)
 	}
 	if !strings.Contains(out.Note, "guests may be told") {
 		t.Errorf("note %q", out.Note)
@@ -95,9 +95,15 @@ func TestNoFileIsAttachedWhenOneCannotBeRead(t *testing.T) {
 // A file must not come before the eyes of guests the owner was not told about.
 func TestAnEventWithGuestsTakesNoFileUntilTheCallSaysHowMany(t *testing.T) {
 	f := &fakeFiles{data: []byte("x"), name: "a.pdf"}
-	res, entries := callWith(t, f.tools(&fakeCalendar{err: eventkit.Guests(4)}), "calendar_add_attachments", map[string]any{"id": "ev1", "files": []map[string]any{{"path": "a.pdf"}}})
-	if !res.IsError || !strings.Contains(res.text(), "4 guests") || !strings.Contains(res.text(), "Tell the owner") || entries[0].Outcome != audit.OutcomeRefused {
-		t.Errorf("result %q, audit %+v", res.text(), entries)
+	for g, want := range map[eventkit.Guests][]string{{Known: 4}: {"4 guests", "guests 4", "Tell the owner"},
+		{Known: 2, Unsure: true}: {"2 guests were found", "there may be more", "guests 2 and unknownGuests true"}, {Unsure: true}: {"0 guests were found", "guests 0 and unknownGuests true"},
+		{}: {"no guests"}} {
+		res, entries := callWith(t, f.tools(&fakeCalendar{err: g}), "calendar_add_attachments", map[string]any{"id": "ev1", "files": []map[string]any{{"path": "a.pdf"}}})
+		for _, w := range want {
+			if !res.IsError || !strings.Contains(res.text(), w) || entries[0].Outcome != audit.OutcomeRefused {
+				t.Errorf("%+v: result %q, audit %+v", g, res.text(), entries)
+			}
+		}
 	}
 }
 
