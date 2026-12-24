@@ -18,6 +18,8 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
+
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 const (
@@ -161,6 +163,9 @@ func TestNewValidates(t *testing.T) {
 		"short":   func(o *Options) { o.Token = []byte("short") },
 		"no host": func(o *Options) { o.PublicHost = "" },
 		"no cap":  func(o *Options) { o.MaxRequestBytes = 0 },
+		"the token as drop secret": func(o *Options) {
+			o.DropSecret, o.Drop = o.Token, &waiting.Store{}
+		},
 	}
 	for name, mod := range tests {
 		t.Run(name, func(t *testing.T) {

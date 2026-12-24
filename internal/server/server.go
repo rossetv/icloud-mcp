@@ -139,7 +139,7 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		return nil, fmt.Errorf("server: token must be at least %d bytes", minTokenBytes)
 	case opts.MaxRequestBytes <= 0 || opts.MaxResponseBytes <= 0 || opts.CallTimeout <= 0 || opts.RequestsPerMinute <= 0:
 		return nil, errors.New("server: limits must be positive")
-	case opts.DropSecret != nil && (opts.Drop == nil || len(opts.DropSecret) < minTokenBytes || equal(opts.DropSecret, opts.GatewaySecret)):
+	case opts.DropSecret != nil && (opts.Drop == nil || len(opts.DropSecret) < minTokenBytes || equal(opts.DropSecret, opts.GatewaySecret) || equal(opts.DropSecret, opts.Token)):
 		return nil, fmt.Errorf("server: the drop secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
 	case opts.MaxRequestBytes > math.MaxInt64/(2*bodyCost):
 		return nil, errors.New("server: request limit too large")

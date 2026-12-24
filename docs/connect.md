@@ -149,7 +149,7 @@ or proxies you trust with it.
 ## Handed-over files
 
 To [send a file that another app holds](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
-secret, different from the gateway's:
+secret, different from the gateway's and, in token mode, from the token:
 
 ```
 cd "/Library/Application Support/icloud-mcp"
