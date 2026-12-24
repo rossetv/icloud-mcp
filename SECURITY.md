@@ -2,7 +2,7 @@
 
 **Found a problem?** Report it privately: Security tab, "Report a vulnerability". Please do not open a public issue.
 
-## What every request must pass
+## What a request to /mcp must pass
 
 ![Seven checks for a request to /mcp, in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop, when it is set, has its own checks: host, no Origin, the drop secret, a one-time code, size and rate.](docs/images/checks.svg)
 
