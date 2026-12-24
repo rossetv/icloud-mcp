@@ -52,8 +52,7 @@ func key(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Note remembers values as put into the contacts by Claude at now. Call it before the contact is
-// written, and do not write the contact when it fails.
+// Note remembers values as put into the contacts by Claude at now.
 func (b *Book) Note(now time.Time, values ...string) error {
 	if len(values) == 0 {
 		return nil

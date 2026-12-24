@@ -56,8 +56,8 @@ way it goes; the message; and for email the sender and subject.
 
 A number or address Claude added to your contacts, or one of a contact it renamed, comes with "added to your contacts
 by Claude" and the date, and in a group that person counts as not in your contacts. So check the number or address, not
-the name. If the app cannot keep its note of these, it refuses to add a number or address, or to rename a contact that
-has one, and says so.
+the name. If the app cannot keep its note of these, the contact is changed all the same and the app's log says so: that
+number or address then comes without "added to your contacts by Claude".
 
 A yes counts once, for exactly what was shown, within 5 minutes and no later than 2 minutes before the file's time is
 up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
