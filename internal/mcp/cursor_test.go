@@ -104,6 +104,39 @@ func TestLaterPagesOfTheCalendarKeepTheRangeOfTheFirst(t *testing.T) {
 	}
 }
 
+func TestTheCalendarTakesBackTheRangeItGave(t *testing.T) {
+	f := &fakeCalendar{next: "n", events: []eventkit.Event{{ID: "a"}}}
+	at := time.Date(2026, 1, 2, 12, 0, 0, 5_000_000, time.UTC)
+	d := testDeps(&fakeAudit{}, CalendarTools(f))
+	d.Now = func() time.Time { return at }
+	h := newHandler(t, d)
+	var first struct{ From, To, Next string }
+	decode(t, callTool(t, h, "calendar_find_events", map[string]any{}), &first)
+	from, to := f.gotFrom, f.gotTo
+	at = at.Add(5 * time.Hour)
+	for name, c := range map[string]struct {
+		from, to string
+		refused  bool
+	}{
+		"as given back":        {first.From, first.To, false},
+		"one of them":          {"", first.To, false},
+		"neither":              {"", "", false},
+		"without the fraction": {"2026-01-02T12:00:00Z", "", false},
+		"in another zone":      {"2026-01-02T13:00:00+01:00", "", false},
+		"another start":        {"2026-01-03T12:00:00Z", first.To, true},
+		"another end":          {first.From, "2026-03-01T12:00:00Z", true},
+	} {
+		f.gotFrom, f.gotTo = time.Time{}, time.Time{}
+		r := callTool(t, h, "calendar_find_events", map[string]any{"from": c.from, "to": c.to, "cursor": first.Next})
+		if r.IsError != c.refused || c.refused && !strings.Contains(r.text(), "call again without a cursor") {
+			t.Errorf("%s: %q", name, r.text())
+		}
+		if !c.refused && (!f.gotFrom.Equal(from) || !f.gotTo.Equal(to)) {
+			t.Errorf("%s: searched %v to %v, the first page %v to %v", name, f.gotFrom, f.gotTo, from, to)
+		}
+	}
+}
+
 // paged makes of the store's cursor in args the one Claude has, for a tool with input In.
 func paged[In any](t *testing.T, tool string, args map[string]any) map[string]any {
 	t.Helper()
