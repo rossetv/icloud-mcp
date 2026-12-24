@@ -197,9 +197,9 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 			"calendar_list_calendars", map[string]any{}, false},
 		"calendar write": {func(_ *testing.T, err error) Register { return CalendarTools(&fakeCalendar{err: err}) },
 			"calendar_delete_event", map[string]any{"id": "e1"}, true},
-		"reminders read": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}) },
+		"reminders read": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}, noPlaces) },
 			"reminder_list_lists", map[string]any{}, false},
-		"reminders write": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}) },
+		"reminders write": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}, noPlaces) },
 			"reminder_delete", map[string]any{"id": "r1"}, true},
 		"mail read": {func(t *testing.T, err error) Register {
 			r := newMailRig(t)

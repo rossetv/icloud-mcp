@@ -2,7 +2,7 @@ package eventkit
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework EventKit -framework Foundation -framework CoreGraphics
+#cgo LDFLAGS: -framework EventKit -framework Foundation -framework CoreGraphics -framework CoreLocation
 #include <stdlib.h>
 #include "bridge.h"
 */

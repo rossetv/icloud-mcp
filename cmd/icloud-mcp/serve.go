@@ -23,6 +23,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/messages"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/native/places"
 	"github.com/rossetv/icloud-mcp/internal/notes"
 	"github.com/rossetv/icloud-mcp/internal/server"
 	"github.com/rossetv/icloud-mcp/internal/transcribe"
@@ -128,7 +129,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		Tools: []mcp.Register{
 			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, upload.New(cfg.UploadLinks)),
 			mcp.CalendarTools(events),
-			mcp.ReminderTools(events),
+			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}),
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore),

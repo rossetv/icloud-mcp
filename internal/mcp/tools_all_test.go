@@ -21,7 +21,7 @@ func allTools(t *testing.T) []Register {
 		MessageTools(&fakeMessages{}, &fakeSender{}, markers, stage.stage),
 		NoteTools(&fakeNotes{}),
 		CalendarTools(&fakeCalendar{}),
-		ReminderTools(&fakeReminders{}),
+		ReminderTools(&fakeReminders{}, noPlaces),
 		ContactTools(&fakeContacts{}),
 		DriveTools(&fakeDrive{}),
 	}

@@ -60,9 +60,9 @@ func TestAFailedChangeRecordsWhatItWasAimedAt(t *testing.T) {
 	}{
 		{"calendar_update_event", CalendarTools(&fakeCalendar{err: boom}), map[string]any{"id": "ev1", "title": "x"}, "ev1"},
 		{"calendar_delete_event", CalendarTools(&fakeCalendar{err: boom}), map[string]any{"id": "ev1"}, "ev1"},
-		{"reminder_update", ReminderTools(&fakeReminders{err: boom}), map[string]any{"id": "rm1", "title": "x"}, "rm1"},
-		{"reminder_complete", ReminderTools(&fakeReminders{err: boom}), map[string]any{"id": "rm1"}, "rm1"},
-		{"reminder_delete", ReminderTools(&fakeReminders{err: boom}), map[string]any{"id": "rm1"}, "rm1"},
+		{"reminder_update", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1", "title": "x"}, "rm1"},
+		{"reminder_complete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},
+		{"reminder_delete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},
 		{"contact_update", ContactTools(&fakeContacts{err: boom}), map[string]any{"id": "ct1", "nickname": "x"}, "ct1"},
 		{"contact_delete", ContactTools(&fakeContacts{err: boom}), map[string]any{"id": "ct1"}, "ct1"},
 		{"drive_create_folder", DriveTools(&fakeDrive{err: boom}), map[string]any{"path": "Docs/New"}, "Docs/New"},

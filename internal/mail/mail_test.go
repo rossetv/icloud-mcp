@@ -174,6 +174,16 @@ func (f *fixture) write(path, content string) {
 	}
 }
 
+// run changes the database as Mail would.
+func (f *fixture) run(sql string) {
+	f.t.Helper()
+	cmd := exec.Command("/usr/bin/sqlite3", filepath.Join(f.home, "Library", "Mail", "V10", "MailData", "Envelope Index"))
+	cmd.Stdin = strings.NewReader(sql)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		f.t.Fatalf("sqlite3: %v %s", err, out)
+	}
+}
+
 func (f *fixture) open() *Store {
 	f.t.Helper()
 	data := filepath.Join(f.home, "Library", "Mail", "V10", "MailData")
@@ -184,11 +194,7 @@ func (f *fixture) open() *Store {
 	if err := os.MkdirAll(filepath.Join(f.home, "Library", "Mail", "V9"), 0o700); err != nil {
 		f.t.Fatal(err)
 	}
-	cmd := exec.Command("/usr/bin/sqlite3", filepath.Join(data, "Envelope Index"))
-	cmd.Stdin = strings.NewReader(f.sql.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		f.t.Fatalf("sqlite3: %v %s", err, out)
-	}
+	f.run(f.sql.String())
 	s, err := Open(f.home)
 	if err != nil {
 		f.t.Fatal(err)

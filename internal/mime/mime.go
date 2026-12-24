@@ -194,33 +194,36 @@ func parse(data []byte, lim Limits, keep int) (*Message, *walker, error) {
 // holding the decimal byte count, that many bytes of message, then a plist
 // that is ignored. A file shorter than its count yields what is there.
 func EMLX(r io.Reader, lim Limits) ([]byte, error) {
-	return emlxInto(r, lim, nil)
+	data, _, err := emlxInto(r, lim, nil)
+	return data, err
 }
 
-// emlxInto is EMLX reading into buf's storage when it is large enough.
-func emlxInto(r io.Reader, lim Limits, buf []byte) ([]byte, error) {
+// emlxInto is EMLX reading into buf's storage when it is large enough. cut says
+// that the message is over the size limit, so data is only its start.
+func emlxInto(r io.Reader, lim Limits, buf []byte) (data []byte, cut bool, err error) {
 	lim = lim.withDefaults()
 	hint := sizeHint(r) // before the peek takes bytes off an in-memory reader
 	br := bufio.NewReaderSize(r, 64)
 	line, err := br.Peek(32)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return nil, err
+		return nil, false, err
 	}
 	nl := bytes.IndexByte(line, '\n')
 	if nl < 0 {
-		return nil, ErrBadEMLX
+		return nil, false, ErrBadEMLX
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(string(line[:nl])))
 	if err != nil || n < 0 {
-		return nil, ErrBadEMLX
+		return nil, false, ErrBadEMLX
 	}
 	_, _ = br.Discard(nl + 1)
 	if n > lim.MaxMessageBytes {
-		n = lim.MaxMessageBytes
+		n, cut = lim.MaxMessageBytes, true
 	}
 	// n is only what the file claims; the file's real size caps the buffer.
 	if buf == nil {
-		return readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
+		data, err = readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
+		return data, cut, err
 	}
 	lr := io.LimitReader(br, int64(n))
 	want := min(max(int(min(int64(n), hint)), 0)+1, n)
@@ -229,24 +232,33 @@ func emlxInto(r io.Reader, lim Limits, buf []byte) ([]byte, error) {
 	}
 	got, err := io.ReadFull(lr, buf[:want])
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return buf[:got], nil
+		return buf[:got], cut, nil
 	}
 	if err != nil {
-		return buf[:got], err
+		return buf[:got], cut, err
 	}
 	rest, err := io.ReadAll(lr)
-	return append(buf[:got], rest...), err
+	return append(buf[:got], rest...), cut, err
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
 // absent (partial files keep attachments elsewhere) are marked Missing.
 func ParseEMLX(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
-	data, err := EMLX(r, lim)
+	data, cut, err := emlxInto(r, lim, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseBytes(data, lim)
+	return parseEMLX(data, cut, lim)
+}
+
+func parseEMLX(data []byte, cut bool, lim Limits) (*Message, error) {
+	msg, err := parseBytes(data, lim)
+	if err != nil {
+		return nil, err
+	}
+	msg.Incomplete = msg.Incomplete || cut
+	return msg, nil
 }
 
 // ParseEMLXReuse is ParseEMLX reading the file into *buf, which it grows when
@@ -256,14 +268,14 @@ func ParseEMLXReuse(r io.Reader, lim Limits, buf *[]byte) (*Message, error) {
 	if *buf == nil {
 		*buf = make([]byte, 0, 1)
 	}
-	data, err := emlxInto(r, lim, *buf)
+	data, cut, err := emlxInto(r, lim, *buf)
 	if cap(data) > cap(*buf) {
 		*buf = data[:0]
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseBytes(data, lim)
+	return parseEMLX(data, cut, lim)
 }
 
 // Attachment returns the decoded bytes of the part at indexPath of the raw
@@ -488,7 +500,7 @@ func (w *walker) finish() {
 	if strings.TrimSpace(text) == "" && len(w.html) > 0 {
 		var cut bool
 		text, cut = htmlToText(strings.NewReader(strings.Join(w.html, "\n")), w.lim.MaxTextChars)
-		w.msg.Truncated = cut
+		w.msg.Truncated = cut || w.htmlBytes >= w.lim.MaxTextChars*4 // leaf keeps no more of the source
 	} else {
 		text = cleanText(text)
 	}

@@ -22,7 +22,9 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 ## What may surprise you
 
 **Mail** sends only from Mail's own addresses, and cannot answer, move or trash a message in an On My Mac mailbox.
-`mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail.
+`mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail. In a large mailbox a
+search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
+many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
 `mail_upload_attachment` files an attachment in another of your apps. It is there only once you
 [list that app](connect.md#upload-links), and does not ask you first, so a scheduled run can use it.
 
@@ -30,6 +32,14 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
 calendar shared with you, check whose event it is: one with no guests has no organiser yet. Apple has no public way
 to invite, so a macOS update may break this tool; it then says so and changes nothing.
+
+**Reminders** due at a time without a time zone, such as a daily 10:00, stay at 10:00 when you travel. For a reminder
+at a place, name its town too: Claude sends the address to Apple Maps, tells you what it found, and saves nothing while
+that is in doubt. The alert comes on your iPhone, not on a Mac that stays at home. A monthly repeat on the 31st skips
+the shorter months; ask for the last day instead. With an alarm before the due time, the Reminders app may list the
+reminder at the alarm's time. Flags, tags, subtasks, sections, images, "When Messaging a Person", Urgent and Early
+Reminder are set in the Reminders app: Claude cannot see or set them, but an alarm before the due time does what Early
+Reminder does.
 
 **Notes** are not changed or trashed when shared, or when the account has no Recently Deleted. Nor are locked notes
 changed, or ones with attachments, checklists, tables or drawings. With very many notes, `notes_find` may stop early

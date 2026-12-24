@@ -17,7 +17,7 @@ and past 32 waiting the rest are cut off.
 | Reads | the Mail and Messages stores, its own settings |
 | Reads and writes | iCloud Drive, Desktop and Documents; its logs and its own sandbox folder |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
-| Connects out to | your Cloudflare team's public keys; if you set them, a transcription service on this Mac and the apps in `upload_links`; nothing else |
+| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`; nothing else |
 | Starts | no other program: the sandbox forbids it |
 
 The app and its settings belong to root, so nothing running as you can change them.
