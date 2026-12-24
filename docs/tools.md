@@ -11,7 +11,7 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 
 | | Looks | Adds or moves | Asks you first |
 |---|---|---|---|
-| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
+| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `upload_attachment` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
 | `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attendees` `delete_event` |
 | `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | `contact_` | `search` `read` | `create` | `update` `delete` |
@@ -25,6 +25,8 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 `mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail. In a large mailbox a
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
+`mail_upload_attachment` files an attachment in another of your apps. It is there only once you
+[list that app](connect.md#upload-links), and does not ask you first, so a scheduled run can use it.
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a

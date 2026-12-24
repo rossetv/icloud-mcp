@@ -27,6 +27,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/notes"
 	"github.com/rossetv/icloud-mcp/internal/server"
 	"github.com/rossetv/icloud-mcp/internal/transcribe"
+	"github.com/rossetv/icloud-mcp/internal/upload"
 )
 
 const (
@@ -126,7 +127,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		CallTimeout:     timeout,
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
-			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir),
+			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, upload.New(cfg.UploadLinks)),
 			mcp.CalendarTools(events),
 			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}),

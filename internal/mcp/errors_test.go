@@ -18,6 +18,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
 	"github.com/rossetv/icloud-mcp/internal/transcribe"
+	"github.com/rossetv/icloud-mcp/internal/upload"
 )
 
 const (
@@ -99,6 +100,9 @@ var sentinelWords = map[string]map[error]string{
 		transcribe.ErrTooLong:     "the voice message is too long to transcribe",
 		transcribe.ErrRefused:     "the transcription service could not read this voice message",
 		transcribe.ErrUnavailable: "the transcription service did not answer; try again later",
+	},
+	"upload": {
+		upload.ErrNotSent: "nothing was sent: that app could not be reached or was not ready. Wait a minute, then try the same link again; if that fails too, skip this file and report it",
 	},
 	"calendar": {
 		eventkit.ErrNotFound:        "not found; list or search again",
@@ -200,12 +204,12 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 		"mail read": {func(t *testing.T, err error) Register {
 			r := newMailRig(t)
 			r.store.err = err
-			return MailTools(r.store, r.app, r.markers, r.stage)
+			return MailTools(r.store, r.app, r.markers, r.stage, testUploads())
 		}, "mail_list_mailboxes", map[string]any{}, false},
 		"mail write": {func(t *testing.T, err error) Register {
 			r := newMailRig(t)
 			r.app.err = err
-			return MailTools(r.store, r.app, r.markers, r.stage)
+			return MailTools(r.store, r.app, r.markers, r.stage, testUploads())
 		}, "mail_mark_read", map[string]any{"id": 1, "read": true}, true},
 	}
 	for tname, tl := range tools {

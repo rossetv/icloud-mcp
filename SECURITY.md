@@ -17,7 +17,7 @@ and past 32 waiting the rest are cut off.
 | Reads | the Mail and Messages stores, its own settings |
 | Reads and writes | iCloud Drive, Desktop and Documents; its logs and its own sandbox folder |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
-| Connects out to | your Cloudflare team's public keys, Apple Maps for the address of a reminder's place, and a transcription service on this Mac if you set one, nothing else |
+| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`; nothing else |
 | Starts | no other program: the sandbox forbids it |
 
 The app and its settings belong to root, so nothing running as you can change them.
@@ -32,7 +32,8 @@ entitlements than your checkout does, and signs it again with your local identit
 
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in
-  the connector's settings is.
+  the connector's settings is. If you list apps in `upload_links`, such text could get a wrong attachment filed in one
+  of them, since an upload does not ask you first. An upload goes nowhere else: only root can change that list.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
   call the program. It cannot change the app or its settings, or rewrite the audit log.
 - **Many sends or deletes.** Only `requests_per_minute` limits them, over all calls.

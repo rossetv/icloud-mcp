@@ -39,6 +39,7 @@ type Config struct {
 	GatewaySecretFile string     `json:"gateway_secret_file"`
 	AuditLog          string     `json:"audit_log"`
 	TranscribeURL     string     `json:"transcribe_url"`
+	UploadLinks       []string   `json:"upload_links"`
 	Limits            Limits     `json:"-"`
 	RawLimits         limitsFile `json:"limits"`
 
@@ -171,6 +172,12 @@ func (c *Config) validate() []error {
 		}
 	}
 
+	for i, v := range c.UploadLinks {
+		if !validUploadPrefix(v) {
+			bad("upload_links[%d]: must be https://HOST/PATH/ and nothing more", i)
+		}
+	}
+
 	a := &c.Auth
 	switch a.Mode {
 	case ModeCloudflare:
@@ -279,6 +286,18 @@ func checkTranscribeURL(v string) error {
 	return nil
 }
 
+// uploadPathRe has no empty or dot segment and nothing that needs escaping, so an
+// address means the same as text and as a URL.
+var uploadPathRe = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*$`)
+
+// validUploadPrefix allows only a plain https address of a folder. A link is
+// compared with it as text, so nothing in it may be read in two ways.
+func validUploadPrefix(v string) bool {
+	rest, https := strings.CutPrefix(v, "https://")
+	host, path, slash := strings.Cut(rest, "/")
+	return https && slash && checkHostPort(host) == nil && uploadPathRe.MatchString(path)
+}
+
 func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -294,7 +313,7 @@ func checkHostPort(v string) error {
 		if err != nil {
 			return errors.New("must be a hostname with an optional port, no scheme or path")
 		}
-		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		if p, err := strconv.ParseUint(port, 10, 16); err != nil || p < 1 {
 			return errors.New("port must be 1 to 65535")
 		}
 		host = h
