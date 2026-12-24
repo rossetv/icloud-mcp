@@ -2,9 +2,6 @@ package mail
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
-	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -14,14 +11,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/rossetv/icloud-mcp/internal/mime"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 const (
 	defaultLimit = 25
 	maxLimit     = 100
-
-	// maxScanTime is the most time one search spends inside message bodies.
-	maxScanTime = 20 * time.Second
 )
 
 // Summary is one message in a list.
@@ -123,32 +118,25 @@ type position struct{ date, id int64 }
 func (s Summary) pos() position { return position{s.Date.Unix(), s.ID} }
 
 func encodeCursor(p position) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%d", p.date, p.id)))
+	return paging.Position{At: p.date, ID: strconv.FormatInt(p.id, 10)}.Cursor()
 }
 
 // ErrCursor means a page cursor was not one this package gave out.
-var ErrCursor = errors.New("invalid cursor")
+var ErrCursor = paging.ErrCursor
 
 func decodeCursor(c string) (position, error) {
 	if c == "" {
 		return position{date: math.MaxInt64}, nil
 	}
-	b, err := base64.RawURLEncoding.DecodeString(c)
+	p, err := paging.Parse(c)
+	if err != nil {
+		return position{}, err
+	}
+	id, err := strconv.ParseInt(p.ID, 10, 64)
 	if err != nil {
 		return position{}, ErrCursor
 	}
-	d, i, ok := strings.Cut(string(b), ":")
-	if !ok {
-		return position{}, ErrCursor
-	}
-	var p position
-	if p.date, err = strconv.ParseInt(d, 10, 64); err != nil {
-		return position{}, ErrCursor
-	}
-	if p.id, err = strconv.ParseInt(i, 10, 64); err != nil {
-		return position{}, ErrCursor
-	}
-	return p, nil
+	return position{date: p.At, id: id}, nil
 }
 
 // wantFlag maps a filter on a flag to the stored value to match, or -1 for any.
@@ -160,16 +148,6 @@ func wantFlag(b *bool, invert bool) int {
 		return 1
 	}
 	return 0
-}
-
-// scanContext bounds the time a search spends inside message bodies: half of what
-// the call has left, so that the answer gets back before the call times out.
-func scanContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	d := maxScanTime
-	if end, ok := ctx.Deadline(); ok {
-		d = min(d, time.Until(end)/2)
-	}
-	return context.WithTimeout(ctx, d)
 }
 
 // Search lists messages newest first. With Text set it goes through them in batches,
