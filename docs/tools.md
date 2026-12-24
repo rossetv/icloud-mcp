@@ -22,7 +22,9 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 ## What may surprise you
 
 **Mail** sends only from Mail's own addresses, and cannot answer, move or trash a message in an On My Mac mailbox.
-`mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail.
+`mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail. In a large mailbox a
+search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
+many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a

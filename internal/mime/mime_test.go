@@ -227,6 +227,22 @@ func TestEMLX(t *testing.T) {
 	}
 }
 
+func TestEMLXOverTheSizeLimitIsIncomplete(t *testing.T) {
+	raw := "Subject: big\n\n" + strings.Repeat("abcdefghij\n", 100)
+	in := fmt.Sprintf("%d\n%s", len(raw), raw)
+	for limit, want := range map[int]bool{len(raw) - 1: true, len(raw): false} {
+		lim := Limits{MaxMessageBytes: limit}
+		m, err := ParseEMLX(strings.NewReader(in), lim)
+		if err != nil || m.Incomplete != want {
+			t.Errorf("limit %d of %d: incomplete %v, %v", limit, len(raw), m.Incomplete, err)
+		}
+		m, err = ParseEMLXReuse(strings.NewReader(in), lim, new([]byte))
+		if err != nil || m.Incomplete != want {
+			t.Errorf("limit %d of %d, buffer reused: incomplete %v, %v", limit, len(raw), m.Incomplete, err)
+		}
+	}
+}
+
 func TestPartialEMLXMarksAttachmentMissing(t *testing.T) {
 	m, err := ParseEMLX(bytes.NewReader(fixture(t, "message.partial.emlx")), Limits{})
 	if err != nil {
