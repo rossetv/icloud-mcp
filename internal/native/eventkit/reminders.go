@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 // ReminderList is a list of reminders.
@@ -217,12 +218,8 @@ type reminderQuery struct {
 	DueTo     *string  `json:"dueTo,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	Limit     int      `json:"limit"`
-}
 
-// reminderPage is what the bridge returns: the matches, cut short at its cap.
-type reminderPage struct {
-	Reminders []wireReminder `json:"reminders"`
-	Truncated bool           `json:"truncated"`
+	After *paging.Position `json:"after,omitempty"`
 }
 
 // reminderArgs is the bridge request for a change; nil fields are left alone,
@@ -265,45 +262,30 @@ func (s *Store) ReminderLists(ctx context.Context) ([]ReminderList, error) {
 }
 
 // FindReminders lists reminders, filtered by list, text in the title or notes,
-// completion and due range, sorted by due date with undated ones last. A due
-// bound leaves out reminders with no due date. It also says when the store held
-// more matches than the bridge would hand over, so the list may be incomplete.
-func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) (reminders []Reminder, incomplete bool, err error) {
+// completion and due range, in order of due date with undated ones last. A due
+// bound leaves out reminders with no due date. cursor is the next of a previous
+// page, or empty.
+func (s *Store) FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int, cursor string) (reminders []Reminder, next string, err error) {
 	if dueFrom != nil && dueTo != nil && dueTo.Before(*dueFrom) {
-		return nil, false, Invalid("the due range ends before it starts")
+		return nil, "", Invalid("the due range ends before it starts")
 	}
-	var page reminderPage
-	q := reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false), Text: strings.TrimSpace(text), Limit: capLimit(limit) + 1}
+	after, err := afterCursor(cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	var page struct {
+		Items []wireReminder
+		Next  *paging.Position
+	}
+	q := reminderQuery{ListIDs: listIDs, Completed: completed, DueFrom: wireTimePtr(dueFrom, false), DueTo: wireTimePtr(dueTo, false),
+		Text: strings.TrimSpace(text), Limit: capLimit(limit), After: after}
 	if err := s.do(ctx, permReminders, "reminders", q, &page); err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
-	var out []Reminder
-	for _, w := range page.Reminders {
-		r := w.reminder()
-		if !containsFold(text, r.Title, r.Notes) || (completed != nil && r.Completed != *completed) {
-			continue
-		}
-		due, dated := r.Due.At()
-		if (dueFrom != nil || dueTo != nil) && !dated {
-			continue
-		}
-		if (dueFrom != nil && due.Before(*dueFrom)) || (dueTo != nil && due.After(*dueTo)) {
-			continue
-		}
-		out = append(out, r)
+	for _, w := range page.Items {
+		reminders = append(reminders, w.reminder())
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, aDated := out[i].Due.At()
-		b, bDated := out[j].Due.At()
-		if !aDated || !bDated {
-			return aDated && !bDated
-		}
-		return a.Before(b)
-	})
-	if n := capLimit(limit); len(out) > n {
-		out = out[:n]
-	}
-	return out, page.Truncated, nil
+	return reminders, nextCursor(page.Next), nil
 }
 
 // ReminderPlan is when, how often and where a reminder goes off. For a new one,
@@ -490,14 +472,14 @@ func (s *Store) nextTime(ctx context.Context, r Reminder) string {
 	if !r.Completed {
 		return "The reminder repeats and is next due " + string(r.Due) + ", which it shows now"
 	}
-	open, _, err := s.FindReminders(ctx, []string{r.ListID}, r.Title, ptr(false), nil, nil, maxLimit)
+	open, more, err := s.FindReminders(ctx, []string{r.ListID}, r.Title, ptr(false), nil, nil, maxLimit, "")
 	was, _ := r.Due.At()
 	for _, o := range open { // in order of due date
 		if due, ok := o.Due.At(); ok && due.After(was) && o.Title == r.Title && o.Recurrence != nil {
 			return "The reminder repeats and is next due " + string(o.Due) + ", with the id " + o.ID
 		}
 	}
-	if err != nil {
+	if err != nil || more != "" {
 		return "The reminder repeats: look up its next time with reminder_find"
 	}
 	return "The reminder repeats, but no later time of it was found"

@@ -60,7 +60,7 @@ func typedString(p []byte) (string, bool) {
 	default:
 		return "", false
 	}
-	if n <= 0 || n > len(p)-skip {
+	if n > len(p)-skip {
 		return "", false
 	}
 	s := p[skip : skip+n]

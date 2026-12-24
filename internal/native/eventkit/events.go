@@ -5,10 +5,11 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 const (
@@ -218,22 +219,6 @@ func occurrenceArg(t *time.Time) string {
 	return wireTime(*t, false)
 }
 
-func (s *Store) events(ctx context.Context, op string, args any) ([]Event, error) {
-	var ws []wireEvent
-	if err := s.do(ctx, permCalendars, op, args, &ws); err != nil {
-		return nil, err
-	}
-	out := make([]Event, 0, len(ws))
-	for _, w := range ws {
-		e, err := w.event()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, nil
-}
-
 func (s *Store) oneEvent(ctx context.Context, op string, args any) (Event, error) {
 	var w wireEvent
 	if err := s.do(ctx, permCalendars, op, args, &w); err != nil {
@@ -251,34 +236,40 @@ func (s *Store) Calendars(ctx context.Context) ([]Calendar, error) {
 	return cs, nil
 }
 
-// Events lists events starting in [from, to), at most 366 days, filtered by
-// calendar and by text in the title, location or notes, sorted by start.
-func (s *Store) Events(ctx context.Context, from, to time.Time, calendarIDs []string, text string, limit int) ([]Event, error) {
+// Events lists the events that overlap [from, to), at most 366 days, filtered by calendar and by
+// text in the title, location or notes, in order of start. EventKit itself would silently cut a
+// range of more than four years. cursor is the next of a previous page, or empty.
+func (s *Store) Events(ctx context.Context, from, to time.Time, calendarIDs []string, text string, limit int, cursor string) (events []Event, next string, err error) {
 	if from.IsZero() || to.IsZero() {
-		return nil, Invalid("a start and an end of the range are required")
+		return nil, "", Invalid("a start and an end of the range are required")
 	}
 	if !to.After(from) {
-		return nil, Invalid("the range must end after it starts")
+		return nil, "", Invalid("the range must end after it starts")
 	}
 	if to.Sub(from) > maxRange {
-		return nil, Invalid("the range is longer than 366 days")
+		return nil, "", Invalid("the range is longer than 366 days: search it in parts of up to 366 days")
 	}
-	all, err := s.events(ctx, "events", map[string]any{"from": wireTime(from, false), "to": wireTime(to, false), "calendarIds": calendarIDs,
-		"text": strings.TrimSpace(text), "limit": capLimit(limit) + 1})
+	after, err := afterCursor(cursor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var out []Event
-	for _, e := range all {
-		if containsFold(text, e.Title, e.Location, e.Notes) {
-			out = append(out, e)
+	args := map[string]any{"from": wireTime(from, false), "to": wireTime(to, false), "calendarIds": calendarIDs,
+		"text": strings.TrimSpace(text), "limit": capLimit(limit), "after": after}
+	var page struct {
+		Items []wireEvent
+		Next  *paging.Position
+	}
+	if err := s.do(ctx, permCalendars, "events", args, &page); err != nil {
+		return nil, "", err
+	}
+	for _, w := range page.Items {
+		e, err := w.event()
+		if err != nil {
+			return nil, "", err
 		}
+		events = append(events, e)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
-	if n := capLimit(limit); len(out) > n {
-		out = out[:n]
-	}
-	return out, nil
+	return events, nextCursor(page.Next), nil
 }
 
 // Event reads one event; occurrence picks one occurrence of a repeating event.

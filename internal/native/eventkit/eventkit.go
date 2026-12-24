@@ -6,8 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 // AuthStatus is the macOS authorisation state for one kind of data.
@@ -144,7 +145,8 @@ func bridgeError(msg string) error {
 		"this reminder has alarms that count from its due time: give alarms as well, or an empty list to remove them",
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
 		"the repeat ends before the due date", "this repeat never comes again after the due date: change one of them", "an alarm comes earlier than the repeat allows",
-		"the account of this list does not take a place":
+		"the account of this list does not take a place",
+		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
 	}
 	return errors.New(msg)
@@ -220,17 +222,21 @@ func capLimit(n int) int {
 	return n
 }
 
-func containsFold(text string, fields ...string) bool {
-	text = strings.ToLower(strings.TrimSpace(text))
-	if text == "" {
-		return true
+// afterCursor is the position a page goes on from; no cursor is the start.
+func afterCursor(cursor string) (*paging.Position, error) {
+	if cursor == "" {
+		return nil, nil
 	}
-	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), text) {
-			return true
-		}
+	p, err := paging.Parse(cursor)
+	return &p, err
+}
+
+// nextCursor is the cursor of a page's end; no position means nothing follows.
+func nextCursor(p *paging.Position) string {
+	if p == nil {
+		return ""
 	}
-	return false
+	return p.Cursor()
 }
 
 func ptr[T any](v T) *T { return &v }

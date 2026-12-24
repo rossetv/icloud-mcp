@@ -3,8 +3,6 @@ package messages
 import (
 	"context"
 	"errors"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -12,83 +10,92 @@ import (
 // ErrEmptySearch means there was no text to look for.
 var ErrEmptySearch = errors.New("search text is empty")
 
-// maxBlobScan bounds how many text-less messages Search decodes.
-const maxBlobScan = 500
+// Query says what Search looks for; a zero field does not filter.
+type Query struct {
+	Text          string
+	ChatID        *int64
+	Since, Before *time.Time
+	Limit         int
+	Cursor        string // the Next of a previous page
+}
 
-// SearchResult holds matches newest first. Partial says messages whose text
-// is only in encoded form were not all checked.
-type SearchResult struct {
-	Messages []Message
-	Partial  bool
+// SearchPage is one page of matches, newest first.
+type SearchPage struct {
+	Messages   []Message
+	Next       string    // empty once every message was searched
+	SearchedTo time.Time // with Next: the date the search got back to
+	Unsearched int       // messages without a match that have words the search cannot read
 }
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-const searchFilter = `AND (? IS NULL OR EXISTS(SELECT 1 FROM chat_message_join j WHERE j.message_id=m.ROWID AND j.chat_id=?))
- AND (? IS NULL OR m.date >= ?) AND (? IS NULL OR m.date < ?) `
+const searchSQL = msgSelect + `AND (? IS NULL OR EXISTS(SELECT 1 FROM chat_message_join j WHERE j.message_id=m.ROWID AND j.chat_id=?))
+ AND (? IS NULL OR m.date >= ?) AND (? IS NULL OR m.date < ?) ` + olderThan
 
-// Search finds messages containing text, case-insensitively.
-func (s *Store) Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (SearchResult, error) {
-	if strings.TrimSpace(text) == "" {
-		return SearchResult{}, ErrEmptySearch
+// Search finds messages containing text, case-insensitively. Most have their text only in an
+// encoded form that SQL cannot search, so it reads them one by one, newest first, until the page
+// is full, there are no more or its time is up.
+func (s *Store) Search(ctx context.Context, q Query) (SearchPage, error) {
+	if strings.TrimSpace(q.Text) == "" {
+		return SearchPage{}, ErrEmptySearch
 	}
-	limit = clamp(limit)
+	cur, err := parseCursor(q.Cursor)
+	if err != nil {
+		return SearchPage{}, err
+	}
 	var chat, lo, hi any
-	if chatID != nil {
-		chat = *chatID
+	if q.ChatID != nil {
+		chat = *q.ChatID
 	}
-	if since != nil {
-		lo = s.fromTime(*since)
+	if q.Since != nil {
+		lo = s.fromTime(*q.Since)
 	}
-	if before != nil {
-		hi = s.fromTime(*before)
+	if q.Before != nil {
+		hi = s.fromTime(*q.Before)
 	}
-	rows, err := s.db.Query(ctx, msgSelect+searchFilter+`AND m.text LIKE ? ESCAPE '\' ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
-		chat, chat, lo, lo, hi, hi, "%"+likeEscaper.Replace(text)+"%", limit)
-	if err != nil {
-		return SearchResult{}, err
-	}
-	res := SearchResult{}
-	if res.Messages, err = s.scanMessages(rows); err != nil {
-		return SearchResult{}, err
-	}
+	limit, needle := clamp(q.Limit), strings.ToLower(q.Text)
+	holds := func(text string) bool { return strings.Contains(strings.ToLower(text), needle) }
 
-	rows, err = s.db.Query(ctx, msgSelect+searchFilter+`AND (m.text IS NULL OR m.text = '' OR m.is_audio_message = 1) AND m.attributedBody IS NOT NULL ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`,
-		chat, chat, lo, lo, hi, hi, maxBlobScan)
+	sctx, cancel := s.scanContext(ctx)
+	defer cancel()
+	rows, err := s.db.Query(sctx, searchSQL, chat, chat, lo, lo, hi, hi, cur.ticks, cur.id)
 	if err != nil {
-		return SearchResult{}, err
+		return SearchPage{}, err
 	}
-	scanned, err := s.scanMessages(rows)
-	switch {
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
-		res.Partial = true
-	case err != nil:
-		return SearchResult{}, err
-	default:
-		res.Partial = len(scanned) >= maxBlobScan
-	}
-	needle := strings.ToLower(text)
-	byText := res.Messages
-	for _, m := range scanned {
-		if slices.ContainsFunc(byText, func(f Message) bool { return f.ID == m.ID }) {
-			continue
+	defer rows.Close()
+	var page SearchPage
+	reached, finished := cur, false
+	for sctx.Err() == nil {
+		if !rows.Next() {
+			finished = rows.Err() == nil
+			break
 		}
-		if strings.Contains(strings.ToLower(m.Text), needle) || strings.Contains(strings.ToLower(m.Transcript), needle) {
-			res.Messages = append(res.Messages, m)
+		if len(page.Messages) == limit {
+			break
+		}
+		m, err := s.scanMessage(rows)
+		if err != nil {
+			return SearchPage{}, err
+		}
+		reached = m.pos
+		switch {
+		case holds(m.Text) || holds(m.Transcript):
+			page.Messages = append(page.Messages, m)
+		case m.unsearchable:
+			page.Unsearched++
 		}
 	}
-	sort.SliceStable(res.Messages, func(i, j int) bool {
-		a, b := res.Messages[i], res.Messages[j]
-		if !a.Date.Equal(b.Date) {
-			return a.Date.After(b.Date)
+	if err := ctx.Err(); err != nil {
+		return SearchPage{}, err
+	}
+	if err := rows.Err(); err != nil && sctx.Err() == nil {
+		return SearchPage{}, err
+	}
+	if !finished {
+		if reached == cur {
+			return SearchPage{}, sctx.Err() // a page whose cursor stands still would be followed for ever
 		}
-		return a.ID > b.ID
-	})
-	if len(res.Messages) > limit {
-		res.Messages = res.Messages[:limit]
+		page.Next, page.SearchedTo = reached.cursor(), s.toTime(reached.ticks)
 	}
-	if ctx.Err() != nil {
-		return res, nil
-	}
-	return res, s.fillAttachments(ctx, res.Messages)
+	return page, s.fillAttachments(ctx, page.Messages)
 }

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,12 +27,12 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/native/files"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 const (
 	maxFileBytes = 30 << 20
-	maxVisited   = 20000
 	maxPathBytes = 4096
 	defaultLimit = 100
 	maxLimit     = 500
@@ -91,6 +92,10 @@ type Drive struct {
 	downloads chan struct{}
 
 	trash func(string) (string, error)
+	// dataless is onlyInCloud, replaced in tests.
+	dataless func(fs.FileInfo) bool
+	// scanContext ends when a search must stop.
+	scanContext func(context.Context) (context.Context, context.CancelFunc)
 	// rename is renameExclusive, replaced in tests.
 	rename func(r *os.Root, from, to string) error
 }
@@ -110,6 +115,7 @@ func New(home string) (*Drive, error) {
 	return &Drive{
 		home: home, base: base, main: drive, synced: map[string]*os.Root{},
 		downloads: make(chan struct{}, 4), trash: files.Trash, rename: renameExclusive,
+		scanContext: paging.ScanContext, dataless: onlyInCloud,
 	}, nil
 }
 
@@ -162,10 +168,13 @@ type Page struct {
 	Next    string
 }
 
-// Found is the outcome of a search.
+// Found is one page of a search, in order of path.
 type Found struct {
-	Entries []Entry
-	Partial bool
+	Entries    []Entry
+	Next       string   // empty once everything was searched
+	SearchedTo string   // with Next: the path the search got to
+	Unreadable []string // folders that could not be opened, so nothing in them was searched
+	InCloud    []string // folders that are not on this Mac, so nothing in them was searched
 }
 
 // Written reports what Write did; TrashedTo is where the old file went when it was replaced.
@@ -250,7 +259,7 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 func (d *Drive) entry(t target, rel string, fi fs.FileInfo) Entry {
 	e := Entry{Name: fi.Name(), Path: t.show(rel), Folder: fi.IsDir(), Size: fi.Size(), Modified: fi.ModTime()}
 	if !e.Folder {
-		e.CloudOnly = dataless(fi)
+		e.CloudOnly = d.dataless(fi)
 	}
 	return e
 }
@@ -338,8 +347,9 @@ func (d *Drive) List(ctx context.Context, p string, limit int, cursor string) (P
 	return page, nil
 }
 
-// Search finds names containing nameContains (case-insensitive) below under ("" is everything).
-func (d *Drive) Search(ctx context.Context, nameContains, under string, limit int) (Found, error) {
+// Search finds names containing nameContains (case-insensitive) below under ("" is everything), until
+// the page is full, nothing is left or its time is up. cursor is the Next of a previous page, or empty.
+func (d *Drive) Search(ctx context.Context, nameContains, under string, limit int, cursor string) (Found, error) {
 	fold := func(s string) string { return strings.ToLower(norm.NFC.String(s)) }
 	needle := fold(nameContains)
 	if needle == "" {
@@ -349,27 +359,33 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 	if err != nil {
 		return Found{}, err
 	}
-	var out Found
-	starts := []target{t}
+	starts := []string{""}
 	if under == "" {
-		for _, n := range []string{"Desktop", "Documents"} {
-			r, err := d.syncedRoot(n)
-			if err != nil {
-				out.Partial = true
-			} else if r != nil {
-				starts = append(starts, target{root: r, prefix: n, rel: "."})
-			}
+		starts = append(starts, "Desktop", "Documents")
+	}
+	// The cursor is the last path the search went past, and which of starts that is in.
+	var cur paging.Position
+	if cursor != "" {
+		if cur, err = paging.Parse(cursor); err != nil {
+			return Found{}, err
+		}
+		if cur.At < 0 || cur.At >= int64(len(starts)) || !fs.ValidPath(cur.ID) {
+			return Found{}, paging.ErrCursor
 		}
 	}
+	var out Found
 	limit = clamp(limit)
-	visited := 0
-	stopped := false
+	sctx, cancel := d.scanContext(ctx)
+	defer cancel()
 	stop := errors.New("stop")
-	for k, st := range starts {
-		err := fs.WalkDir(st.root.FS(), st.rel, func(rel string, de fs.DirEntry, err error) error {
-			if cerr := ctx.Err(); cerr != nil {
-				out.Partial = true
-				stopped = true
+	reached, shown := cur, ""
+	search := func(k int64, st target) error {
+		from := ""
+		if k == cur.At {
+			from = cur.ID
+		}
+		return fs.WalkDir(st.root.FS(), st.rel, func(rel string, de fs.DirEntry, err error) error {
+			if sctx.Err() != nil {
 				return stop
 			}
 			if err != nil {
@@ -377,34 +393,72 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 				if rel == st.rel && k == 0 {
 					return mapErr(err)
 				}
-				out.Partial = true
+				out.Unreadable = append(out.Unreadable, st.show(rel))
 				return nil
 			}
-			if de.Type()&fs.ModeSymlink != 0 {
+			// Listing a folder that is not on this Mac waits for iCloud, for longer than a search may take.
+			goIn := func() error {
+				if !de.IsDir() {
+					return nil
+				}
+				if fi, err := de.Info(); err != nil || !d.dataless(fi) {
+					return nil
+				}
+				if rel != from { // the page that ended here has named it
+					out.InCloud = append(out.InCloud, st.show(rel))
+				}
+				return fs.SkipDir
+			}
+			if rel == "." || strings.HasPrefix(from+"/", rel+"/") {
+				return goIn()
+			}
+			if from != "" && slices.Compare(strings.Split(rel, "/"), strings.Split(from, "/")) < 0 {
+				if de.IsDir() {
+					return fs.SkipDir
+				}
 				return nil
 			}
-			if visited++; visited > maxVisited {
-				out.Partial = true
-				stopped = true
-				return stop
-			}
-			if rel != "." && strings.Contains(fold(de.Name()), needle) {
+			if de.Type()&fs.ModeSymlink == 0 && strings.Contains(fold(de.Name()), needle) {
 				if len(out.Entries) == limit {
-					out.Partial = true
-					stopped = true
 					return stop
 				}
 				if fi, err := de.Info(); err == nil {
 					out.Entries = append(out.Entries, d.entry(st, rel, fi))
 				}
 			}
-			return nil
+			reached, shown = paging.Position{At: k, ID: rel}, st.show(rel)
+			return goIn()
 		})
-		if err != nil && !errors.Is(err, stop) {
-			return Found{}, err
+	}
+	for k, name := range starts {
+		k := int64(k)
+		if k < cur.At {
+			continue
 		}
-		if stopped {
-			break
+		st := t
+		if name != "" {
+			r, err := d.syncedRoot(name)
+			if err != nil {
+				out.Unreadable = append(out.Unreadable, name)
+			}
+			if r == nil {
+				continue
+			}
+			st = target{root: r, prefix: name, rel: "."}
+		}
+		err := search(k, st)
+		if errors.Is(err, stop) {
+			if ctx.Err() != nil {
+				return Found{}, ctx.Err()
+			}
+			if reached == cur {
+				return Found{}, sctx.Err() // a page whose cursor stands still would be followed for ever
+			}
+			out.Next, out.SearchedTo = reached.Cursor(), shown
+			return out, nil
+		}
+		if err != nil {
+			return Found{}, err
 		}
 	}
 	return out, nil
@@ -432,7 +486,7 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 	if fi.Size() > maxFileBytes {
 		return attach.Result{}, ErrTooBig
 	}
-	data, err := d.readFile(ctx, t, dataless(fi))
+	data, err := d.readFile(ctx, t, d.dataless(fi))
 	if err != nil {
 		return attach.Result{}, err
 	}
@@ -739,8 +793,8 @@ func openPath(r *os.Root, rel string) (string, fs.FileInfo, error) {
 	return string(buf[:n]), fi, nil
 }
 
-// dataless reports whether fi is an iCloud placeholder whose content is not on this Mac.
-func dataless(fi fs.FileInfo) bool {
+// onlyInCloud reports whether fi is an iCloud placeholder whose content is not on this Mac.
+func onlyInCloud(fi fs.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Flags&sfDataless != 0
 }

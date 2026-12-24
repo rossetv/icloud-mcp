@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 func TestSearchTextFindsBodyAndIgnoresAttachments(t *testing.T) {
@@ -201,7 +203,7 @@ func TestSearchTextFindsAMessageThatStartsToMatchDuringTheSearch(t *testing.T) {
 	s := f.open()
 	s.scanContext = func(ctx context.Context) (context.Context, context.CancelFunc) {
 		f.run("UPDATE summaries SET summary = 'about the needle' WHERE ROWID = 2;")
-		return scanContext(ctx)
+		return paging.ScanContext(ctx)
 	}
 	p, err := s.Search(context.Background(), Query{Text: "needle"})
 	if err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
@@ -277,26 +279,5 @@ func TestSearchTextStopsWhenTheCallIsCancelled(t *testing.T) {
 	}
 	if p, err := s.Search(ctx, Query{Text: "needle"}); !errors.Is(err, context.Canceled) || looks > 5 {
 		t.Errorf("got a page %+v, %v, after %d looks", p, err, looks)
-	}
-}
-
-func TestSearchTextTimeIsHalfOfWhatTheCallHasLeftUpToACeiling(t *testing.T) {
-	for left, want := range map[time.Duration]time.Duration{
-		0:                20 * time.Second, // no deadline
-		10 * time.Second: 5 * time.Second,
-		time.Minute:      20 * time.Second,
-		10 * time.Minute: 20 * time.Second,
-	} {
-		ctx, cancel := context.Background(), context.CancelFunc(func() {})
-		if left > 0 {
-			ctx, cancel = context.WithTimeout(ctx, left)
-		}
-		sctx, stop := scanContext(ctx)
-		end, _ := sctx.Deadline()
-		if got := time.Until(end); got > want || got < want-time.Second {
-			t.Errorf("a call with %v left scans for %v, want %v", left, got, want)
-		}
-		stop()
-		cancel()
 	}
 }

@@ -332,10 +332,10 @@ func TestMailSearchMapsItsArguments(t *testing.T) {
 		{ID: 4, Account: "a1", Name: "Work/Projects", Role: mail.RoleOther},
 	}
 	r.store.page = mail.Page{NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9, Subject: "Hi", From: "x@example.org", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Unread: true}}}
-	res := r.call(t, "mail_search", map[string]any{
+	res := r.call(t, "mail_search", paged[mailSearchIn](t, "mail_search", map[string]any{
 		"mailbox": "inbox", "from": "alex", "to": "me", "subject": "report", "text": "figures",
 		"since": "2026-01-01", "before": "2026-02-01T00:00:00Z", "unread": true, "flagged": false, "limit": 5, "cursor": "c",
-	})
+	}))
 	if res.IsError {
 		t.Fatal(res.text())
 	}
@@ -356,7 +356,7 @@ func TestMailSearchMapsItsArguments(t *testing.T) {
 	if err := json.Unmarshal(res.StructuredContent, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Messages) != 1 || out.Messages[0].ID != 9 || out.NextCursor != "next" || out.Note == "" {
+	if len(out.Messages) != 1 || out.Messages[0].ID != 9 || out.NextCursor == "" || out.Note == "" {
 		t.Errorf("result %s", res.StructuredContent)
 	}
 
@@ -379,7 +379,7 @@ func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
 		r := newMailRig(t)
 		r.store.page = p
 		var out struct{ Note string }
-		if err := json.Unmarshal(r.call(t, "mail_search", map[string]any{"text": "figures", "cursor": cursor}).StructuredContent, &out); err != nil {
+		if err := json.Unmarshal(r.call(t, "mail_search", paged[mailSearchIn](t, "mail_search", map[string]any{"text": "figures", "cursor": cursor})).StructuredContent, &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Note

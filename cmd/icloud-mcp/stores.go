@@ -126,16 +126,14 @@ func (m lazyMessages) Chats(ctx context.Context, limit int, cursor string) (mess
 	return use(m.lazy, func(s *messages.Store) (messages.ChatPage, error) { return s.Chats(ctx, limit, cursor) })
 }
 
-func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.Time, limit int) (messages.MessagePage, error) {
+func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.Time, limit int, cursor string) (messages.MessagePage, error) {
 	return use(m.lazy, func(s *messages.Store) (messages.MessagePage, error) {
-		return s.Messages(ctx, chatID, before, limit)
+		return s.Messages(ctx, chatID, before, limit, cursor)
 	})
 }
 
-func (m lazyMessages) Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error) {
-	return use(m.lazy, func(s *messages.Store) (messages.SearchResult, error) {
-		return s.Search(ctx, text, chatID, since, before, limit)
-	})
+func (m lazyMessages) Search(ctx context.Context, q messages.Query) (messages.SearchPage, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.SearchPage, error) { return s.Search(ctx, q) })
 }
 
 func (m lazyMessages) NewSince(ctx context.Context, markers *marker.Store, limit int) ([]messages.Message, bool, error) {
@@ -164,8 +162,8 @@ func (d lazyDrive) List(ctx context.Context, p string, limit int, cursor string)
 	return use(d.lazy, func(s *drive.Drive) (drive.Page, error) { return s.List(ctx, p, limit, cursor) })
 }
 
-func (d lazyDrive) Search(ctx context.Context, nameContains, under string, limit int) (drive.Found, error) {
-	return use(d.lazy, func(s *drive.Drive) (drive.Found, error) { return s.Search(ctx, nameContains, under, limit) })
+func (d lazyDrive) Search(ctx context.Context, nameContains, under string, limit int, cursor string) (drive.Found, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Found, error) { return s.Search(ctx, nameContains, under, limit, cursor) })
 }
 
 func (d lazyDrive) Read(ctx context.Context, p string) (attach.Result, error) {

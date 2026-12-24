@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 // ErrNotFound is returned for a message id that is not in the store.
@@ -86,7 +87,7 @@ func Open(home string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, root: root, now: time.Now, maxScan: 200, scanContext: scanContext}, nil
+	return &Store{db: db, root: root, now: time.Now, maxScan: 200, scanContext: paging.ScanContext}, nil
 }
 
 // Close closes the database.

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,7 +42,9 @@ func TestMain(m *testing.M) {
 
 var base = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
-func ticks(t time.Time, unit int64) int64 { return (t.Unix() - appleBase) * unit }
+func ticks(t time.Time, unit int64) int64 {
+	return (t.Unix()-appleBase)*unit + int64(t.Nanosecond())*unit/1_000_000_000
+}
 
 func blob(text string) []byte {
 	b := []byte("\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+")
@@ -163,34 +166,75 @@ func TestChatsNewestFirstWithNamesAndUnread(t *testing.T) {
 
 func TestMessagesPageNewestFirstAndFrom(t *testing.T) {
 	s := std(t)
-	p, err := s.Messages(context.Background(), 1, nil, 2)
-	if err != nil || !p.More || len(p.Messages) != 2 || p.Messages[0].ID != 3 || p.Messages[1].From != "me" {
+	p, err := s.Messages(context.Background(), 1, nil, 2, "")
+	if err != nil || p.Next == "" || len(p.Messages) != 2 || p.Messages[0].ID != 3 || p.Messages[1].From != "me" {
 		t.Fatalf("%v %+v", err, p)
 	}
 	before := p.Messages[1].Date
-	p, err = s.Messages(context.Background(), 1, &before, 2)
-	if err != nil || p.More || len(p.Messages) != 1 || p.Messages[0].Text != "first" || p.Messages[0].From != "+15555550101" {
+	p, err = s.Messages(context.Background(), 1, &before, 2, "")
+	if err != nil || p.Next != "" || len(p.Messages) != 1 || p.Messages[0].Text != "first" || p.Messages[0].From != "+15555550101" {
 		t.Fatalf("%v %+v", err, p)
 	}
-	p, _ = s.Messages(context.Background(), 2, nil, 5)
+	p, _ = s.Messages(context.Background(), 2, nil, 5, "")
 	if p.Messages[1].Text != "Hello Needle" {
 		t.Fatalf("attributedBody not used: %+v", p.Messages)
+	}
+}
+
+func ids(ms []Message) []int64 {
+	out := []int64{}
+	for _, m := range ms {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func TestMessagesOfOneSecondAreAllPaged(t *testing.T) {
+	ms := func(n int) time.Time { return base.Add(time.Duration(n) * time.Millisecond) }
+	s := open(t, newHome(t, 1_000_000_000, "",
+		msg{id: 1, chat: 1, handle: 1, text: "a", at: ms(200)},
+		msg{id: 2, chat: 1, handle: 1, text: "b", at: ms(500)},
+		msg{id: 3, chat: 1, handle: 1, text: "c", at: ms(500)},
+		msg{id: 4, chat: 1, handle: 1, text: "d", at: ms(700)},
+	))
+	ctx := context.Background()
+	var got []int64
+	cursor := ""
+	for range 10 {
+		p, err := s.Messages(ctx, 1, nil, 1, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ids(p.Messages)...)
+		if cursor = p.Next; cursor == "" {
+			break
+		}
+	}
+	if !slices.Equal(got, []int64{4, 3, 2, 1}) {
+		t.Errorf("paged %v", got)
+	}
+	last := ms(700)
+	if p, err := s.Messages(ctx, 1, &last, 10, ""); err != nil || !slices.Equal(ids(p.Messages), []int64{3, 2, 1}) {
+		t.Errorf("before the last: %v %v", err, ids(p.Messages))
+	}
+	if r, err := s.Search(ctx, Query{Text: "c", Since: &last}); err != nil || len(r.Messages) != 0 {
+		t.Errorf("since the last: %v %v", err, ids(r.Messages))
 	}
 }
 
 func TestDatesInSecondsAndNanoseconds(t *testing.T) {
 	for _, unit := range []int64{1, 1_000_000_000} {
 		s := open(t, newHome(t, unit, "", msg{id: 1, chat: 1, handle: 1, text: "x", at: base}))
-		p, err := s.Messages(context.Background(), 1, nil, 5)
+		p, err := s.Messages(context.Background(), 1, nil, 5, "")
 		if err != nil || len(p.Messages) != 1 || !p.Messages[0].Date.Equal(base) {
 			t.Fatalf("unit %d: %v %+v", unit, err, p)
 		}
 		after := base.Add(time.Second)
-		p, _ = s.Messages(context.Background(), 1, &after, 5)
+		p, _ = s.Messages(context.Background(), 1, &after, 5, "")
 		if len(p.Messages) != 1 {
 			t.Fatalf("unit %d: before filter lost the message", unit)
 		}
-		p, _ = s.Messages(context.Background(), 1, &base, 5)
+		p, _ = s.Messages(context.Background(), 1, &base, 5, "")
 		if len(p.Messages) != 0 {
 			t.Fatalf("unit %d: before filter kept a later message", unit)
 		}
@@ -200,39 +244,27 @@ func TestDatesInSecondsAndNanoseconds(t *testing.T) {
 func TestSearchEscapesLikeAndDecodesBodies(t *testing.T) {
 	s := std(t)
 	ctx := context.Background()
-	r, err := s.Search(ctx, "100%_", nil, nil, nil, 10)
+	r, err := s.Search(ctx, Query{Text: "100%_", Limit: 10})
 	if err != nil || len(r.Messages) != 1 || r.Messages[0].ID != 3 {
 		t.Fatalf("%v %+v", err, r)
 	}
-	if r, _ = s.Search(ctx, `\`, nil, nil, nil, 10); len(r.Messages) != 1 {
+	if r, _ = s.Search(ctx, Query{Text: `\`, Limit: 10}); len(r.Messages) != 1 {
 		t.Fatalf("backslash: %+v", r)
 	}
-	r, _ = s.Search(ctx, "needle", nil, nil, nil, 10)
-	if len(r.Messages) != 1 || r.Messages[0].ID != 4 || r.Partial {
+	r, _ = s.Search(ctx, Query{Text: "needle", Limit: 10})
+	if len(r.Messages) != 1 || r.Messages[0].ID != 4 || r.Next != "" {
 		t.Fatalf("%+v", r)
 	}
 	one := int64(1)
-	if r, _ = s.Search(ctx, "needle", &one, nil, nil, 10); len(r.Messages) != 0 {
+	if r, _ = s.Search(ctx, Query{Text: "needle", ChatID: &one, Limit: 10}); len(r.Messages) != 0 {
 		t.Fatalf("chat filter ignored: %+v", r)
 	}
 	since := base.Add(4 * time.Minute)
-	if r, _ = s.Search(ctx, "done", nil, &since, nil, 10); len(r.Messages) != 1 || r.Messages[0].ID != 5 {
+	if r, _ = s.Search(ctx, Query{Text: "done", Since: &since, Limit: 10}); len(r.Messages) != 1 || r.Messages[0].ID != 5 {
 		t.Fatalf("since: %+v", r)
 	}
-	if _, err := s.Search(ctx, " ", nil, nil, nil, 10); err == nil {
+	if _, err := s.Search(ctx, Query{Text: " ", Limit: 10}); err == nil {
 		t.Fatal("empty search accepted")
-	}
-}
-
-func TestSearchMarksPartialWhenBodyScanIsCapped(t *testing.T) {
-	var ms []msg
-	for i := 1; i <= maxBlobScan+1; i++ {
-		ms = append(ms, msg{id: i, chat: 1, handle: 1, body: blob("abc"), at: base.Add(time.Duration(i) * time.Second)})
-	}
-	s := open(t, newHome(t, 1_000_000_000, "", ms...))
-	r, err := s.Search(context.Background(), "abc", nil, nil, nil, 1000)
-	if err != nil || !r.Partial || len(r.Messages) != maxLimit {
-		t.Fatalf("%v partial=%v n=%d", err, r.Partial, len(r.Messages))
 	}
 }
 
@@ -304,7 +336,7 @@ func TestAttachmentOpensInsideFenceAndReportsMissing(t *testing.T) {
 	if err != nil || r.Note != "not on this Mac" || r.Name != "gone.png" || r.MIME != "image/png" || r.Size != 99 {
 		t.Fatalf("%v %+v", err, r)
 	}
-	p, _ := s.Messages(ctx, 1, nil, 5)
+	p, _ := s.Messages(ctx, 1, nil, 5, "")
 	a := p.Messages[0].Attachments
 	if len(a) != 2 || !a[0].Available || a[1].Available {
 		t.Fatalf("%+v", a)
@@ -399,6 +431,28 @@ func TestNewSinceMovesMarkerOnlyPastWhatItReturned(t *testing.T) {
 	}
 }
 
+func TestNewSinceRemembersAFirstCallThatFoundNothing(t *testing.T) {
+	home := newHome(t, 1_000_000_000, "", msg{id: 1, chat: 1, handle: 1, text: "ancient", at: base.Add(-48 * time.Hour)})
+	s := open(t, home)
+	mk, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if ms, _, err := s.NewSince(ctx, mk, 5); err != nil || len(ms) != 0 {
+		t.Fatalf("%v %+v", err, ms)
+	}
+	add := exec.Command("/usr/bin/sqlite3", filepath.Join(home, "Library", "Messages", "chat.db"),
+		fmt.Sprintf("insert into message(ROWID,text,handle_id,date,is_from_me) values (2,'soon after',1,%d,0)", ticks(base.Add(2*time.Hour), 1_000_000_000)))
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	s.now = func() time.Time { return base.Add(7 * 24 * time.Hour) }
+	if ms, _, err := s.NewSince(ctx, mk, 5); err != nil || !slices.Equal(ids(ms), []int64{2}) {
+		t.Errorf("a week later: %v %v", err, ids(ms))
+	}
+}
+
 func TestSendValidatesBeforeTouchingMessages(t *testing.T) {
 	ctx := context.Background()
 	file := filepath.Join(t.TempDir(), "f.txt")
@@ -465,7 +519,7 @@ func TestMessagesFromMeCarryTheirStatus(t *testing.T) {
 		msg{id: 4, chat: 2, text: "arrived", at: base.Add(3 * time.Minute), fromMe: true, sent: true, delivered: true},
 		msg{id: 5, chat: 2, text: "bounced", at: base.Add(4 * time.Minute), fromMe: true, sent: true, code: 22},
 	))
-	p, err := s.Messages(context.Background(), 2, nil, 10)
+	p, err := s.Messages(context.Background(), 2, nil, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,16 +624,16 @@ func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
 	for _, unit := range []int64{1, 1_000_000_000} {
 		s := open(t, newHome(t, unit, "", msg{id: 1, chat: 1, handle: 1, text: "needle", at: base}))
 		ctx := context.Background()
-		if p, err := s.Messages(ctx, 1, &year9999, 5); err != nil || len(p.Messages) != 1 {
+		if p, err := s.Messages(ctx, 1, &year9999, 5, ""); err != nil || len(p.Messages) != 1 {
 			t.Errorf("unit %d: before year 9999: %v %+v", unit, err, p)
 		}
-		if p, _ := s.Messages(ctx, 1, &year1, 5); len(p.Messages) != 0 {
+		if p, _ := s.Messages(ctx, 1, &year1, 5, ""); len(p.Messages) != 0 {
 			t.Errorf("unit %d: before year 1 kept a message", unit)
 		}
-		if r, err := s.Search(ctx, "needle", nil, &year1, nil, 5); err != nil || len(r.Messages) != 1 {
+		if r, err := s.Search(ctx, Query{Text: "needle", Since: &year1, Limit: 5}); err != nil || len(r.Messages) != 1 {
 			t.Errorf("unit %d: since year 1: %v %+v", unit, err, r)
 		}
-		if r, _ := s.Search(ctx, "needle", nil, &year9999, nil, 5); len(r.Messages) != 0 {
+		if r, _ := s.Search(ctx, Query{Text: "needle", Since: &year9999, Limit: 5}); len(r.Messages) != 0 {
 			t.Errorf("unit %d: since year 9999 kept a message", unit)
 		}
 	}
@@ -587,7 +641,7 @@ func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
 
 func TestSearchFindsBodiesOfMessagesWithEmptyText(t *testing.T) {
 	s := open(t, newHome(t, 1_000_000_000, "", msg{id: 1, chat: 1, handle: 1, blankText: true, body: blob("Hello Needle"), at: base}))
-	r, err := s.Search(context.Background(), "needle", nil, nil, nil, 10)
+	r, err := s.Search(context.Background(), Query{Text: "needle", Limit: 10})
 	if err != nil || len(r.Messages) != 1 || r.Messages[0].Text != "Hello Needle" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -603,7 +657,7 @@ func TestAttachmentsOfAPageComeFromOneQuery(t *testing.T) {
 	}
 	extra += "insert into attachment values (900,'x','second.txt','text/plain',1);insert into message_attachment_join values (7,900);"
 	s := open(t, newHome(t, 1_000_000_000, extra, ms...))
-	p, err := s.Messages(context.Background(), 1, nil, 200)
+	p, err := s.Messages(context.Background(), 1, nil, 200, "")
 	if err != nil || len(p.Messages) != 200 {
 		t.Fatalf("%v %d", err, len(p.Messages))
 	}

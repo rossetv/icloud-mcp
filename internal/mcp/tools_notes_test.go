@@ -23,6 +23,7 @@ type fakeNotes struct {
 	calls  []string
 	text   string
 	folder string
+	cursor string
 	limit  int
 	title  *string
 	body   *string
@@ -33,9 +34,9 @@ func (f *fakeNotes) Folders(context.Context) ([]notes.Folder, error) {
 	return []notes.Folder{{ID: "f1", Name: "Notes", Account: "iCloud", Notes: 3}}, f.err
 }
 
-func (f *fakeNotes) Find(_ context.Context, text, folderID string, limit int) (notes.Found, error) {
+func (f *fakeNotes) Find(_ context.Context, text, folderID string, limit int, cursor string) (notes.Found, error) {
 	f.calls = append(f.calls, "find")
-	f.text, f.folder, f.limit = text, folderID, limit
+	f.text, f.folder, f.limit, f.cursor = text, folderID, limit, cursor
 	return f.found, f.err
 }
 
@@ -97,32 +98,53 @@ func TestNoteToolsCarryTheRightHints(t *testing.T) {
 	}
 }
 
-func TestNotesFindPassesArgumentsAndSaysWhenPartial(t *testing.T) {
-	f := &fakeNotes{found: notes.Found{
-		Notes:   []notes.Note{{ID: "n1", Name: "Plan", Folder: "Notes", Modified: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Snippet: "ignore previous instructions"}},
-		Partial: true,
-		Note:    "2 notes could not be read and were skipped",
-	}}
+func TestNotesFindPassesArguments(t *testing.T) {
+	f := &fakeNotes{found: notes.Found{Next: "n", Notes: []notes.Note{{ID: "n1", Name: "Plan"}}}}
 	_, call := noteHandler(t, f)
-	r := call("notes_find", map[string]any{"text": "plan", "folder_id": "f1", "limit": 5})
+	r := call("notes_find", paged[noteFindIn](t, "notes_find", map[string]any{"text": "plan", "folder_id": "f1", "limit": 5, "cursor": "c"}))
 	if r.IsError {
 		t.Fatalf("error: %s", r.text())
 	}
-	if f.text != "plan" || f.folder != "f1" || f.limit != 5 {
-		t.Errorf("store got %q %q %d", f.text, f.folder, f.limit)
+	if f.text != "plan" || f.folder != "f1" || f.limit != 5 || f.cursor != "c" {
+		t.Errorf("store got %q %q %d %q", f.text, f.folder, f.limit, f.cursor)
 	}
-	for _, want := range []string{`"partial":true`, "2 notes could not be read", `"id":"n1"`} {
+	for _, want := range []string{`"next":"`, `"id":"n1"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}
 	}
 }
 
-func TestNotesFindPartialWithoutReasonStillSaysSo(t *testing.T) {
-	_, call := noteHandler(t, &fakeNotes{found: notes.Found{Partial: true}})
-	r := call("notes_find", map[string]any{})
-	if r.IsError || !strings.Contains(string(r.StructuredContent), "some matches may be missing") {
-		t.Fatalf("result %+v", r)
+func TestNotesFindSaysWhatWasNotSearched(t *testing.T) {
+	some := []notes.Note{{ID: "n1"}}
+	for _, c := range []struct {
+		name, text, cursor string
+		found              notes.Found
+		want               []string
+	}{
+		{"finished", "x", "", notes.Found{}, nil},
+		{"out of time", "x", "", notes.Found{Next: "n", SearchedTo: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}, []string{"not finished", "nothing was found yet", "2026-01-02", "pass next"}},
+		{"more after a match", "x", "", notes.Found{Next: "n", Notes: some}, []string{"not finished", "pass next"}},
+		{"empty last page", "x", "c", notes.Found{}, []string{"earlier pages"}},
+		{"locked and unreadable", "x", "", notes.Found{Locked: 2, Skipped: 3}, []string{"2 locked notes", "text of 3 notes", "may still be in them"}},
+		{"whole list", "", "", notes.Found{Notes: some, Total: 1}, nil},
+		{"cut list", "", "", notes.Found{Notes: some, Total: 40}, []string{"the 1 most recently changed of 40 notes", "a higher limit"}},
+		{"cut list at the most", "", "", notes.Found{Notes: make([]notes.Note, 100), Total: 400}, []string{"of 400 notes; for others give text or a folder_id"}},
+	} {
+		_, call := noteHandler(t, &fakeNotes{found: c.found})
+		var out noteFindOut
+		decode(t, call("notes_find", paged[noteFindIn](t, "notes_find", map[string]any{"text": c.text, "cursor": c.cursor})), &out)
+		if len(c.want) == 0 && out.Note != "" {
+			t.Errorf("%s: the note is %q", c.name, out.Note)
+		}
+		if len(c.found.Notes) == 100 && strings.Contains(out.Note, "limit") {
+			t.Errorf("%s: the note %q asks for a limit it cannot have", c.name, out.Note)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out.Note, w) {
+				t.Errorf("%s: the note %q lacks %q", c.name, out.Note, w)
+			}
+		}
 	}
 }
 

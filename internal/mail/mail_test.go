@@ -543,6 +543,28 @@ func TestNewSince(t *testing.T) {
 	}
 }
 
+func TestNewSinceRemembersAFirstCallThatFoundNothing(t *testing.T) {
+	old := msg{id: 1, subject: "ancient", date: noon.Add(-30 * time.Hour)}
+	f := newFixture(t, true)
+	f.add(old)
+	ctx := context.Background()
+	markers, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := f.open().NewSince(ctx, markers, 5); err != nil || len(p.Items) != 0 {
+		t.Fatalf("first = %v %v", ids(p.Items), err)
+	}
+	f = newFixture(t, true)
+	f.add(old)
+	f.add(msg{id: 2, subject: "soon after", read: true, date: noon.Add(2 * time.Hour)})
+	s := f.open()
+	s.now = func() time.Time { return noon.Add(7 * 24 * time.Hour) }
+	if p, err := s.NewSince(ctx, markers, 5); err != nil || !slices.Equal(ids(p.Items), []int64{2}) {
+		t.Errorf("a week later = %v %v", ids(p.Items), err)
+	}
+}
+
 func TestSearchMailboxIncludesLabelledMessages(t *testing.T) {
 	f := newFixture(t, true)
 	f.add(msg{id: 1, subject: "gmail inbox", box: 8, labels: []int64{1}, date: noon.Add(-1 * time.Hour)})

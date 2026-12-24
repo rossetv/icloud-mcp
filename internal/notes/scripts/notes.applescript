@@ -102,61 +102,29 @@ on describeNote(n)
 	end tell
 end describeNote
 
-on findByName(q, folderID, cap)
-	with timeout of 120 seconds
-		tell application "Notes"
-			set trashed to {}
-			if folderID is "" then
-				set trashed to my trashedIds()
-				set hits to notes whose name contains q
-			else
-				set f to my folderWithId(folderID)
-				set hits to notes of f whose name contains q
-			end if
-			set out to {}
-			repeat with n in hits
-				if (count of out) ≥ cap then exit repeat
-				if trashed does not contain (id of n) then set end of out to my describeNote(n)
-			end repeat
-			return out
-		end tell
-	end timeout
-end findByName
-
-on findByBody(q, folderID, cap, budget)
+-- Looks for q in the text of the notes nids, in their order, until there are cap hits or budget seconds
+-- are over. passed is how many notes it went through, skipped how many of those could not be read.
+on searchNotes(q, nids, cap, budget)
 	set deadline to (current date) + budget
 	with timeout of (budget + 5) seconds
 		tell application "Notes"
-			set trashed to {}
-			if folderID is "" then
-				set trashed to my trashedIds()
-				set pool to notes
-			else
-				set f to my folderWithId(folderID)
-				set pool to notes of f
-			end if
 			set out to {}
-			set finished to true
+			set passed to 0
 			set skipped to 0
-			repeat with n in pool
-				if (current date) > deadline then
-					set finished to false
-					exit repeat
-				end if
-				if (count of out) ≥ cap then exit repeat
+			repeat with nid in nids
+				if (current date) > deadline or (count of out) ≥ cap then exit repeat
 				try
-					-- A locked note has no text to search, and reading it fails; that is not a skipped note.
-					if not (password protected of n) then
-						if (plaintext of n) contains q and trashed does not contain (id of n) then set end of out to my describeNote(n)
-					end if
+					set n to note id (contents of nid)
+					if (plaintext of n) contains q then set end of out to my describeNote(n)
 				on error
 					set skipped to skipped + 1
 				end try
+				set passed to passed + 1
 			end repeat
-			return {complete:finished, hits:out, skipped:skipped}
+			return {passed:passed, hits:out, skipped:skipped}
 		end tell
 	end timeout
-end findByBody
+end searchNotes
 
 on readNote(nid)
 	with timeout of 60 seconds
@@ -256,9 +224,9 @@ end containerName
 on listNotes(folderID)
 	with timeout of 60 seconds
 		tell application "Notes"
-			if folderID is "" then return {ids:(id of notes), mtimes:(modification date of notes), trashed:(my trashedIds())}
+			if folderID is "" then return {ids:(id of notes), nnames:(name of notes), ctimes:(creation date of notes), mtimes:(modification date of notes), lockeds:(password protected of notes), trashed:(my trashedIds())}
 			set f to my folderWithId(folderID)
-			return {ids:(id of notes of f), mtimes:(modification date of notes of f), trashed:{}}
+			return {ids:(id of notes of f), nnames:(name of notes of f), ctimes:(creation date of notes of f), mtimes:(modification date of notes of f), lockeds:(password protected of notes of f), trashed:{}}
 		end tell
 	end timeout
 end listNotes

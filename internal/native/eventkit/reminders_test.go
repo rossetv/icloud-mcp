@@ -490,7 +490,7 @@ func TestCompletingARepeatSaysThatThisTimeIsDoneAndWhenTheNextIs(t *testing.T) {
 		"not a repeat":              {`"due":"2026-03-02T10:00:00","completed":true`, "", nil},
 	} {
 		_, s := newFake(map[string]string{"updateReminder": `{"result":{"id":"r","listId":"l","title":"Vitamins",` + c.reply + `}}`,
-			"reminders": `{"result":{"reminders":[` + c.open + `]}}`})
+			"reminders": `{"result":{"items":[` + c.open + `]}}`})
 		r, err := s.CompleteReminder(t.Context(), "r", true, nil)
 		if err != nil || (len(c.want) == 0) != (r.Also == "") {
 			t.Errorf("%s: also %q, %v", name, r.Also, err)
@@ -508,15 +508,15 @@ func TestCompletingARepeatSaysThatThisTimeIsDoneAndWhenTheNextIs(t *testing.T) {
 }
 
 func TestOneOddReminderDoesNotHideTheOthers(t *testing.T) {
-	_, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[
+	_, s := newFake(map[string]string{"reminders": `{"result":{"items":[
 	 {"id":"odd","title":"Odd","due":"soon","completionDate":"long ago","alarmsAt":["later"],"timeZone":"Mars/Olympus"},
 	 {"id":"day","title":"Day","due":"2026-03-05"},
 	 {"id":"zone","title":"Zone","due":"2026-03-04T23:00:00Z","timeZone":"UTC"}]}}`})
-	rs, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0)
+	rs, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, "")
 	if err != nil || len(rs) != 3 {
 		t.Fatalf("%d reminders, %v", len(rs), err)
 	}
-	if odd := rs[2]; odd.ID != "odd" || odd.Due != "" || len(odd.Other) != 3 {
+	if odd := rs[0]; odd.ID != "odd" || odd.Due != "" || len(odd.Other) != 3 {
 		t.Errorf("odd %+v", odd)
 	}
 }
@@ -524,12 +524,11 @@ func TestOneOddReminderDoesNotHideTheOthers(t *testing.T) {
 func TestAFloatingDueTimeIsSortedAndFilteredByThisMacsClock(t *testing.T) {
 	noon := time.Date(2026, 3, 5, 12, 0, 0, 0, time.Local)
 	zoned := func(at time.Time) string { return at.UTC().Format(time.RFC3339) }
-	_, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[
-	 {"id":"after","due":"` + zoned(noon.Add(time.Minute)) + `","timeZone":"Asia/Tokyo"},
-	 {"id":"clock","due":"2026-03-05T12:00:00"},
-	 {"id":"before","due":"` + zoned(noon.Add(-time.Minute)) + `","timeZone":"Asia/Tokyo"}]}}`})
-	rs, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, &noon, 0)
-	if err != nil || len(rs) != 2 || rs[0].ID != "before" || rs[1].ID != "clock" {
-		t.Errorf("due up to noon: %+v, %v", rs, err)
+	got := draftPages(t, map[string]any{"limit": 9, "dueTo": zoned(noon), "reminders": []map[string]any{
+		{"title": "after", "due": zoned(noon.Add(time.Minute)), "timeZone": "Asia/Tokyo"},
+		{"title": "clock", "due": "2026-03-05T12:00:00"},
+		{"title": "before", "due": zoned(noon.Add(-time.Minute)), "timeZone": "Asia/Tokyo"}}})
+	if len(got) != 1 || !slices.Equal(got[0], []string{"before", "clock"}) {
+		t.Errorf("due up to noon: %q", got)
 	}
 }

@@ -62,6 +62,22 @@ func TestSearchContactsCapsItsResultAndSaysWhenThereIsMore(t *testing.T) {
 	}
 }
 
+func TestAnEmptyContactSearchSaysWhatItLookedAt(t *testing.T) {
+	f := &fakeContacts{}
+	find := func() (out searchContactsOut) {
+		res, _ := callWith(t, ContactTools(f), "contact_search", map[string]any{"query": "555 0100"})
+		decode(t, res, &out)
+		return out
+	}
+	if out := find(); !strings.Contains(out.Note, "other fields were not searched") || !strings.Contains(out.Note, "country code") {
+		t.Errorf("nothing found: the note is %q", out.Note)
+	}
+	f.found = []contacts.Summary{{ID: "1"}}
+	if out := find(); out.Note != "" {
+		t.Errorf("found: the note is %q", out.Note)
+	}
+}
+
 func TestCreateContactPassesItsFieldsAndIsAudited(t *testing.T) {
 	f := &fakeContacts{returned: contacts.Contact{ID: "c1"}}
 	_, entries := callWith(t, ContactTools(f), "contact_create", map[string]any{
