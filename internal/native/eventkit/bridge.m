@@ -1316,6 +1316,8 @@ static NSString *reachOf(EKEvent *e, NSDictionary *a, Series *s) {
 	return [NSString stringWithFormat:@"the occurrence on %@ and later ones were changed, and moved if their time was; %@", at, stay];
 }
 
+static BOOL sameTitle(NSString *x, NSString *y) { return [x ?: @"" isEqualToString:y ?: @""]; }
+
 // checkBefore makes sure that what was to stay of a repeat did.
 static void checkBefore(EKEvent *before, NSMutableArray *also) {
 	if (!before) return;
@@ -1323,7 +1325,7 @@ static void checkBefore(EKEvent *before, NSMutableArray *also) {
 		NSDate *from = [before.startDate dateByAddingTimeInterval:-1], *to = [before.startDate dateByAddingTimeInterval:1];
 		EKEventStore *fresh = [EKEventStore new];
 		for (EKEvent *x in [fresh eventsMatchingPredicate:[fresh predicateForEventsWithStartDate:from endDate:to calendars:nil]])
-			if (fabs([x.startDate timeIntervalSinceDate:before.startDate]) < 1 && [x.title isEqualToString:before.title]) return;
+			if (fabs([x.startDate timeIntervalSinceDate:before.startDate]) < 1 && sameTitle(x.title, before.title)) return;
 	} @catch (NSException *ex) {
 	}
 	[also addObject:[NSString stringWithFormat:@"BUT the occurrence before it, on %@, was not found again: tell the owner, and look at the calendar", spoken(before.startDate, before)]];
@@ -1742,6 +1744,7 @@ static id run(NSString *op, NSDictionary *a) {
 		d[@"also"] = also;
 		return d;
 	}
+	if ([op isEqualToString:@"draftTitles"]) return sameTitle(str(a[@"title"]), str(a[@"other"])) ? @YES : @NO;
 	if ([op isEqualToString:@"draftSharing"]) return sharingOf([EKCalendar calendarForEntityType:EKEntityTypeEvent eventStore:store()]);
 	if ([op isEqualToString:@"draftEvent"]) return draftEvent(a);
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);

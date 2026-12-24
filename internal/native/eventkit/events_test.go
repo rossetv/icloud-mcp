@@ -809,3 +809,18 @@ func TestNewAlarmsKeepAnEmailAndNameASoundThatWent(t *testing.T) {
 		t.Errorf("no such alarm was touched: also %q", e.Also)
 	}
 }
+
+func TestAnOccurrenceWithoutATitleIsFoundAgain(t *testing.T) {
+	for args, want := range map[[2]string]string{{"", ""}: "true", {"Class", "Class"}: "true", {"Class", ""}: "false"} {
+		named := map[string]any{}
+		for i, key := range []string{"title", "other"} {
+			if args[i] != "" {
+				named[key] = args[i]
+			}
+		}
+		body, _ := json.Marshal(request{Op: "draftTitles", Args: named})
+		if got := nativeInvoke(string(body)); got != `{"result":`+want+`}` {
+			t.Errorf("%q: %s", args, got)
+		}
+	}
+}
