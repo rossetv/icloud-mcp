@@ -107,11 +107,11 @@ func TestDriveToolsCarryTheRightHints(t *testing.T) {
 func TestDriveListPassesArgumentsAndShowsCloudOnlyAndUnavailable(t *testing.T) {
 	f := &fakeDrive{}
 	_, call := driveHandler(t, f)
-	r := call("drive_list", map[string]any{"path": "Docs", "limit": 10, "cursor": "5"})
+	r := call("drive_list", paged[driveListIn](t, "drive_list", map[string]any{"path": "Docs", "limit": 10, "cursor": "5"}))
 	if r.IsError || f.path != "Docs" || f.limit != 10 || f.cursor != "5" {
 		t.Fatalf("result %+v, store got %q %d %q", r, f.path, f.limit, f.cursor)
 	}
-	for _, want := range []string{`"cloud_only":true`, `"next":"100"`, `"unavailable":"needs Full Disk Access to be granted"`} {
+	for _, want := range []string{`"cloud_only":true`, `"next":"`, `"unavailable":"needs Full Disk Access to be granted"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}
@@ -126,7 +126,7 @@ func TestDriveSearchSaysWhatWasNotSearched(t *testing.T) {
 	}
 	find := func(found drive.Found, cursor string) (out driveSearchOut) {
 		f.found = found
-		decode(t, call("drive_search", map[string]any{"name": "report", "limit": 5, "cursor": cursor}), &out)
+		decode(t, call("drive_search", paged[driveSearchIn](t, "drive_search", map[string]any{"name": "report", "limit": 5, "cursor": cursor})), &out)
 		if f.path != "report" || f.limit != 5 || f.cursor != cursor {
 			t.Errorf("store got %q %d %q", f.path, f.limit, f.cursor)
 		}
@@ -135,7 +135,7 @@ func TestDriveSearchSaysWhatWasNotSearched(t *testing.T) {
 	if out := find(drive.Found{}, ""); out.Note != "" {
 		t.Errorf("finished: %q", out.Note)
 	}
-	if out := find(drive.Found{Next: "n", SearchedTo: "a/b"}, ""); out.Next != "n" || out.SearchedTo != "a/b" || !strings.Contains(out.Note, "nothing was found yet") {
+	if out := find(drive.Found{Next: "n", SearchedTo: "a/b"}, ""); out.Next == "" || out.SearchedTo != "a/b" || !strings.Contains(out.Note, "nothing was found yet") {
 		t.Errorf("out of time: %+v", out)
 	}
 	if out := find(drive.Found{}, "c"); !strings.Contains(out.Note, "earlier pages") {

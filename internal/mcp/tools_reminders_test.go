@@ -95,14 +95,14 @@ func TestTheReminderToolsStaySmall(t *testing.T) {
 
 func TestFindRemindersPassesItsFiltersAndPages(t *testing.T) {
 	f := &fakeReminders{found: []eventkit.Reminder{{ID: "a"}}, next: "n"}
-	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{
-		"text": "milk", "completed": false, "dueFrom": "2026-03-01T00:00:00Z", "dueTo": "2026-03-02T00:00:00Z", "limit": 1, "cursor": "c"})
+	res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", paged[findRemindersIn](t, "reminder_find", map[string]any{
+		"text": "milk", "completed": false, "dueFrom": "2026-03-01T00:00:00Z", "dueTo": "2026-03-02T00:00:00Z", "limit": 1, "cursor": "c"}))
 	var out findRemindersOut
 	decode(t, res, &out)
 	if f.gotText != "milk" || f.gotDone == nil || *f.gotDone || f.gotFrom == nil || f.gotTo == nil || f.gotLimit != 1 || f.gotCursor != "c" {
 		t.Errorf("got %q %v %v %v %d %q", f.gotText, f.gotDone, f.gotFrom, f.gotTo, f.gotLimit, f.gotCursor)
 	}
-	if len(out.Reminders) != 1 || out.Next != "n" {
+	if len(out.Reminders) != 1 || out.Next == "" {
 		t.Errorf("returned %d, next %q", len(out.Reminders), out.Next)
 	}
 }
@@ -363,7 +363,7 @@ func TestReminderPermissionAndMissingItemAreInPlainWords(t *testing.T) {
 func TestAnEmptyLastPageOfRemindersIsNotNoResults(t *testing.T) {
 	f := &fakeReminders{}
 	for cursor, want := range map[string]string{"": "", "c": "nothing more was found after the earlier pages"} {
-		res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", map[string]any{"text": "milk", "cursor": cursor})
+		res, _ := callWith(t, ReminderTools(f, noPlaces), "reminder_find", paged[findRemindersIn](t, "reminder_find", map[string]any{"text": "milk", "cursor": cursor}))
 		var out findRemindersOut
 		decode(t, res, &out)
 		if out.Note != want {

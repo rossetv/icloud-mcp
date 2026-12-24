@@ -101,14 +101,14 @@ func TestNoteToolsCarryTheRightHints(t *testing.T) {
 func TestNotesFindPassesArguments(t *testing.T) {
 	f := &fakeNotes{found: notes.Found{Next: "n", Notes: []notes.Note{{ID: "n1", Name: "Plan"}}}}
 	_, call := noteHandler(t, f)
-	r := call("notes_find", map[string]any{"text": "plan", "folder_id": "f1", "limit": 5, "cursor": "c"})
+	r := call("notes_find", paged[noteFindIn](t, "notes_find", map[string]any{"text": "plan", "folder_id": "f1", "limit": 5, "cursor": "c"}))
 	if r.IsError {
 		t.Fatalf("error: %s", r.text())
 	}
 	if f.text != "plan" || f.folder != "f1" || f.limit != 5 || f.cursor != "c" {
 		t.Errorf("store got %q %q %d %q", f.text, f.folder, f.limit, f.cursor)
 	}
-	for _, want := range []string{`"next":"n"`, `"id":"n1"`} {
+	for _, want := range []string{`"next":"`, `"id":"n1"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}
@@ -133,7 +133,7 @@ func TestNotesFindSaysWhatWasNotSearched(t *testing.T) {
 	} {
 		_, call := noteHandler(t, &fakeNotes{found: c.found})
 		var out noteFindOut
-		decode(t, call("notes_find", map[string]any{"text": c.text, "cursor": c.cursor}), &out)
+		decode(t, call("notes_find", paged[noteFindIn](t, "notes_find", map[string]any{"text": c.text, "cursor": c.cursor})), &out)
 		if len(c.want) == 0 && out.Note != "" {
 			t.Errorf("%s: the note is %q", c.name, out.Note)
 		}

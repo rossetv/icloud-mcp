@@ -207,14 +207,14 @@ func TestSendToolsAskForConfirmationExactlyOnce(t *testing.T) {
 
 func TestMessagesReadMapsArgumentsAndShowsAttachments(t *testing.T) {
 	rig := newMessagesRig(t)
-	r := rig.call("messages_read", map[string]any{"chat_id": 7, "before": "2026-01-02T03:04:05Z", "limit": 3, "cursor": "c"})
+	r := rig.call("messages_read", paged[messagesReadIn](t, "messages_read", map[string]any{"chat_id": 7, "before": "2026-01-02T03:04:05Z", "limit": 3, "cursor": "c"}))
 	if r.IsError {
 		t.Fatal(r.text())
 	}
 	if rig.store.chatID != 7 || rig.store.limit != 3 || rig.store.cursor != "c" || rig.store.before == nil || rig.store.before.Year() != 2026 {
 		t.Errorf("store got %d %d %v", rig.store.chatID, rig.store.limit, rig.store.before)
 	}
-	for _, want := range []string{`"next":"older"`, `"name":"a.png"`, `"available":true`, `"voice_message":true`, `"transcript":"see you at eight"`} {
+	for _, want := range []string{`"next":"`, `"name":"a.png"`, `"available":true`, `"voice_message":true`, `"transcript":"see you at eight"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}
@@ -223,14 +223,14 @@ func TestMessagesReadMapsArgumentsAndShowsAttachments(t *testing.T) {
 
 func TestMessagesListAndSearch(t *testing.T) {
 	rig := newMessagesRig(t)
-	r := rig.call("messages_list_chats", map[string]any{"limit": 4, "cursor": "2"})
-	if r.IsError || rig.store.limit != 4 || rig.store.cursor != "2" || !strings.Contains(string(r.StructuredContent), `"next":"50"`) {
+	r := rig.call("messages_list_chats", paged[chatsIn](t, "messages_list_chats", map[string]any{"limit": 4, "cursor": "2"}))
+	if r.IsError || rig.store.limit != 4 || rig.store.cursor != "2" || !strings.Contains(string(r.StructuredContent), `"next":"`) {
 		t.Fatalf("list %+v", r)
 	}
 	if r = rig.call("messages_search", map[string]any{"text": " "}); !r.IsError {
 		t.Error("blank search accepted")
 	}
-	r = rig.call("messages_search", map[string]any{"text": "lunch", "chat_id": 7, "since": "2026-01-01T00:00:00Z", "limit": 9, "cursor": "c"})
+	r = rig.call("messages_search", paged[messagesSearchIn](t, "messages_search", map[string]any{"text": "lunch", "chat_id": 7, "since": "2026-01-01T00:00:00Z", "limit": 9, "cursor": "c"}))
 	if q := rig.store.query; r.IsError || q.Text != "lunch" || *q.ChatID != 7 || q.Since == nil || q.Limit != 9 || q.Cursor != "c" {
 		t.Fatalf("search %+v for %+v", r, q)
 	}
@@ -241,8 +241,8 @@ func TestMessagesSearchSaysWhatWasNotSearched(t *testing.T) {
 	note := func(cursor string, p messages.SearchPage) string {
 		rig.store.page = p
 		var out struct{ Next, Note string }
-		decode(t, rig.call("messages_search", map[string]any{"text": "lunch", "cursor": cursor}), &out)
-		if out.Next != p.Next {
+		decode(t, rig.call("messages_search", paged[messagesSearchIn](t, "messages_search", map[string]any{"text": "lunch", "cursor": cursor})), &out)
+		if (out.Next == "") != (p.Next == "") {
 			t.Errorf("next %q, want %q", out.Next, p.Next)
 		}
 		return out.Note

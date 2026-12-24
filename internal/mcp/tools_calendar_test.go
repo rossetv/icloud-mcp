@@ -126,14 +126,14 @@ func TestEverySafetyHintMatchesTheToolKind(t *testing.T) {
 
 func TestFindEventsDefaultsToTheNextThirtyDaysAndPages(t *testing.T) {
 	f := &fakeCalendar{events: []eventkit.Event{{ID: "a"}, {ID: "b"}}, next: "n"}
-	res, _ := callWith(t, CalendarTools(f), "calendar_find_events", map[string]any{"text": "dentist", "limit": 2, "cursor": "c"})
+	res, _ := callWith(t, CalendarTools(f), "calendar_find_events", paged[findEventsIn](t, "calendar_find_events", map[string]any{"text": "dentist", "limit": 2, "cursor": "2026-01-02T12:00:00Z 2026-02-01T12:00:00Z c"}))
 	var out findEventsOut
 	decode(t, res, &out)
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	if !f.gotFrom.Equal(now) || !f.gotTo.Equal(now.AddDate(0, 0, 30)) || f.gotText != "dentist" {
 		t.Errorf("range %v to %v text %q", f.gotFrom, f.gotTo, f.gotText)
 	}
-	if f.gotLimit != 2 || f.gotCursor != "c" || len(out.Events) != 2 || out.Next != "n" {
+	if f.gotLimit != 2 || f.gotCursor != "c" || len(out.Events) != 2 || out.Next == "" {
 		t.Errorf("asked for %d after %q, returned %d, next %q", f.gotLimit, f.gotCursor, len(out.Events), out.Next)
 	}
 }
@@ -158,7 +158,7 @@ func TestFindEventsSaysWhichTimesItSearched(t *testing.T) {
 			t.Errorf("nothing found: the note %q lacks %q", out.Note, want)
 		}
 	}
-	if out = find(&fakeCalendar{}, map[string]any{"text": "dentist", "cursor": "c"}); !strings.Contains(out.Note, "nothing more was found after the earlier pages") {
+	if out = find(&fakeCalendar{}, paged[findEventsIn](t, "calendar_find_events", map[string]any{"text": "dentist", "cursor": "2026-01-02T12:00:00Z 2026-02-01T12:00:00Z c"})); !strings.Contains(out.Note, "nothing more was found after the earlier pages") {
 		t.Errorf("empty last page: %q", out.Note)
 	}
 	out = find(&fakeCalendar{events: []eventkit.Event{{ID: "a"}}}, map[string]any{})

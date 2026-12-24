@@ -180,6 +180,11 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 		Read(ts, Tool{Name: "reminder_find", OpenWorld: true,
 			Description: "Find reminders by list, text, due date range and whether they are done, in order of due date (undated last), a page at a time. A due date bound leaves out undated reminders, and finds a repeating one by its next time only, not by later ones. Each comes with its repeat, alarms and place; one with a due time and no alarms does not ring." + inTheApp + reminderText},
 			func(ctx context.Context, in findRemindersIn) (findRemindersOut, error) {
+				key := cursorOf("reminder_find", in)
+				cursor, err := key.take(in.Cursor)
+				if err != nil {
+					return findRemindersOut{}, err
+				}
 				from, err := parseOptionalTime("dueFrom", in.DueFrom)
 				if err != nil {
 					return findRemindersOut{}, err
@@ -189,11 +194,11 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 					return findRemindersOut{}, err
 				}
 				limit := capLimit(in.Limit, defaultFindLimit, maxFindLimit)
-				rs, next, err := s.FindReminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit, in.Cursor)
+				rs, next, err := s.FindReminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit, cursor)
 				if err != nil {
 					return findRemindersOut{}, err
 				}
-				return findRemindersOut{Reminders: nonNil(rs), Next: next, Note: searchNote(len(rs), in.Cursor, next, "", "")}, nil
+				return findRemindersOut{Reminders: nonNil(rs), Next: key.give(next), Note: searchNote(len(rs), in.Cursor, next, "", "")}, nil
 			})
 
 		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder. A due time rings by itself. Vitamins at 10:00 every day: due 2026-03-01T10:00:00 with no zone, recurrence {\"frequency\":\"daily\"}. Rent at 09:00 on the last working day, with an hour's warning: due the next such day, recurrence {\"frequency\":\"monthly\",\"weekdays\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"setPositions\":[-1]}, alarms [60,0]. When I get to X in town Y: place {\"address\":\"X, Y\"}, no due. When more than one list can take it, say which with listId: ask the owner if it is not clear." + inTheApp},
