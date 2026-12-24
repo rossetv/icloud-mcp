@@ -40,8 +40,9 @@ time without a time zone stays that time when you travel. A place needs its town
 place macOS may add a time-to-leave alert of its own.
 
 A repeating event is changed or deleted from an occurrence on: Claude has to say which, and the answer says what stays
-and what is gone. Taking all of its past along needs your word for it. A new repeat drops occurrences you had changed by hand on days it does not have. The calendar, the
-privacy and the attachments are one for the whole repeat, past occurrences included.
+and what is gone. Taking all of its past along needs your word for it. A new repeat drops occurrences you had changed
+by hand on days it does not have. The calendar, the privacy and the attachments are one for the whole repeat, past
+occurrences included.
 
 `calendar_add_attachments` takes files from iCloud Drive or a mail, up to 20 files and 20 MB for an event. Guests may see
 them, those of a single changed occurrence too, so an event with guests takes none until Claude says how many there are.
