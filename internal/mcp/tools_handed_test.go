@@ -301,11 +301,13 @@ func TestHandedQuestionNamesWhoAConversationReaches(t *testing.T) {
 	r.chats.chats = map[string]messages.ChatInfo{
 		"iMessage;+;chat1": {Group: true, Name: "Family", Participants: []string{"+15555550123", "+15555550124"}},
 		"iMessage;+;chat2": {Group: true, Participants: []string{"+15555550121", "+15555550122", "+15555550123", "+15555550124"}},
+		"iMessage;+;chat3": {Group: true, Name: "Family", Participants: []string{"+15555550123"}},
 		"iMessage;-;one":   {Participants: []string{"+15555550123"}},
 	}
 	id := r.hand(t, "a.pdf", pdf, longAgo)
 	for guid, want := range map[string]string{
-		"iMessage;+;chat1": "to the group ‘Family’, 3 people,",
+		"iMessage;+;chat1": "to the group ‘Family’, 3 people, 1 of them not in your contacts,",
+		"iMessage;+;chat3": "to the group ‘Family’, 2 people, all in your contacts,",
 		"iMessage;+;chat2": "to a group with no name, 5 people: +15555550121, +15555550122, +15555550123 and 1 more and you,",
 		"iMessage;-;one":   "to ‘Elena Marsh’, +15555550123,",
 	} {
@@ -315,6 +317,8 @@ func TestHandedQuestionNamesWhoAConversationReaches(t *testing.T) {
 	r.nameEr = &contacts.PermissionError{}
 	words, _ := r.ask(t, handedMessagesTool, m{"file_id": id, "to": "+15555550123"})
 	has(t, words, "+15555550123 (your contacts could not be checked)")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;chat1"})
+	has(t, words, "to the group ‘Family’, 3 people (your contacts could not be checked),")
 }
 
 func TestHandedSayWhatToDoAfterAFailedSend(t *testing.T) {

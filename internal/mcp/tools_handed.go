@@ -534,6 +534,24 @@ func (o handedMessageOut) Audit() audit.Entry {
 	return e
 }
 
+// known says how many of a group's others are not in the contacts.
+func (h *handedTools) known(ctx context.Context, handles []string) string {
+	unknown := 0
+	for _, handle := range handles {
+		name, err := h.nameOf(ctx, handle)
+		if err != nil {
+			return " (your contacts could not be checked)"
+		}
+		if name == "" {
+			unknown++
+		}
+	}
+	if unknown == 0 {
+		return ", all in your contacts"
+	}
+	return fmt.Sprintf(", %d of them not in your contacts", unknown)
+}
+
 // recipient works out who a send reaches: the way, and the words for who.
 func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, who string, err error) {
 	if err := to.Validate(); err != nil {
@@ -565,7 +583,8 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	}
 	people := strconv.Itoa(len(c.Participants)+1) + " people"
 	if c.Name != "" {
-		return way, "the group " + shown(c.Name) + ", " + people, nil
+		// Anybody can give a group any name, so the question says how far the person knows it.
+		return way, "the group " + shown(c.Name) + ", " + people + h.known(ctx, c.Participants), nil
 	}
 	few := make([]string, 0, 3)
 	for _, p := range c.Participants[:min(len(c.Participants), 3)] {
