@@ -632,22 +632,7 @@ func (m *mailTools) stage(ctx context.Context, f mailFilesIn) (paths []string, c
 }
 
 func (m *mailTools) partOf(ctx context.Context, p mailPartIn) ([]byte, string, error) {
-	if _, err := mailRef(p.MessageID); err != nil {
-		return nil, "", err
-	}
-	data, name, err := m.store.AttachmentBytes(ctx, p.MessageID, p.Index)
-	switch {
-	case errors.Is(err, mail.ErrNoAttachment):
-		return nil, "", Problem("that message has no such attachment")
-	case errors.Is(err, mail.ErrNotDownloaded):
-		return nil, "", Problem("that attachment is not downloaded; open the message in Mail first")
-	case err != nil:
-		return nil, "", err
-	}
-	if name == "" {
-		name = "attachment"
-	}
-	return data, name, nil
+	return mailPart(ctx, m.store, p)
 }
 
 // original reads a message to quote or copy from.

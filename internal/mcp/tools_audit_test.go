@@ -58,8 +58,8 @@ func TestAFailedChangeRecordsWhatItWasAimedAt(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"calendar_update_event", CalendarTools(&fakeCalendar{err: boom}), map[string]any{"id": "ev1", "title": "x"}, "ev1"},
-		{"calendar_delete_event", CalendarTools(&fakeCalendar{err: boom}), map[string]any{"id": "ev1"}, "ev1"},
+		{"calendar_update_event", CalendarTools(&fakeCalendar{err: boom}, noPlaces, EventFiles{}), map[string]any{"id": "ev1", "title": "x"}, "ev1"},
+		{"calendar_delete_event", CalendarTools(&fakeCalendar{err: boom}, noPlaces, EventFiles{}), map[string]any{"id": "ev1"}, "ev1"},
 		{"reminder_update", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1", "title": "x"}, "rm1"},
 		{"reminder_complete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},
 		{"reminder_delete", ReminderTools(&fakeReminders{err: boom}, noPlaces), map[string]any{"id": "rm1"}, "rm1"},

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/paging"
@@ -110,6 +112,26 @@ type Invalid string
 
 func (e Invalid) Error() string { return string(e) }
 
+// Guests is how many guests an event has, over all the occurrences of a repeat. Unsure means that not all
+// of those changed by hand could be looked at, so there may be more. As an error it means that a file was
+// not attached, since the owner had been told something else.
+type Guests struct {
+	Known  int
+	Unsure bool
+}
+
+func (g Guests) Error() string { return "the event has " + strconv.Itoa(g.Known) + " guests" }
+
+// FromWhen means that a change to a repeat needs a word from the owner on where it begins: it did not say
+// from which occurrence on, or, with Past, it named the First one, and all since would go or change. Next is
+// the first still to come. Both are on the clock of the event, a plain date when it lasts all day, or empty.
+type FromWhen struct {
+	First, Next string
+	Past        bool
+}
+
+func (FromWhen) Error() string { return "this event repeats; say from which occurrence on" }
+
 // The conditions of the calendar store the tools report in plain words.
 var (
 	ErrNotFound   = errors.New("not found")
@@ -146,8 +168,33 @@ func bridgeError(msg string) error {
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
 		"the repeat ends before the due date", "this repeat never comes again after the due date: change one of them", "an alarm comes earlier than the repeat allows",
 		"the account of this list does not take a place",
+		"the notes hold a video call, and these would change it: leave that part out to keep it as it is; it is changed in the Calendar app",
+		"a start or end with no time goes with allDay", "the repeat ends before the start",
+		"this repeat never comes again after the start: change one of them",
+		"this calendar does not take that availability; most take busy and free",
+		"this version of macOS does not let the program set a travel time; it is set in the Calendar app",
+		"a travel time needs an event with a start time, and this one lasts all day",
+		"this calendar does not take a travel time. To ring before leaving, give alarms that count from the start: the journey and the time before leaving, added up",
+		"this version of macOS does not let the program set the privacy; it is set in the Calendar app",
+		"this calendar does not take a private event",
+		"a repeat is changed from an occurrence on, not for one alone: give span all",
+		"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, the id of the repeat and not of an occurrence changed by hand, and as occurrence the first one or none",
+		"this version of macOS does not let the program change attachments; they are changed in the Calendar app",
+		"someone else organises this event, so only they can change its attachments", "this calendar does not take attachments",
+		"an event holds at most 20 attachments", "the attachments of an event may take 20 MB in all",
+		"macOS could not read the file, so nothing was attached", "the event has no such attachment; read it again",
 		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
+	}
+	if words := strings.Fields(msg); len(words) == 3 && (words[0] == "since" || words[0] == "history") {
+		known := func(date string) string { return strings.TrimPrefix(date, "-") }
+		return FromWhen{First: known(words[1]), Next: known(words[2]), Past: words[0] == "history"}
+	}
+	if rest, ok := strings.CutPrefix(msg, "guests "); ok {
+		n, unsure := strings.CutSuffix(rest, " unsure")
+		if known, err := strconv.Atoi(n); err == nil {
+			return Guests{known, unsure}
+		}
 	}
 	return errors.New(msg)
 }
@@ -272,6 +319,18 @@ func wireTimePtr(t *time.Time, dateOnly bool) *string {
 		return nil
 	}
 	return ptr(wireTime(*t, dateOnly))
+}
+
+// wireTimes writes set times for the bridge; nil stays nil, which leaves them alone.
+func wireTimes(ts []time.Time) *[]string {
+	if ts == nil {
+		return nil
+	}
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = wireTime(t, false)
+	}
+	return &out
 }
 
 func errField(name string) error { return Invalid(name + " is required") }

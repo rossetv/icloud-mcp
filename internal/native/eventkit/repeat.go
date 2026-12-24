@@ -7,18 +7,22 @@ import (
 	"time"
 )
 
-// ReminderRecurrence repeats a reminder. Weekdays are words such as "monday" or,
-// by month or year, "last friday"; the numbers count from the end when negative.
-// WeeksOfYear is only read: a reminder with it never comes again.
-type ReminderRecurrence struct {
-	Recurrence
-	Weekdays     []string `json:"weekdays,omitempty"`
-	MonthDays    []int    `json:"monthDays,omitempty"`
-	Months       []int    `json:"months,omitempty"`
-	WeeksOfYear  []int    `json:"weeksOfYear,omitempty"`
-	DaysOfYear   []int    `json:"daysOfYear,omitempty"`
-	SetPositions []int    `json:"setPositions,omitempty"`
-	LastDay      When     `json:"-"` // ends it with this day, on the clock of the due date; not with Until or Count
+// Recurrence repeats an event or a reminder: daily, weekly, monthly or yearly, every
+// Interval, ending after Count times, at Until or with LastDay. Weekdays are words
+// such as "monday" or, by month or year, "last friday"; the numbers count from the
+// end when negative. WeeksOfYear is only read: EventKit finds no next time for it.
+type Recurrence struct {
+	Frequency    string     `json:"frequency"`
+	Interval     int        `json:"interval"`
+	Count        int        `json:"count,omitempty"`
+	Until        *time.Time `json:"until,omitempty"`
+	Weekdays     []string   `json:"weekdays,omitempty"`
+	MonthDays    []int      `json:"monthDays,omitempty"`
+	Months       []int      `json:"months,omitempty"`
+	WeeksOfYear  []int      `json:"weeksOfYear,omitempty"`
+	DaysOfYear   []int      `json:"daysOfYear,omitempty"`
+	SetPositions []int      `json:"setPositions,omitempty"`
+	LastDay      When       `json:"-"` // on the clock of what repeats; not with Until or Count
 }
 
 // wireDay is a weekday, 1 for Sunday, and which one of the month or year; 0 is every one.
@@ -29,13 +33,8 @@ type wireDay struct {
 
 type wireRecurrence struct {
 	Recurrence
-	Days         []wireDay `json:"days,omitempty"`
-	MonthDays    []int     `json:"monthDays,omitempty"`
-	Months       []int     `json:"months,omitempty"`
-	WeeksOfYear  []int     `json:"weeksOfYear,omitempty"`
-	DaysOfYear   []int     `json:"daysOfYear,omitempty"`
-	SetPositions []int     `json:"setPositions,omitempty"`
-	LastDay      When      `json:"lastDay,omitempty"`
+	Days    []wireDay `json:"days,omitempty"`
+	LastDay When      `json:"lastDay,omitempty"`
 }
 
 var ordinals = []string{"every", "first", "second", "third", "fourth", "fifth"}
@@ -89,21 +88,33 @@ func within(ns []int, limit int, fromEnd bool) bool {
 }
 
 // wire checks what EventKit would ignore without a word, or raise an exception for.
-func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
+func (r *Recurrence) wire() (*wireRecurrence, error) {
 	if r == nil {
 		return nil, nil
 	}
-	base, err := r.Recurrence.wire()
-	if err != nil {
-		return nil, err
+	out := &wireRecurrence{Recurrence: *r}
+	out.Weekdays, out.Frequency = nil, strings.ToLower(r.Frequency)
+	every := out.Frequency
+	switch {
+	case !slices.Contains([]string{"daily", "weekly", "monthly", "yearly"}, every):
+		return nil, Invalid("recurrence must be daily, weekly, monthly or yearly")
+	case r.Interval < 0 || r.Interval > maxInterval:
+		return nil, Invalid("recurrence interval must be 1 to 999")
+	case r.Count > maxCount:
+		return nil, Invalid("recurrence count must be at most 1000")
+	case r.Count < 0 || r.Count > 0 && r.Until != nil:
+		return nil, Invalid("recurrence takes a count or an end date, not both")
 	}
-	out := &wireRecurrence{Recurrence: *base, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
+	out.Interval = max(r.Interval, 1)
+	if r.Until != nil {
+		out.Until = ptr(r.Until.UTC().Truncate(time.Second))
+	}
 	if r.LastDay != "" {
-		if out.LastDay, err = r.LastDay.wire("until", ""); err != nil || !out.LastDay.AllDay() || base.Count > 0 || base.Until != nil {
+		var err error
+		if out.LastDay, err = r.LastDay.wire("until", ""); err != nil || !out.LastDay.AllDay() || r.Count > 0 || r.Until != nil {
 			return nil, Invalid("until must be a day like 2026-12-31 or a time with a zone, and not with count")
 		}
 	}
-	every := base.Frequency
 	for _, s := range r.Weekdays {
 		d, ok := parseWeekday(s)
 		week := max(d.Week, -d.Week)
@@ -121,9 +132,9 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 	case every == "daily" && len(r.Weekdays) > 0:
 		return nil, Invalid("weekdays do not go with daily: for chosen days of the week use weekly")
 	case every != "monthly" && len(r.MonthDays) > 0:
-		return nil, Invalid("monthDays goes with monthly only; a yearly repeat falls on the date it is due")
+		return nil, Invalid("monthDays goes with monthly only; a yearly repeat falls on the date it starts")
 	case len(r.WeeksOfYear) > 0:
-		return nil, Invalid("Reminders never brings back a repeat by the week of the year: use months with weekdays, or daysOfYear")
+		return nil, Invalid("macOS never brings back a repeat by the week of the year: use months with weekdays, or daysOfYear")
 	case every != "yearly" && len(r.Months)+len(r.DaysOfYear) > 0:
 		return nil, Invalid("months and daysOfYear go with yearly only")
 	case every == "yearly" && len(r.Weekdays) > 0 && len(r.Months) == 0:
@@ -142,9 +153,8 @@ func (r *ReminderRecurrence) wire() (*wireRecurrence, error) {
 	return out, nil
 }
 
-func (w wireRecurrence) recurrence(zone *time.Location) ReminderRecurrence {
-	r := ReminderRecurrence{Recurrence: w.Recurrence, MonthDays: w.MonthDays, Months: w.Months, WeeksOfYear: w.WeeksOfYear,
-		DaysOfYear: w.DaysOfYear, SetPositions: w.SetPositions}
+func (w wireRecurrence) recurrence(zone *time.Location) Recurrence {
+	r := w.Recurrence
 	if r.Until != nil {
 		r.Until = ptr(r.Until.In(zone))
 	}

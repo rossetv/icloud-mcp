@@ -170,6 +170,14 @@ func (d lazyDrive) Read(ctx context.Context, p string) (attach.Result, error) {
 	return use(d.lazy, func(s *drive.Drive) (attach.Result, error) { return s.Read(ctx, p) })
 }
 
+func (d lazyDrive) File(ctx context.Context, p string) (data []byte, name string, err error) {
+	s, err := d.get()
+	if err != nil {
+		return nil, "", err
+	}
+	return s.File(ctx, p)
+}
+
 func (d lazyDrive) Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
 	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Write(ctx, p, data, overwrite) })
 }

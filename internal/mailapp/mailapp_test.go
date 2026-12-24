@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -522,9 +523,10 @@ func TestEachSavedAttachmentTakesItsNameFromFreeName(t *testing.T) {
 func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 	base := t.TempDir()
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	for name, age := range map[string]time.Duration{tempPrefix + "old": 2 * time.Hour, tempPrefix + "new": 10 * time.Minute, "other-old": 2 * time.Hour} {
+	for name, age := range map[string]time.Duration{tempPrefix + "old": 2 * time.Hour, tempPrefix + "new": 10 * time.Minute, "other-old": 2 * time.Hour,
+		"TemporaryItems/NSIRD_icloud-mcp_old": 2 * time.Hour, "TemporaryItems/NSIRD_icloud-mcp_new": 10 * time.Minute, "TemporaryItems/NSIRD_other_old": 2 * time.Hour} {
 		dir := filepath.Join(base, name)
-		if err := os.Mkdir(dir, 0o700); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chtimes(dir, now.Add(-age), now.Add(-age)); err != nil {
@@ -534,13 +536,13 @@ func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 	if err := ClearOlder(base, time.Hour, now); err != nil {
 		t.Fatal(err)
 	}
-	ents, _ := os.ReadDir(base)
 	var left []string
-	for _, e := range ents {
-		left = append(left, e.Name())
+	for _, pattern := range []string{"*", "TemporaryItems/*"} {
+		found, _ := fs.Glob(os.DirFS(base), pattern)
+		left = append(left, found...)
 	}
 	slices.Sort(left)
-	if want := []string{tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
+	if want := []string{"TemporaryItems", "TemporaryItems/NSIRD_icloud-mcp_new", "TemporaryItems/NSIRD_other_old", tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
 		t.Errorf("left %v, want %v", left, want)
 	}
 }

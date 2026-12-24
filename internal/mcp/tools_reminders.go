@@ -48,32 +48,26 @@ type findRemindersOut struct {
 
 // reminderPlanIn is when, how often and where a reminder goes off.
 type reminderPlanIn struct {
-	Due        *string               `json:"due,omitempty" jsonschema:"2026-03-01T10:00:00, no zone: 10:00 wherever the owner is, for habits and the clock on the wall. 2026-03-01T10:00:00+01:00: one moment for everyone, for calls and shared deadlines. 2026-03-01: that day, no time. For a repeat the first time, on a day it falls on"`
-	TimeZone   string                `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin, to tie due to the clock there. Without it a due with an offset goes by the Mac's zone when new, and on a change by the one the reminder has, if any"`
-	Start      *string               `json:"start,omitempty" jsonschema:"when it can be started, in the form of due; silent, not shown in the Reminders app"`
-	Recurrence *reminderRecurrenceIn `json:"recurrence,omitempty" jsonschema:"needs due"`
-	Alarms     []int                 `json:"alarms,omitempty" jsonschema:"minutes before the due time to ring: [0] at it, [60,0] also an hour before, [] silent. By default a new due time rings, and alarms already there stay"`
-	AlarmsAt   []string              `json:"alarmsAt,omitempty" jsonschema:"set times to ring, with a zone; they stay when due moves. [] removes them"`
-	Place      *placeIn              `json:"place,omitempty" jsonschema:"rings the owner's iPhone on arriving or leaving, not a Mac that stays put"`
-}
-
-type reminderRecurrenceIn struct {
-	recurrenceIn
-	Until        string   `json:"until,omitempty" jsonschema:"the last day, like 2026-12-31, or a moment with a zone; not with count"`
-	Weekdays     []string `json:"weekdays,omitempty" jsonschema:"weekly: [\"mon\",\"thu\"]. Monthly, or yearly with months: also \"last friday\" or \"second tuesday\""`
-	MonthDays    []int    `json:"monthDays,omitempty" jsonschema:"monthly: 1 to 31, skipping months without that day; -1 is the last day"`
-	Months       []int    `json:"months,omitempty" jsonschema:"yearly: 1 to 12"`
-	DaysOfYear   []int    `json:"daysOfYear,omitempty" jsonschema:"yearly: 1 to 366, or -1 for the last"`
-	SetPositions []int    `json:"setPositions,omitempty" jsonschema:"keep only these of the days in each period: [-1] with weekdays mon to fri is the last working day"`
+	Due        *string          `json:"due,omitempty" jsonschema:"2026-03-01T10:00:00, no zone: 10:00 wherever the owner is, for habits and the clock on the wall. 2026-03-01T10:00:00+01:00: one moment for everyone, for calls and shared deadlines. 2026-03-01: that day, no time. For a repeat the first time, on a day it falls on"`
+	TimeZone   string           `json:"timeZone,omitempty" jsonschema:"an IANA name like Europe/Dublin, to tie due to the clock there. Without it a due with an offset goes by the Mac's zone when new, and on a change by the one the reminder has, if any"`
+	Start      *string          `json:"start,omitempty" jsonschema:"when it can be started, in the form of due; silent, not shown in the Reminders app"`
+	Recurrence *recurrenceIn    `json:"recurrence,omitempty" jsonschema:"needs due"`
+	Alarms     []int            `json:"alarms,omitempty" jsonschema:"minutes before the due time to ring: [0] at it, [60,0] also an hour before, [] silent. By default a new due time rings, and alarms already there stay"`
+	AlarmsAt   []string         `json:"alarmsAt,omitempty" jsonschema:"set times to ring, with a zone; they stay when due moves. [] removes them"`
+	Place      *reminderPlaceIn `json:"place,omitempty" jsonschema:"rings the owner's iPhone on arriving or leaving, not a Mac that stays put"`
 }
 
 type placeIn struct {
-	Address   string   `json:"address,omitempty" jsonschema:"a street address or the name of a place, with its town: Example Park, Springfield. It goes to Apple Maps. When that is not certain nothing is saved and it lists what it found: take one only if plainly meant, else ask the owner; with nobody to ask leave the place out and say so"`
+	Address   string   `json:"address,omitempty" jsonschema:"an address or the name of a place, with its town: Example Park, Springfield. It goes to Apple Maps. When not certain nothing is saved and it lists what it found: take one only if plainly meant, else ask the owner; with nobody to ask leave the place out and say so"`
 	Latitude  *float64 `json:"latitude,omitempty" jsonschema:"with longitude, and no lookup; from the owner or that list, never guessed"`
 	Longitude *float64 `json:"longitude,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"like Home; default the name found, or the address"`
 	Radius    float64  `json:"radius,omitempty" jsonschema:"metres; default the size of the place found, or Apple's own"`
-	When      string   `json:"when,omitempty" jsonschema:"arriving (default) or leaving"`
+}
+
+type reminderPlaceIn struct {
+	placeIn
+	When string `json:"when,omitempty" jsonschema:"arriving (default) or leaving"`
 }
 
 type createReminderIn struct {
@@ -270,50 +264,70 @@ func (in reminderPlanIn) plan(ctx context.Context, find PlaceFinder) (p eventkit
 		}
 		*f.dst = eventkit.When(*f.src)
 	}
-	if in.AlarmsAt != nil {
-		p.AlarmsAt = make([]time.Time, len(in.AlarmsAt))
-		for i, s := range in.AlarmsAt {
-			if p.AlarmsAt[i], err = parseTime("alarmsAt", s, false); err != nil {
-				return p, "", err
-			}
-		}
+	if p.AlarmsAt, err = setTimes(in.AlarmsAt); err != nil {
+		return p, "", err
 	}
 	if p.Recurrence, err = in.Recurrence.rule(); err != nil {
 		return p, "", err
 	}
-	p.Place, matched, err = in.Place.place(ctx, find)
-	return p, matched, err
+	if in.Place == nil {
+		return p, "", nil
+	}
+	var at *places.Place
+	if p.Place, at, err = in.Place.place(ctx, find); err != nil {
+		return p, "", err
+	}
+	p.Place.When = in.Place.When
+	if at != nil {
+		matched = placeLine(*at)
+	}
+	return p, matched, nil
 }
 
-// place turns what was given into a point, by a lookup when there are no coordinates, and says what that found.
-func (p *placeIn) place(ctx context.Context, find PlaceFinder) (*eventkit.Place, string, error) {
-	if p == nil {
-		return nil, "", nil
+// setTimes reads alarmsAt; nil stays nil, which leaves the alarms there alone.
+func setTimes(in []string) ([]time.Time, error) {
+	if in == nil {
+		return nil, nil
 	}
-	out := &eventkit.Place{Title: p.Title, Latitude: p.Latitude, Longitude: p.Longitude, Radius: p.Radius, When: p.When}
+	out := make([]time.Time, len(in))
+	for i, s := range in {
+		var err error
+		if out[i], err = parseTime("alarmsAt", s); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// place turns what was given into a point, by a lookup when there are no coordinates, and returns what that found.
+func (p *placeIn) place(ctx context.Context, find PlaceFinder) (*eventkit.Place, *places.Place, error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	out := &eventkit.Place{Title: p.Title, Latitude: p.Latitude, Longitude: p.Longitude, Radius: p.Radius}
 	if p.Latitude != nil || p.Longitude != nil {
 		if out.Title == "" {
 			out.Title = p.Address
 		}
-		return out, "", nil
+		return out, nil, nil
 	}
 	if strings.TrimSpace(p.Address) == "" {
-		return nil, "", Problem("a place needs an address, or a latitude and longitude")
+		return nil, nil, Problem("a place needs an address, or a latitude and longitude")
 	}
 	found, err := find(ctx, p.Address)
 	switch {
 	case errors.Is(err, places.ErrBusy):
-		return nil, "", Problem("nothing was saved: Apple Maps had too many lookups; try again in a minute, or give latitude and longitude")
+		return nil, nil, Problem("nothing was saved: Apple Maps had too many lookups; try again in a minute, or give latitude and longitude")
 	case errors.Is(err, places.ErrUnreachable):
-		return nil, "", Problem("nothing was saved: Apple Maps did not answer; try again, or give latitude and longitude")
+		return nil, nil, Problem("nothing was saved: Apple Maps did not answer; try again, or give latitude and longitude")
 	case err != nil:
-		return nil, "", err
+		return nil, nil, err
 	case len(found) == 0:
-		return nil, "", Problem("nothing was saved: Apple Maps found no such place; give a fuller address, or latitude and longitude")
+		return nil, nil, Problem("nothing was saved: Apple Maps found no such place; give a fuller address, or latitude and longitude")
 	}
 	at, sure := places.Sure(p.Address, found)
 	if !sure {
-		return nil, "", whichPlace(found)
+		return nil, nil, whichPlace(found)
 	}
 	out.Latitude, out.Longitude = &at.Latitude, &at.Longitude
 	if out.Title == "" {
@@ -322,7 +336,7 @@ func (p *placeIn) place(ctx context.Context, find PlaceFinder) (*eventkit.Place,
 	if out.Radius == 0 && at.Radius > usualRadius {
 		out.Radius = at.Radius
 	}
-	return out, placeLine(at), nil
+	return out, &at, nil
 }
 
 // usualRadius is about what Apple takes for a place with no radius: only a bigger place, such as a park, needs its own.
@@ -352,11 +366,11 @@ func whichPlace(found []places.Place) Choice {
 }
 
 // rule reads a repeat; until is a day, or a moment.
-func (r *reminderRecurrenceIn) rule() (*eventkit.ReminderRecurrence, error) {
+func (r *recurrenceIn) rule() (*eventkit.Recurrence, error) {
 	if r == nil {
 		return nil, nil
 	}
-	rec := &eventkit.ReminderRecurrence{Recurrence: eventkit.Recurrence{Frequency: r.Frequency, Interval: r.Interval, Count: r.Count},
+	rec := &eventkit.Recurrence{Frequency: r.Frequency, Interval: r.Interval, Count: r.Count,
 		Weekdays: r.Weekdays, MonthDays: r.MonthDays, Months: r.Months, DaysOfYear: r.DaysOfYear, SetPositions: r.SetPositions}
 	if day := eventkit.When(r.Until); day.AllDay() {
 		rec.LastDay = day

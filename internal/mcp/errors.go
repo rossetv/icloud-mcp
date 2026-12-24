@@ -69,6 +69,8 @@ func problemOf(err error) (Problem, bool) {
 	}
 	var ch Choice
 	var ev eventkit.Invalid
+	var guests eventkit.Guests
+	var from eventkit.FromWhen
 	var cv contacts.Invalid
 	var oe *osa.Error
 	switch {
@@ -76,6 +78,10 @@ func problemOf(err error) (Problem, bool) {
 		return Problem(ch), true
 	case errors.As(err, &ev):
 		return Problem(ev), true
+	case errors.As(err, &from):
+		return fromProblem(from), true
+	case errors.As(err, &guests):
+		return guestsProblem(guests), true
 	case errors.As(err, &cv):
 		return Problem(cv), true
 	case errors.As(err, &oe) && oe.Kind == osa.KindUnavailable:

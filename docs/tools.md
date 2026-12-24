@@ -12,7 +12,7 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 | | Looks | Adds or moves | Asks you first |
 |---|---|---|---|
 | `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `upload_attachment` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
-| `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attendees` `delete_event` |
+| `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attachments` `remove_attachment` `add_attendees` `delete_event` |
 | `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | `contact_` | `search` `read` | `create` | `update` `delete` |
 | `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
@@ -30,9 +30,30 @@ many messages it could not read in full, such as ones that are not downloaded: t
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
-calendar shared with you, check whose event it is: one with no guests has no organiser yet. Apple has no public way
-to invite, so a macOS update may break this tool; it then says so and changes nothing. A search covers the next 30 days
-unless Claude names other dates, and says which days it covered. To find an event, Claude looks up to 3 years each way.
+calendar shared with you, check whose event it is: one with no guests has no organiser yet. A search covers the next 30
+days unless Claude names other dates, and says which days it covered. To find an event, Claude looks up to 3 years each
+way.
+
+To be told an hour before you have to leave, say how long the journey takes. Claude sets it as the event's travel time;
+alarms then count from when you leave, move when you change the travel time, and the answer says when each one rings. A
+time without a time zone stays that time when you travel. A place needs its town, as for reminders; for an event with a
+place macOS may add a time-to-leave alert of its own.
+
+A repeating event is changed or deleted from an occurrence on: Claude has to say which, and the answer says what stays
+and what is gone. Taking all of its past along needs your word for it. A new repeat drops occurrences you had changed
+by hand on days it does not have. The calendar, the privacy and the attachments are one for the whole repeat, past
+occurrences included.
+
+`calendar_add_attachments` takes files from iCloud Drive or a mail, up to 20 files and 20 MB for an event. Guests may see
+them, those of a single changed occurrence too, so an event with guests takes none until Claude says how many there are.
+A repeat that was cut in two before can have guests nobody could count: Claude then has to ask you about that as well.
+People the calendar is shared with can also see the files. An event that someone else organises takes none.
+
+What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time, privacy and files is not
+confirmed; an attachment shows `uploaded` once iCloud is known to have it.
+
+Apple documents no way to invite, to attach files, or to set travel time and privacy, so a macOS update may break any of
+these; the tool then says so and changes nothing.
 
 **Reminders** due at a time without a time zone, such as a daily 10:00, stay at 10:00 when you travel. For a reminder
 at a place, name its town too: Claude sends the address to Apple Maps, tells you what it found, and saves nothing while

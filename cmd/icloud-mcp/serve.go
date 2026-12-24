@@ -33,7 +33,7 @@ import (
 const (
 	readTimeout  = 15 * time.Second
 	shutdownWait = 15 * time.Second
-	// Messages reads a sent file after the send returns, so a staged file is kept this long.
+	// Messages reads a sent file after the send returns, and Calendar may too, so a staged file is kept this long.
 	sweepEvery   = time.Hour
 	stagedMaxAge = time.Hour
 	// writeSlack is added to the call timeout. The write deadline runs from the end
@@ -119,6 +119,8 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	driveStore := lazyDrive{newLazy("drive", "iCloud Drive is not turned on for this Mac",
 		func() (*drive.Drive, error) { return drive.New(home) }, log)}
 
+	stage := func(name string, data []byte) (string, func(), error) { return mailapp.Stage(stageDir, name, data) }
+
 	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
 	handler, err := mcp.New(mcp.Deps{
 		Version:         version,
@@ -128,14 +130,12 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
 			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, upload.New(cfg.UploadLinks)),
-			mcp.CalendarTools(events),
+			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Stage: stage}),
 			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}),
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore),
-			mcp.MessageTools(messageStore, sender, markers, func(name string, data []byte) (string, func(), error) {
-				return mailapp.Stage(stageDir, name, data)
-			}),
+			mcp.MessageTools(messageStore, sender, markers, stage),
 		},
 	})
 	if err != nil {
