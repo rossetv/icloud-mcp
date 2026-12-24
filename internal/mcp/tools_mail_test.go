@@ -35,7 +35,6 @@ type fakeMailStore struct {
 	err     error
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
-	lookups    int
 	newest     int64 // the highest message id the database holds
 	recipients int   // To and Cc rows of any message
 	fullParses int
@@ -56,7 +55,6 @@ func (f *fakeMailStore) Message(context.Context, int64) (mail.Message, error) {
 }
 
 func (f *fakeMailStore) Lookup(context.Context, int64) (mail.Summary, error) {
-	f.lookups++
 	if f.lookupErr != nil {
 		return mail.Summary{}, f.lookupErr
 	}
