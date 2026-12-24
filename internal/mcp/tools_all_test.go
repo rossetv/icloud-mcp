@@ -48,7 +48,7 @@ func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 		"mail_list_mailboxes", "mail_search", "mail_read", "mail_thread", "mail_open_attachment", "mail_new_since",
 		"mail_draft_new", "mail_draft_reply", "mail_draft_forward",
 		"mail_send_new", "mail_send_reply", "mail_send_forward", "mail_send_draft",
-		"mail_mark_read", "mail_flag", "mail_move", "mail_archive", "mail_upload_attachment", "mail_move_to_trash",
+		"mail_mark_read", "mail_flag", "mail_move", "mail_archive", "mail_copy_attachment_to_app", "mail_move_to_trash",
 		"messages_list_chats", "messages_read", "messages_search", "messages_new", "messages_read_attachment",
 		"messages_send_text", "messages_send_file",
 		"notes_list_folders", "notes_find", "notes_read", "notes_create", "notes_change", "notes_move_to_trash",

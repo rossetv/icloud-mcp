@@ -70,7 +70,7 @@ func uploadRigWith(t *testing.T, prefix string, c *upload.Client) *uploadRig {
 
 func (r *uploadRig) upload(t *testing.T, link string) toolResult {
 	t.Helper()
-	return r.call(t, "mail_upload_attachment", map[string]any{"id": 7, "index": 0, "link": link})
+	return r.call(t, "mail_copy_attachment_to_app", map[string]any{"id": 7, "index": 0, "link": link})
 }
 
 func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
@@ -79,7 +79,7 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 			switch tool.Name {
 			case "mail_open_attachment":
 				open = tool.Description
-			case "mail_upload_attachment":
+			case "mail_copy_attachment_to_app":
 				up = tool.Description
 			}
 		}
@@ -89,7 +89,7 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 		t.Errorf("with no app listed: %q, %q", up, open)
 	}
 	open, up := describe(testUploads())
-	if !strings.Contains(open, "mail_upload_attachment") {
+	if !strings.Contains(open, "mail_copy_attachment_to_app") {
 		t.Errorf("mail_open_attachment does not point to it: %q", open)
 	}
 	if !strings.Contains(up, "at most three at once") {
@@ -105,7 +105,7 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 func TestTheInstructionsExceptUploadsFromConfirmingOnlyWhenThereAreAny(t *testing.T) {
 	says := func(c *upload.Client) bool {
 		tools := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), c)
-		return strings.Contains(greet(t, newHandler(t, testDeps(&fakeAudit{}, tools))).Instructions, "mail_upload_attachment")
+		return strings.Contains(greet(t, newHandler(t, testDeps(&fakeAudit{}, tools))).Instructions, "mail_copy_attachment_to_app")
 	}
 	if !says(testUploads()) || says(upload.New(nil, nil)) {
 		t.Errorf("with an app listed %v, with none %v", says(testUploads()), says(upload.New(nil, nil)))
@@ -304,7 +304,7 @@ func TestAnUploadWhoseTurnDoesNotComeIsNotSent(t *testing.T) {
 	}
 	reading.Wait()
 	r.deps.CallTimeout = 10 * time.Millisecond
-	res := callTool(t, newHandler(t, r.deps), "mail_upload_attachment", map[string]any{"id": 7, "index": 0, "link": r.prefix + uploadToken})
+	res := callTool(t, newHandler(t, r.deps), "mail_copy_attachment_to_app", map[string]any{"id": 7, "index": 0, "link": r.prefix + uploadToken})
 	close(free)
 	calls.Wait()
 	for _, want := range []string{"nothing was sent", "same link", "skip this file and report it"} {
