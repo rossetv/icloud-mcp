@@ -25,11 +25,14 @@ The copy tools are there once you list an app in [`upload_links`](connect.md#upl
 
 ## What to always allow
 
-In the connector's settings in Claude you may let the "Looks" and "Adds or moves" tools always run, the copy tools and
-`create_handed_file_link` among them: none of them sends anything to anybody, though people you share a calendar or
-folder with see what is added there. Keep every "Asks you first" tool on needs approval. That includes
-`mail_send_handed_files` and `messages_send_handed_file`: they ask their own question, but the answer comes from the
-Claude app, and this server cannot tell who gave it.
+In Claude, open Customize > Connectors > the connector > Tool permissions. You may let the "Looks" and "Adds or moves"
+tools always run, the copy tools and `create_handed_file_link` among them: none of them sends anything to anybody,
+though people you share a calendar or folder with see what is added there.
+
+`mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
+which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
+Claude app, which this server has to trust. Keep every other "Asks you first" tool on needs approval: it has no
+question of its own.
 
 If several people use an app you copy to, know that the link says whose account takes the file: a message that steers
 Claude could have it filed in another person's. Keep the copy tools on needs approval if that matters.

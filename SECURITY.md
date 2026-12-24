@@ -30,6 +30,8 @@ the yes is tied to them (for a group, to exactly who is in it), works once and i
   its whole name.
 - Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
   read them before you say yes.
+- `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow in the connector's settings:
+  the question shows the files, the recipients and the message, and nothing goes without Submit. The answer still comes through the Claude app, which this server has to trust.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
 
 ## What the program can touch
@@ -54,8 +56,8 @@ entitlements than your checkout does, and signs it again with your local identit
 
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
-  connector's settings is. If you list apps in `upload_links`, such text could get a wrong file, from mail, iCloud Drive
-  or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
+  connector's settings is; the two that send a handed-over file ask you themselves. If you list apps in
+  `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
   change that list. Nothing checks whose account made the link. Such text could also ask for a file on an event that
   strangers see. An event with guests takes a file only from a call that says how many there are. That protects you only
   when a person approves the call and sees the number: without approval, Claude can fill it in itself. People a calendar

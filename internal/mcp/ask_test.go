@@ -265,7 +265,7 @@ func TestAskDoesNotAskWhenTheAuditLogFails(t *testing.T) {
 	b.refused(t, b.send(t, asker, "", ""), auditFailedNote)
 }
 
-func TestAskingToolTellsTheAppToAskAndNotClaudeToConfirm(t *testing.T) {
+func TestAskingToolMayBeAlwaysAllowedAndDoesNotTellClaudeToConfirm(t *testing.T) {
 	b := newAskBench(t)
 	var list struct {
 		Tools []*sdk.Tool `json:"tools"`
@@ -275,7 +275,7 @@ func TestAskingToolTellsTheAppToAskAndNotClaudeToConfirm(t *testing.T) {
 	}
 	tool := list.Tools[0]
 	a := tool.Annotations
-	if tool.Meta["anthropic/requiresUserInteraction"] != true || a.DestructiveHint == nil || !*a.DestructiveHint ||
+	if tool.Meta["anthropic/requiresUserInteraction"] != nil || a.DestructiveHint == nil || !*a.DestructiveHint ||
 		a.OpenWorldHint == nil || !*a.OpenWorldHint || tool.Description != "sends" {
 		t.Errorf("tool %+v, hints %+v", tool, a)
 	}
