@@ -162,8 +162,8 @@ func (d lazyDrive) List(ctx context.Context, p string, limit int, cursor string)
 	return use(d.lazy, func(s *drive.Drive) (drive.Page, error) { return s.List(ctx, p, limit, cursor) })
 }
 
-func (d lazyDrive) Search(ctx context.Context, nameContains, under string, limit int) (drive.Found, error) {
-	return use(d.lazy, func(s *drive.Drive) (drive.Found, error) { return s.Search(ctx, nameContains, under, limit) })
+func (d lazyDrive) Search(ctx context.Context, nameContains, under string, limit int, cursor string) (drive.Found, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Found, error) { return s.Search(ctx, nameContains, under, limit, cursor) })
 }
 
 func (d lazyDrive) Read(ctx context.Context, p string) (attach.Result, error) {

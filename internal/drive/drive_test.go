@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/files"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 type env struct {
@@ -168,26 +169,99 @@ func TestSearch(t *testing.T) {
 	outside := t.TempDir()
 	write(t, filepath.Join(outside, "plan-secret"), "x")
 	_ = os.Symlink(outside, filepath.Join(e.base, "out"))
-	f, err := e.d.Search(ctx, "PLAN", "", 10)
-	if err != nil || f.Partial || len(f.Entries) != 2 {
+	f, err := e.d.Search(ctx, "PLAN", "", 10, "")
+	if err != nil || f.Next != "" || len(f.Entries) != 2 {
 		t.Fatalf("%v %+v", err, f)
 	}
 	paths := f.Entries[0].Path + " " + f.Entries[1].Path
 	if !strings.Contains(paths, "Projects/Plan.pdf") || !strings.Contains(paths, "Desktop/plan-b.txt") {
 		t.Fatal(paths)
 	}
-	f, _ = e.d.Search(ctx, "plan", "Desktop", 10)
+	f, _ = e.d.Search(ctx, "plan", "Desktop", 10, "")
 	if len(f.Entries) != 1 {
 		t.Fatalf("%+v", f)
 	}
-	f, _ = e.d.Search(ctx, "plan", "", 1)
-	if len(f.Entries) != 1 || !f.Partial {
-		t.Fatalf("limit not partial: %+v", f)
+	f, _ = e.d.Search(ctx, "plan", "", 1, "")
+	if len(f.Entries) != 1 || f.Next == "" {
+		t.Fatalf("limit gives no cursor: %+v", f)
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if f, _ := e.d.Search(cctx, "plan", "", 10); !f.Partial {
-		t.Fatal("cancelled search not partial")
+	if f, err := e.d.Search(cctx, "plan", "", 10, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled search: %+v, %v", f, err)
+	}
+}
+
+func TestSearchPagesGiveEachMatchOnceWhereverTheTimeRunsOut(t *testing.T) {
+	e := newEnv(t, true)
+	for _, p := range []string{"a/plan-1", "a/x/deep/plan-2", "a/x-plan/y", "a!/plan", "b", "c/d/e/f", "plans/plan/plan", "z"} {
+		write(t, filepath.Join(e.base, filepath.FromSlash(p)), "x")
+	}
+	write(t, filepath.Join(e.home, "Desktop", "q", "plan-b"), "x")
+	write(t, filepath.Join(e.home, "Documents", "other"), "x")
+	want := []string{"a/plan-1", "a/x/deep/plan-2", "a/x-plan", "a!/plan", "plans", "plans/plan", "plans/plan/plan", "Desktop/q/plan-b"}
+	emptyPages := 0
+	const enough = 12 // looks that always get from the top past the last page's end
+	for _, limit := range []int{1, 3, 100} {
+		for looks := range 25 {
+			t.Run(fmt.Sprintf("limit %d looks %d", limit, looks), func(t *testing.T) {
+				e.d.scanContext = func(ctx context.Context) (context.Context, context.CancelFunc) {
+					left := looks
+					return askedCtx{ctx, func() error {
+						if left--; left < 0 {
+							return context.DeadlineExceeded
+						}
+						return nil
+					}}, func() {}
+				}
+				var got []string
+				cursor := ""
+				for range 60 {
+					f, err := e.d.Search(ctx, "plan", "", limit, cursor)
+					if errors.Is(err, context.DeadlineExceeded) && looks < enough {
+						return // it got past nothing new, and the call says so
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(f.Entries) > limit {
+						t.Fatalf("%d entries on a page of %d", len(f.Entries), limit)
+					}
+					if len(f.Entries) == 0 && f.Next != "" {
+						emptyPages++
+					}
+					for _, x := range f.Entries {
+						got = append(got, x.Path)
+					}
+					if cursor = f.Next; cursor == "" {
+						break
+					}
+				}
+				if cursor != "" || !slices.Equal(got, want) {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			})
+		}
+	}
+	if emptyPages == 0 {
+		t.Error("the time never ran out before a match")
+	}
+}
+
+// askedCtx answers Err itself, so that a test can end it at any point of a search.
+type askedCtx struct {
+	context.Context
+	err func() error
+}
+
+func (c askedCtx) Err() error { return c.err() }
+
+func TestSearchRefusesACursorItDidNotGive(t *testing.T) {
+	e := newEnv(t, false)
+	for _, cursor := range []string{"?", paging.Position{At: 9, ID: "a"}.Cursor(), paging.Position{ID: "../a"}.Cursor()} {
+		if _, err := e.d.Search(ctx, "x", "", 0, cursor); !errors.Is(err, paging.ErrCursor) {
+			t.Errorf("%q: %v", cursor, err)
+		}
 	}
 }
 
@@ -637,7 +711,7 @@ func TestDeniedFoldersNameThePermission(t *testing.T) {
 	if _, err := e.d.List(ctx, "locked", 0, ""); !isPermission(err) {
 		t.Errorf("list: %v", err)
 	}
-	if _, err := e.d.Search(ctx, "f", "locked", 0); !isPermission(err) {
+	if _, err := e.d.Search(ctx, "f", "locked", 0, ""); !isPermission(err) {
 		t.Errorf("search: %v", err)
 	}
 }
@@ -647,8 +721,8 @@ func TestSearchMarksPartialWhenASubfolderCannotBeRead(t *testing.T) {
 	write(t, filepath.Join(e.base, "ok", "match.txt"), "x")
 	write(t, filepath.Join(e.base, "locked", "match2.txt"), "x")
 	denied(t, filepath.Join(e.base, "locked"))
-	f, err := e.d.Search(ctx, "match", "", 0)
-	if err != nil || !f.Partial || len(f.Entries) != 1 {
+	f, err := e.d.Search(ctx, "match", "", 0, "")
+	if err != nil || !slices.Equal(f.Unreadable, []string{"locked"}) || f.Next != "" || len(f.Entries) != 1 {
 		t.Fatalf("%v %+v", err, f)
 	}
 }
@@ -709,7 +783,7 @@ func TestDeniedDesktopNamesThePermission(t *testing.T) {
 func TestSearchFindsANameInAnotherUnicodeForm(t *testing.T) {
 	e := newEnv(t, false)
 	write(t, filepath.Join(e.base, "Cafe\u0301.txt"), "x") // decomposed
-	f, err := e.d.Search(ctx, "caf\u00e9", "", 0)          // composed
+	f, err := e.d.Search(ctx, "caf\u00e9", "", 0, "")      // composed
 	if err != nil || len(f.Entries) != 1 {
 		t.Fatalf("%v %+v", err, f)
 	}
@@ -777,9 +851,9 @@ func TestSearchKeepsLookingInOtherRootsAfterAnUnreadableFolder(t *testing.T) {
 	write(t, filepath.Join(e.home, "Desktop", "match-desk.txt"), "x")
 	write(t, filepath.Join(e.home, "Documents", "match-doc.txt"), "x")
 	denied(t, filepath.Join(e.base, "locked"))
-	f, err := e.d.Search(ctx, "match", "", 0)
-	if err != nil || !f.Partial || len(f.Entries) != 2 {
-		t.Fatalf("err=%v partial=%v entries=%d", err, f.Partial, len(f.Entries))
+	f, err := e.d.Search(ctx, "match", "", 0, "")
+	if err != nil || !slices.Equal(f.Unreadable, []string{"locked"}) || len(f.Entries) != 2 {
+		t.Fatalf("err=%v unreadable=%v entries=%d", err, f.Unreadable, len(f.Entries))
 	}
 }
 
@@ -787,9 +861,9 @@ func TestSearchKeepsLookingInDocumentsWhenDesktopIsRefused(t *testing.T) {
 	e := newEnv(t, true)
 	write(t, filepath.Join(e.home, "Documents", "match-doc.txt"), "x")
 	denied(t, filepath.Join(e.home, "Desktop"))
-	f, err := e.d.Search(ctx, "match", "", 0)
-	if err != nil || !f.Partial || len(f.Entries) != 1 {
-		t.Fatalf("err=%v partial=%v entries=%d", err, f.Partial, len(f.Entries))
+	f, err := e.d.Search(ctx, "match", "", 0, "")
+	if err != nil || !slices.Equal(f.Unreadable, []string{"Desktop"}) || len(f.Entries) != 1 {
+		t.Fatalf("err=%v unreadable=%v entries=%d", err, f.Unreadable, len(f.Entries))
 	}
 }
 

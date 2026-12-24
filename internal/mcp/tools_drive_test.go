@@ -14,8 +14,9 @@ import (
 )
 
 type fakeDrive struct {
-	read attach.Result
-	err  error
+	found drive.Found
+	read  attach.Result
+	err   error
 
 	calls     []string
 	path      string
@@ -32,10 +33,10 @@ func (f *fakeDrive) List(_ context.Context, p string, limit int, cursor string) 
 	return drive.Page{Entries: []drive.Entry{{Name: "a.txt", Path: "Docs/a.txt", Size: 4, CloudOnly: true}, {Name: "Desktop", Path: "Desktop", Folder: true, Unavailable: "needs Full Disk Access to be granted"}}, Next: "100"}, f.err
 }
 
-func (f *fakeDrive) Search(_ context.Context, name, under string, limit int) (drive.Found, error) {
+func (f *fakeDrive) Search(_ context.Context, name, under string, limit int, cursor string) (drive.Found, error) {
 	f.calls = append(f.calls, "search")
-	f.path = name
-	return drive.Found{Partial: true}, f.err
+	f.path, f.limit, f.cursor = name, limit, cursor
+	return f.found, f.err
 }
 
 func (f *fakeDrive) Read(_ context.Context, p string) (attach.Result, error) {
@@ -116,15 +117,31 @@ func TestDriveListPassesArgumentsAndShowsCloudOnlyAndUnavailable(t *testing.T) {
 	}
 }
 
-func TestDriveSearchSaysWhenCutShort(t *testing.T) {
+func TestDriveSearchSaysWhatWasNotSearched(t *testing.T) {
 	f := &fakeDrive{}
 	_, call := driveHandler(t, f)
 	if r := call("drive_search", map[string]any{"name": " "}); !r.IsError || len(f.calls) != 0 {
 		t.Fatalf("blank name reached the store: %+v", r)
 	}
-	r := call("drive_search", map[string]any{"name": "report"})
-	if r.IsError || !strings.Contains(string(r.StructuredContent), "cut short") {
-		t.Fatalf("result %+v", r)
+	find := func(found drive.Found, cursor string) (out driveSearchOut) {
+		f.found = found
+		decode(t, call("drive_search", map[string]any{"name": "report", "limit": 5, "cursor": cursor}), &out)
+		if f.path != "report" || f.limit != 5 || f.cursor != cursor {
+			t.Errorf("store got %q %d %q", f.path, f.limit, f.cursor)
+		}
+		return out
+	}
+	if out := find(drive.Found{}, ""); out.Note != "" {
+		t.Errorf("finished: %q", out.Note)
+	}
+	if out := find(drive.Found{Next: "n", SearchedTo: "a/b"}, ""); out.Next != "n" || out.SearchedTo != "a/b" || !strings.Contains(out.Note, "nothing was found yet") {
+		t.Errorf("out of time: %+v", out)
+	}
+	if out := find(drive.Found{}, "c"); !strings.Contains(out.Note, "earlier pages") {
+		t.Errorf("empty last page: %q", out.Note)
+	}
+	if out := find(drive.Found{Unreadable: make([]string, 30)}, ""); len(out.Unreadable) != maxUnreadable || !strings.Contains(out.Note, "30 folders could not be opened") {
+		t.Errorf("unreadable: %+v", out)
 	}
 }
 
