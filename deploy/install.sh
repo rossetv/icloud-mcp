@@ -652,8 +652,11 @@ install_release() {
 	install -m 0755 -o root -g wheel "$here/install.sh" "$config_dir/install.sh"
 	cp "$here/rotate.plist.example" "$work/rotate.plist"
 	plutil -replace Label -string "$rotate_label" "$work/rotate.plist"
-	plutil -replace ProgramArguments.4 -string "$user" "$work/rotate.plist"
-	plutil -replace ProgramArguments.6 -string "$label" "$work/rotate.plist"
+	# Removed first: on an array element, plutil -replace can insert beside the old one.
+	plutil -remove ProgramArguments.4 "$work/rotate.plist"
+	plutil -insert ProgramArguments.4 -string "$user" "$work/rotate.plist"
+	plutil -remove ProgramArguments.6 "$work/rotate.plist"
+	plutil -insert ProgramArguments.6 -string "$label" "$work/rotate.plist"
 	plutil -lint -s "$work/rotate.plist"
 	launchctl bootout "system/$rotate_label" 2>/dev/null || true
 	install -m 0644 -o root -g wheel "$work/rotate.plist" "$rotate_plist"

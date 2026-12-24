@@ -300,6 +300,7 @@ called "^install -m 0600 -o 4242 -g wheel /dev/null $log_dir/stderr\.log\$" || f
 [ "$(plutil -extract ProgramArguments.2 raw -o - "$daemon" 2>/dev/null)" = --rotate-audit ] &&
 	[ "$(plutil -extract ProgramArguments.4 raw -o - "$daemon" 2>/dev/null)" = testowner ] &&
 	[ "$(plutil -extract ProgramArguments.6 raw -o - "$daemon" 2>/dev/null)" = "$label" ] || fail "install: rotation job does not rotate for the user and label"
+[ "$(plutil -extract ProgramArguments raw -o - "$daemon" 2>/dev/null)" = 7 ] || fail "install: rotation job has an argument too many"
 [ "$(plutil -extract ProgramArguments.1 raw -o - "$daemon" 2>/dev/null)" = "/Library/Application Support/icloud-mcp/install.sh" ] ||
 	fail "install: rotation job does not run the root-owned copy"
 cmp -s "$deploy/install.sh" "$config_dir/install.sh" || fail "install: root-owned copy of the script not made"
