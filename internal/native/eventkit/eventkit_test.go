@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 const allowed = `{"result":{"events":3,"reminders":3}}`
@@ -87,7 +90,7 @@ func TestBridgeErrorsAndGarbageBecomeShortErrors(t *testing.T) {
 }
 
 func TestEventsRangeIsChecked(t *testing.T) {
-	_, s := newFake(map[string]string{"events": `{"result":[]}`})
+	_, s := newFake(map[string]string{"events": `{"result":{"items":[]}}`})
 	from := day(1, 1, 0)
 	cases := map[string][2]time.Time{
 		"zero":     {{}, from},
@@ -95,27 +98,27 @@ func TestEventsRangeIsChecked(t *testing.T) {
 		"too long": {from, from.Add(367 * 24 * time.Hour)},
 	}
 	for name, c := range cases {
-		if _, err := s.Events(context.Background(), c[0], c[1], nil, "", 0); err == nil {
+		if _, _, err := s.Events(context.Background(), c[0], c[1], nil, "", 0, ""); err == nil {
 			t.Errorf("%s: range accepted", name)
 		}
 	}
-	if _, err := s.Events(context.Background(), from, from.Add(366*24*time.Hour), nil, "", 0); err != nil {
+	if _, _, err := s.Events(context.Background(), from, from.Add(366*24*time.Hour), nil, "", 0, ""); err != nil {
 		t.Errorf("366 days refused: %v", err)
 	}
 }
 
-const eventsReply = `{"result":[
- {"id":"b","calendarId":"c1","calendarTitle":"Home","title":"Dentist","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z","timeZone":"Europe/Dublin","notes":"bring card"},
+const eventsReply = `{"result":{"next":{"at":1772668800,"id":"c"},"items":[
  {"id":"a","calendarId":"c1","calendarTitle":"Home","title":"Team lunch","start":"2026-03-01T12:00:00Z","end":"2026-03-01T13:00:00Z","location":"Cafe DENTIST row"},
+ {"id":"b","calendarId":"c1","calendarTitle":"Home","title":"Dentist","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z","timeZone":"Europe/Dublin","notes":"bring card"},
  {"id":"c","calendarId":"c1","calendarTitle":"Home","title":"Holiday","start":"2026-03-05","end":"2026-03-06","allDay":true,
   "recurrence":{"frequency":"weekly","interval":2,"count":4},
   "attendees":[{"name":"Sam Example","email":"sam@example.com","role":"required","status":"accepted"}],
-  "organiser":{"name":"Pat Example","email":"pat@example.org","role":"chair","status":"accepted"}}]}`
+  "organiser":{"name":"Pat Example","email":"pat@example.org","role":"chair","status":"accepted"}}]}}`
 
-func TestEventsAreSortedFilteredLimitedAndDecoded(t *testing.T) {
-	_, s := newFake(map[string]string{"events": eventsReply})
-	all, err := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 0)
-	if err != nil || len(all) != 3 || all[0].ID != "a" || all[2].ID != "c" {
+func TestEventsAreDecodedAndGoOnFromTheirCursor(t *testing.T) {
+	f, s := newFake(map[string]string{"events": eventsReply})
+	all, next, err := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 0, "")
+	if err != nil || len(all) != 3 || all[0].ID != "a" || all[2].ID != "c" || next == "" {
 		t.Fatalf("all = %+v, %v", all, err)
 	}
 	h := all[2]
@@ -132,13 +135,65 @@ func TestEventsAreSortedFilteredLimitedAndDecoded(t *testing.T) {
 		t.Errorf("zone = %s", got)
 	}
 
-	hits, _ := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "dentist", 0)
-	if len(hits) != 2 {
-		t.Errorf("text matched %d, want title, location and case-insensitive (2)", len(hits))
+	f.replies["events"] = `{"result":{"items":[]}}`
+	if es, last, err := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 0, next); err != nil || len(es) != 0 || last != "" {
+		t.Errorf("last page = %v %q %v", es, last, err)
 	}
-	one, _ := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 1)
-	if len(one) != 1 || one[0].ID != "a" {
-		t.Errorf("limit gave %+v", one)
+	if after, _ := f.args["events"]["after"].(map[string]any); after["at"] != float64(1772668800) || after["id"] != "c" {
+		t.Errorf("went on after %v", f.args["events"]["after"])
+	}
+	if _, _, err := s.Events(context.Background(), day(3, 1, 0), day(4, 1, 0), nil, "", 0, "?"); !errors.Is(err, paging.ErrCursor) {
+		t.Errorf("bad cursor: %v", err)
+	}
+}
+
+// draftPages runs a query over made-up items in the real bridge, and returns the titles on each page.
+func draftPages(t *testing.T, args map[string]any) (pages [][]string) {
+	t.Helper()
+	body, err := json.Marshal(request{Op: "draftPages", Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Result []struct{ Items []struct{ Title string } }
+		Error  string
+	}
+	if err := json.Unmarshal([]byte(nativeInvoke(string(body))), &out); err != nil || out.Error != "" {
+		t.Fatalf("%v %s", err, out.Error)
+	}
+	for _, p := range out.Result {
+		titles := []string{}
+		for _, i := range p.Items {
+			titles = append(titles, i.Title)
+		}
+		pages = append(pages, titles)
+	}
+	return pages
+}
+
+func TestEventPagesHoldEachMatchOnceInOrder(t *testing.T) {
+	var events []map[string]any
+	add := func(title, start, location, notes string) {
+		events = append(events, map[string]any{"title": title, "start": start, "end": start, "location": location, "notes": notes})
+	}
+	add("late", "2026-03-09T09:00:00Z", "Cafe\u0301", "")
+	for range 5 { // at one time, so that only the id tells them apart
+		add("same", "2026-03-02T09:00:00Z", "", "at the CAF\u00c9")
+	}
+	add("caf\u00e9", "2026-03-01T09:00:00Z", "", "")
+	add("other", "2026-03-03T09:00:00Z", "", "")
+	for _, limit := range []int{1, 2, 7, 8} {
+		var all []string
+		pages := draftPages(t, map[string]any{"events": events, "text": "caf\u00e9", "limit": limit})
+		for i, p := range pages {
+			if len(p) > limit || len(p) < limit && i < len(pages)-1 {
+				t.Errorf("limit %d: page %d has %d", limit, i, len(p))
+			}
+			all = append(all, p...)
+		}
+		if !slices.Equal(all, []string{"caf\u00e9", "same", "same", "same", "same", "same", "late"}) || len(pages) != (7+limit-1)/limit {
+			t.Errorf("limit %d: %q", limit, pages)
+		}
 	}
 }
 
@@ -603,11 +658,11 @@ func TestBadURLFromTheBridgeIsInvalid(t *testing.T) {
 }
 
 func TestOnlyAPageIsAskedOfTheBridge(t *testing.T) {
-	f, s := newFake(map[string]string{"events": `{"result":[]}`, "reminders": `{"result":{"reminders":[]}}`})
-	if _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, " dentist ", 5); err != nil {
+	f, s := newFake(map[string]string{"events": `{"result":{"items":[]}}`, "reminders": `{"result":{"reminders":[]}}`})
+	if _, _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, " dentist ", 5, ""); err != nil {
 		t.Fatal(err)
 	}
-	if a := f.args["events"]; a["text"] != "dentist" || a["limit"] != float64(6) {
+	if a := f.args["events"]; a["text"] != "dentist" || a["limit"] != float64(5) {
 		t.Errorf("events args = %v", a)
 	}
 	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); err != nil {
@@ -616,10 +671,10 @@ func TestOnlyAPageIsAskedOfTheBridge(t *testing.T) {
 	if a := f.args["reminders"]; a["limit"] != float64(defaultLimit+1) {
 		t.Errorf("reminders args = %v", a)
 	}
-	if _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, "", 1000); err != nil {
+	if _, _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, "", 1000, ""); err != nil {
 		t.Fatal(err)
 	}
-	if f.args["events"]["limit"] != float64(maxLimit+1) {
+	if f.args["events"]["limit"] != float64(maxLimit) {
 		t.Errorf("limit not capped: %v", f.args["events"])
 	}
 }

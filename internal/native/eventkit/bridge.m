@@ -360,6 +360,60 @@ static BOOL containsText(NSString *text, NSString *a, NSString *b, NSString *c) 
 	return NO;
 }
 
+// pageOf puts items in order of time and then id, with those that have no time last, and describes
+// the first a.limit of them after the position a.after. next is where the page ends when more follow.
+static NSDictionary *pageOf(NSArray *items, NSDictionary *a, NSDate *(^timeOf)(id), NSString *(^idOf)(id), NSDictionary *(^describe)(id)) {
+	NSComparator order = ^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+		NSComparisonResult byTime = [x[@"at"] compare:y[@"at"]];
+		return byTime != NSOrderedSame ? byTime : [x[@"id"] compare:y[@"id"]];
+	};
+	NSDictionary *after = [a[@"after"] isKindOfClass:NSDictionary.class] ? a[@"after"] : nil;
+	NSMutableArray *rows = [NSMutableArray new];
+	for (id item in items) {
+		NSDate *t = timeOf(item);
+		NSDictionary *row = @{@"at": @(t ? (long long)floor(t.timeIntervalSince1970) : LLONG_MAX), @"id": idOf(item), @"item": item};
+		if (!after || order(row, after) == NSOrderedDescending) [rows addObject:row];
+	}
+	[rows sortWithOptions:NSSortStable usingComparator:order];
+	NSUInteger cap = [a[@"limit"] isKindOfClass:NSNumber.class] ? [a[@"limit"] unsignedIntegerValue] : NSUIntegerMax;
+	NSMutableArray *out = [NSMutableArray new];
+	NSMutableDictionary *page = [@{@"items": out} mutableCopy];
+	for (NSDictionary *row in rows) {
+		if (out.count >= cap) {
+			NSDictionary *last = rows[cap - 1];
+			page[@"next"] = @{@"at": last[@"at"], @"id": last[@"id"]};
+			break;
+		}
+		[out addObject:describe(row[@"item"])];
+	}
+	return page;
+}
+
+static NSDictionary *eventPage(NSArray *events, NSDictionary *a) {
+	NSString *text = str(a[@"text"]);
+	NSMutableArray *hits = [NSMutableArray new];
+	for (EKEvent *e in events)
+		if (containsText(text, e.title, e.location, e.notes)) [hits addObject:e];
+	return pageOf(hits, a, ^(EKEvent *e) { return e.startDate; }, ^(EKEvent *e) { return e.eventIdentifier ?: e.calendarItemIdentifier; },
+		^(EKEvent *e) { return eventDict(e); });
+}
+
+// draftPages is for the tests: every page of events that are never saved, which needs no access.
+static NSArray *draftPages(NSDictionary *a) {
+	NSMutableArray *items = [NSMutableArray new], *pages = [NSMutableArray new];
+	for (NSDictionary *d in a[@"events"]) {
+		EKEvent *e = [EKEvent eventWithEventStore:store()];
+		applyEvent(e, d);
+		[items addObject:e];
+	}
+	NSMutableDictionary *query = [a mutableCopy];
+	do {
+		[pages addObject:eventPage(items, query)];
+		query[@"after"] = pages.lastObject[@"next"];
+	} while (query[@"after"] && pages.count <= items.count);
+	return pages;
+}
+
 // The dates of a reminder are clock readings with one time zone for both, or none: a
 // floating one, which means that time wherever the owner is.
 static BOOL timed(NSDateComponents *c) { return c && c.hour != NSDateComponentUndefined; }
@@ -881,23 +935,9 @@ static id run(NSString *op, NSDictionary *a) {
 		NSDate *from = parseTime(str(a[@"from"])), *to = parseTime(str(a[@"to"]));
 		if (!from || !to) fail(@"bad time range");
 		NSPredicate *p = [store() predicateForEventsWithStartDate:from endDate:to calendars:calendarsFor(a[@"calendarIds"])];
-		NSString *text = str(a[@"text"]);
-		NSMutableArray *hits = [NSMutableArray new];
-		for (EKEvent *e in [store() eventsMatchingPredicate:p]) {
-			if (text && !containsText(text, e.title, e.location, e.notes)) continue;
-			[hits addObject:e];
-		}
-		[hits sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(EKEvent *x, EKEvent *y) {
-			return [x.startDate compare:y.startDate];
-		}];
-		NSUInteger cap = [a[@"limit"] isKindOfClass:NSNumber.class] ? [a[@"limit"] unsignedIntegerValue] : NSUIntegerMax;
-		NSMutableArray *out = [NSMutableArray new];
-		for (EKEvent *e in hits) {
-			if (out.count >= cap) break;
-			[out addObject:eventDict(e)];
-		}
-		return out;
+		return eventPage([store() eventsMatchingPredicate:p], a);
 	}
+	if ([op isEqualToString:@"draftPages"]) return draftPages(a);
 	if ([op isEqualToString:@"event"]) return eventDict(findEvent(str(a[@"id"]), str(a[@"occurrence"])));
 	if ([op isEqualToString:@"createEvent"]) {
 		EKEvent *e = [EKEvent eventWithEventStore:store()];

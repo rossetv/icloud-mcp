@@ -31,7 +31,8 @@ many messages it could not read in full, such as ones that are not downloaded: t
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
 calendar shared with you, check whose event it is: one with no guests has no organiser yet. Apple has no public way
-to invite, so a macOS update may break this tool; it then says so and changes nothing.
+to invite, so a macOS update may break this tool; it then says so and changes nothing. A search covers the next 30 days
+unless Claude names other dates, up to a year at a time, and says which days it covered.
 
 **Reminders** due at a time without a time zone, such as a daily 10:00, stay at 10:00 when you travel. For a reminder
 at a place, name its town too: Claude sends the address to Apple Maps, tells you what it found, and saves nothing while

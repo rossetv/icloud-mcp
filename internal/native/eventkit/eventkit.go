@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 // AuthStatus is the macOS authorisation state for one kind of data.
@@ -231,6 +233,23 @@ func containsFold(text string, fields ...string) bool {
 		}
 	}
 	return false
+}
+
+// afterCursor is the position a page goes on from; no cursor is the start.
+func afterCursor(cursor string) (*paging.Position, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	p, err := paging.Parse(cursor)
+	return &p, err
+}
+
+// nextCursor is the cursor of a page's end; no position means nothing follows.
+func nextCursor(p *paging.Position) string {
+	if p == nil {
+		return ""
+	}
+	return p.Cursor()
 }
 
 func ptr[T any](v T) *T { return &v }
