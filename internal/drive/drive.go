@@ -6,6 +6,7 @@ package drive
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -475,28 +476,38 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 
 // File returns the content and the name of the file at p.
 func (d *Drive) File(ctx context.Context, p string) (data []byte, name string, err error) {
+	data, name, _, err = d.FileSince(ctx, p)
+	return data, name, err
+}
+
+// FileSince is File, with the time the file came into iCloud Drive: when it was
+// added to its folder, or the newer of its creation and modification where macOS
+// does not say. A move or a rename counts as being added.
+func (d *Drive) FileSince(ctx context.Context, p string) (data []byte, name string, since time.Time, err error) {
 	t, err := d.resolve(p, false)
 	if err != nil {
-		return nil, "", err
+		return nil, "", time.Time{}, err
 	}
 	if t.isRoot() {
-		return nil, "", ErrIsFolder
+		return nil, "", time.Time{}, ErrIsFolder
 	}
 	fi, err := t.root.Lstat(t.rel)
 	if err != nil {
-		return nil, "", mapErr(err)
+		return nil, "", time.Time{}, mapErr(err)
 	}
 	if fi.IsDir() {
-		return nil, "", ErrIsFolder
+		return nil, "", time.Time{}, ErrIsFolder
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, "", ErrNotFile
+		return nil, "", time.Time{}, ErrNotFile
 	}
 	if fi.Size() > maxFileBytes {
-		return nil, "", ErrTooBig
+		return nil, "", time.Time{}, ErrTooBig
 	}
-	data, err = d.readFile(ctx, t, d.dataless(fi))
-	return data, fi.Name(), err
+	if data, err = d.readFile(ctx, t, d.dataless(fi)); err != nil {
+		return nil, "", time.Time{}, err
+	}
+	return data, fi.Name(), cameIn(t), nil
 }
 
 func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, error) {
@@ -537,6 +548,45 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 	case <-ctx.Done():
 		return nil, ErrDownload
 	}
+}
+
+// cameIn is the date FileSince gives, asked without downloading anything. It is
+// zero when the file can no longer be opened.
+func cameIn(t target) time.Time {
+	f, err := t.root.OpenFile(t.rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_EVTONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return time.Time{}
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return time.Time{}
+	}
+	if added, ok := addedTime(f); ok {
+		return added.UTC()
+	}
+	newest := fi.ModTime()
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if born := time.Unix(st.Birthtimespec.Unix()); born.After(newest) {
+			newest = born
+		}
+	}
+	return newest.UTC()
+}
+
+// addedTime asks macOS when the file was added to its folder.
+func addedTime(f *os.File) (time.Time, bool) {
+	const attrCmnAddedTime = 0x10000000
+	list := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: attrCmnAddedTime}
+	// The answer is its length, then the seconds and nanoseconds, packed on 4 bytes.
+	var buf [20]byte
+	_, _, errno := syscall.Syscall6(syscall.SYS_FGETATTRLIST, f.Fd(), uintptr(unsafe.Pointer(&list)),
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 0)
+	sec := int64(binary.NativeEndian.Uint64(buf[4:12]))
+	if errno != 0 || binary.NativeEndian.Uint32(buf[:4]) != uint32(len(buf)) || sec <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, int64(binary.NativeEndian.Uint64(buf[12:]))), true
 }
 
 // Write saves data at p. The parent folder must exist. A file it replaces goes to the
