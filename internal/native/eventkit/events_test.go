@@ -534,3 +534,16 @@ func TestAlarmsRingAtTheTimeMacOSWorksOut(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAlarmOfAnotherKindIsNotTakenForADouble(t *testing.T) {
+	d := newEvent(draft{full: true, foreign: true})
+	e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	if !slices.Contains(e.Alarms, 1.5) || !slices.Contains(e.Alarms, 20) {
+		t.Fatalf("alarms %v", e.Alarms)
+	}
+	set := time.Date(2026, 3, 2, 17, 40, 0, 0, time.UTC) // where the one with a sound rings
+	e = d.change(t, EventPatch{EventPlan: EventPlan{AlarmsAt: []time.Time{set}}}, FutureEvents)
+	if !slices.Contains(e.Alarms, 20) || len(e.AlarmsAt) != 1 {
+		t.Errorf("alarms %v at %v, also %q", e.Alarms, e.AlarmsAt, e.Also)
+	}
+}

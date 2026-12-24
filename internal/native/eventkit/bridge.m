@@ -529,14 +529,19 @@ static BOOL atDue(EKAlarm *x, NSDate *due) { return due && x.absoluteDate && fab
 
 static BOOL tiedToDue(EKAlarm *x, NSDate *due) { return !isPlace(x) && (!x.absoluteDate || atDue(x, due)); }
 
+// isPlain is false for an alarm that sends an email, opens a file or plays a sound of its own. The type
+// does not always tell of a sound.
+static BOOL isPlain(EKAlarm *x) { return x.type == EKAlarmTypeDisplay && !x.soundName; }
+
 // ringOnce keeps one alarm for each moment, and of two the one that moves with the item;
-// rings is when one of those goes off. It reports whether a set alarm went.
+// rings is when one of those goes off. An alarm of a kind these tools cannot make is left out of
+// it. It reports whether a set alarm went.
 static BOOL ringOnce(EKCalendarItem *r, NSDate *(^rings)(EKAlarm *)) {
 	NSMutableSet *moments = [NSMutableSet new];
 	BOOL went = NO;
 	for (NSNumber *set in @[@NO, @YES]) {
 		for (EKAlarm *x in [r.alarms copy]) {
-			if (isPlace(x) || x.type == EKAlarmTypeEmail || (x.absoluteDate != nil) != set.boolValue) continue;
+			if (isPlace(x) || !isPlain(x) || (x.absoluteDate != nil) != set.boolValue) continue;
 			NSDate *at = x.absoluteDate ?: rings(x);
 			if (!at) continue;
 			NSNumber *second = @(llround(at.timeIntervalSince1970));
@@ -1296,11 +1301,12 @@ static NSDictionary *reminderPage(NSArray *reminders, NSDictionary *a) {
 // addForeignToEvent puts on an event what the Calendar app or another program could have, and these tools cannot make.
 static void addForeignToEvent(EKEvent *e) {
 	[e addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyDaily interval:1 end:nil]];
-	EKAlarm *email = [EKAlarm alarmWithRelativeOffset:-90], *place = [EKAlarm new];
+	EKAlarm *email = [EKAlarm alarmWithRelativeOffset:-90], *loud = [EKAlarm alarmWithRelativeOffset:-1200], *place = [EKAlarm new];
 	email.emailAddress = @"sam@example.com";
+	loud.soundName = @"Basso";
 	place.structuredLocation = [EKStructuredLocation locationWithTitle:@"Car"];
 	place.proximity = EKAlarmProximityLeave;
-	for (EKAlarm *x in @[email, place]) [e addAlarm:x];
+	for (EKAlarm *x in @[email, loud, place]) [e addAlarm:x];
 }
 
 static NSArray *draftSteps(NSDictionary *a) {
