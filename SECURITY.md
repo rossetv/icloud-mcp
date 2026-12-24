@@ -40,7 +40,9 @@ entitlements than your checkout does, and signs it again with your local identit
   them; the answer only says so afterwards. An event someone else organises takes no file.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
   call the program. It cannot change the app or its settings, or rewrite the audit log. With `upload_local_routes`, it
-  could listen at that port while your app is down, and get a file and its token: on this Mac no certificate is checked.
+  could listen on that port and get a file and its token: on this Mac no certificate is checked. The app or proxy there
+  must listen on 127.0.0.1 itself: beside one that listens on all addresses, macOS lets another program take
+  127.0.0.1 at the same port.
 - **Many sends or deletes.** Only `requests_per_minute` limits them, over all calls.
 - **A call cut short.** A send that timed out may have gone out, and a note may have been changed. Claude is told to
   check before it tries again.
