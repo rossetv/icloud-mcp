@@ -31,6 +31,10 @@ static const NSTimeInterval kFetchTimeout = 30;
 - (NSString *)recurrenceSet; // set when a repeat was split, so that a part of it is another event
 @end
 
+@protocol CalendarExtras
+- (NSInteger)sharingStatus; // 0 is not shared
+@end
+
 @protocol AttachmentExtras
 - (id)initWithFilepath:(NSURL *)file; // copies the file into a temporary folder of its own; a string raises
 - (NSURL *)URLForPendingFileCopy;     // that copy
@@ -1314,6 +1318,17 @@ static void checkBefore(EKEvent *before, NSMutableArray *also) {
 	[also addObject:[NSString stringWithFormat:@"BUT the occurrence before it, on %@, was not found again: tell the owner, and look at the calendar", spoken(before.startDate, before)]];
 }
 
+// sharingOf is nil when EventKit does not say.
+static NSNumber *sharingOf(EKCalendar *c) {
+	return eventExtra(^NSNumber * { return takes(c, @selector(sharingStatus), "q") ? @([(id<CalendarExtras>)c sharingStatus]) : nil; });
+}
+
+// tellSharing says who else can see a file that was attached.
+static void tellSharing(NSDictionary *a, NSNumber *sharing, NSMutableArray *also) {
+	if (!a[@"files"] || (sharing && sharing.integerValue == 0)) return;
+	[also addObject:sharing ? @"the calendar is shared, so the people it is shared with can see the files" : @"it is not known whether its calendar is shared; if it is, the people it is shared with can see the files"];
+}
+
 // needGuests refuses to put a file before guests nobody was told about: the call has to say how many there are.
 // EventKit copies a file on a repeat to every occurrence that was changed by hand, so their guests count too.
 static void needGuests(Series *s, NSDictionary *a) {
@@ -1490,7 +1505,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 	NSMutableArray *out = [NSMutableArray new];
 	for (NSDictionary *full in a[@"steps"]) {
 		NSMutableDictionary *step = [full mutableCopy]; // without what is only for the test
-		[step removeObjectsForKeys:@[@"old", @"guest", @"foreign", @"others", @"sure"]];
+		[step removeObjectsForKeys:@[@"old", @"guest", @"foreign", @"others", @"sure", @"sharing"]];
 		e.old = [full[@"old"] boolValue];
 		if (full[@"guest"]) addGuest(e, @"sam@example.com");
 		Series *series = draftSeries(e, full);
@@ -1509,6 +1524,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		if (reach) [also addObject:reach];
 		tellRest(step, e, also);
 		tellGuests(step, e, series, also);
+		tellSharing(step, [full[@"sharing"] isKindOfClass:NSNumber.class] ? full[@"sharing"] : nil, also);
 		NSMutableDictionary *d = eventDict(e, YES);
 		d[@"also"] = also;
 		d[@"had"] = had;
@@ -1637,6 +1653,7 @@ static id run(NSString *op, NSDictionary *a) {
 		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
 		NSMutableArray *also = [NSMutableArray new];
 		tellGuests(a, e, series, also);
+		tellSharing(a, sharingOf(e.calendar), also);
 		NSMutableDictionary *d = savedEvent(e, also);
 		d[@"had"] = had;
 		return d;

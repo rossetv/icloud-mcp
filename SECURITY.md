@@ -35,7 +35,9 @@ entitlements than your checkout does, and signs it again with your local identit
   the connector's settings is. If you list apps in `upload_links`, such text could get a wrong attachment filed in one
   of them, since an upload does not ask you first. An upload goes nowhere else: only root can change that list. Such text
   could also ask for a file on an event that strangers see. An event with guests takes a file only from a call that says
-  how many guests there are, and you see that number when you approve it; an event someone else organises takes none.
+  how many there are. That protects you only when a person approves the call and sees the number: without approval, Claude
+  can fill it in itself. People a calendar is shared with see the files on its events too, and no number is asked for
+  them; the answer only says so afterwards. An event someone else organises takes no file.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
   call the program. It cannot change the app or its settings, or rewrite the audit log.
 - **Many sends or deletes.** Only `requests_per_minute` limits them, over all calls.

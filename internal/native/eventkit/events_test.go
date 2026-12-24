@@ -23,6 +23,8 @@ type draft struct {
 	others []other
 	sure   bool
 	first  time.Time // where the last call of create put it
+
+	sharing any // what EventKit says of the calendar: 0 is not shared; nil when it cannot tell
 }
 
 type other struct {
@@ -57,7 +59,7 @@ func newEvent(d draft) draft {
 				}
 			}
 		} else {
-			r.Args["others"], r.Args["sure"] = d.others, d.sure
+			r.Args["others"], r.Args["sure"], r.Args["sharing"] = d.others, d.sure, d.sharing
 			if d.old {
 				r.Args["old"] = true
 			}
@@ -764,6 +766,23 @@ func TestTheAnswerSaysWhatStaysOfARepeatAndWhatGoes(t *testing.T) {
 		}
 		if strings.Contains(e.Also, c.never) {
 			t.Errorf("%s: %q in %q", name, c.never, e.Also)
+		}
+	}
+}
+
+func TestAFileOnASharedCalendarIsToldOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		sharing any
+		want    string
+	}{"shared": {1, "is shared"}, "shared by someone else": {2, "is shared"}, "not known": {nil, "whether its calendar is shared"}, "not shared": {0, ""}} {
+		d := newEvent(draft{full: true, sharing: c.sharing})
+		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+		e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, ticket(t), Guests{})
+		if err != nil || !strings.Contains(e.Also, c.want) || strings.Contains(e.Also, "can see the files") != (c.want != "") {
+			t.Errorf("%s: also %q, %v", name, e.Also, err)
+		}
+		if e = d.change(t, EventPatch{Title: ptr("Doctor")}, ThisEvent); strings.Contains(e.Also, "shared") {
+			t.Errorf("%s: a new title: also %q", name, e.Also)
 		}
 	}
 }
