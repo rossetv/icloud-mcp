@@ -134,7 +134,7 @@ type wireEvent struct {
 	Organiser     *wireParticipant
 	Other         []string
 
-	Whole             bool
+	Rings             []string
 	Place             *Place
 	OriginalStart     string
 	Created, Modified string
@@ -157,11 +157,16 @@ func (w wireEvent) event() (Event, error) {
 		Start: start, End: end, AllDay: w.AllDay, Floating: w.Floating, Location: w.Location, Notes: w.Notes, URL: w.URL,
 		TimeZone: w.TimeZone, Availability: w.Availability, Status: w.Status, Privacy: w.Privacy, ChangedAlone: w.ChangedAlone,
 		TravelTime: w.TravelTime, Alarms: w.Alarms, Attachments: w.Attachments, Other: w.Other, Place: w.Place, Also: strings.Join(w.Also, "; ")}
-	for _, a := range w.AlarmsAt {
-		if t, err := time.Parse(time.RFC3339, a); err == nil {
-			e.AlarmsAt = append(e.AlarmsAt, t.In(start.Location()))
-		} else {
-			e.Other = append(e.Other, "an alarm that cannot be read")
+	for _, f := range []struct {
+		src []string
+		dst *[]time.Time
+	}{{w.AlarmsAt, &e.AlarmsAt}, {w.Rings, &e.Rings}} {
+		for _, a := range f.src {
+			if t, err := time.Parse(time.RFC3339, a); err == nil {
+				*f.dst = append(*f.dst, t.In(start.Location()))
+			} else {
+				e.Other = append(e.Other, "an alarm that cannot be read")
+			}
 		}
 	}
 	for _, f := range []struct {
@@ -179,9 +184,6 @@ func (w wireEvent) event() (Event, error) {
 			e.Other = appendAnother(e.Other, "repeat", rec)
 		}
 	}
-	if w.Whole {
-		e.Rings = e.rings()
-	}
 	for _, p := range w.Attendees {
 		e.Attendees = append(e.Attendees, p.attendee())
 	}
@@ -191,19 +193,6 @@ func (w wireEvent) event() (Event, error) {
 	}
 	return e, nil
 }
-
-// rings works out when the alarms go off. macOS counts one with no set time from the time to leave.
-func (e Event) rings() []time.Time {
-	out := slices.Clone(e.AlarmsAt)
-	leave := e.Start.Add(-minutes(e.TravelTime))
-	for _, m := range e.Alarms {
-		out = append(out, leave.Add(-minutes(m)))
-	}
-	slices.SortFunc(out, time.Time.Compare)
-	return slices.CompactFunc(out, time.Time.Equal)
-}
-
-func minutes(m float64) time.Duration { return time.Duration(m * float64(time.Minute)) }
 
 // eventArgs is the bridge request for the event operations; nil fields are left alone.
 type eventArgs struct {

@@ -529,15 +529,15 @@ static BOOL atDue(EKAlarm *x, NSDate *due) { return due && x.absoluteDate && fab
 
 static BOOL tiedToDue(EKAlarm *x, NSDate *due) { return !isPlace(x) && (!x.absoluteDate || atDue(x, due)); }
 
-// ringOnce keeps one alarm for each moment, and of two the one that moves with the time
-// alarms count from. It reports whether a set alarm went.
-static BOOL ringOnce(EKCalendarItem *r, NSDate *from) {
+// ringOnce keeps one alarm for each moment, and of two the one that moves with the item;
+// rings is when one of those goes off. It reports whether a set alarm went.
+static BOOL ringOnce(EKCalendarItem *r, NSDate *(^rings)(EKAlarm *)) {
 	NSMutableSet *moments = [NSMutableSet new];
 	BOOL went = NO;
 	for (NSNumber *set in @[@NO, @YES]) {
 		for (EKAlarm *x in [r.alarms copy]) {
 			if (isPlace(x) || x.type == EKAlarmTypeEmail || (x.absoluteDate != nil) != set.boolValue) continue;
-			NSDate *at = x.absoluteDate ?: [from dateByAddingTimeInterval:x.relativeOffset];
+			NSDate *at = x.absoluteDate ?: rings(x);
 			if (!at) continue;
 			NSNumber *second = @(llround(at.timeIntervalSince1970));
 			if ([moments containsObject:second]) {
@@ -745,7 +745,8 @@ static NSArray *applyReminder(EKReminder *r, NSDictionary *a) {
 	applyAlarms(r, a, was, also);
 	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) {
 		tellJoined(r, a, was, also);
-		ringOnce(r, dueTime(r));
+		NSDate *due = dueTime(r);
+		ringOnce(r, ^(EKAlarm *x) { return [due dateByAddingTimeInterval:x.relativeOffset]; });
 	}
 	applyPlace(r, a);
 	applyRecurrence(r, a, r.dueDateComponents, @"the due date");
@@ -850,8 +851,33 @@ static NSDictionary *attachmentDict(id<AttachmentExtras, NSObject> x) {
 	return d;
 }
 
-// leaveTime is what macOS counts alarms from: the start, less the travel time.
-static NSDate *leaveTime(EKEvent *e) { return [e.startDate dateByAddingTimeInterval:-travelSeconds(e)]; }
+// ringTime is when an alarm that counts from the start goes off, as macOS works it out in
+// CalculateAlarmFireDate: whole days go by this Mac's calendar, and 09:00 on the day of an all-day
+// event, or on one before it, by the clock on the wall. The travel time comes off last.
+static NSDate *ringTime(EKEvent *e, EKAlarm *x) {
+	NSInteger offset = (NSInteger)x.relativeOffset, size = labs(offset), sign = offset < 0 ? -1 : 1;
+	NSDate *at = [e.startDate dateByAddingTimeInterval:offset];
+	if (offset <= -15 * 3600 || offset >= 9 * 3600) {
+		NSCalendar *cal = gregorian(nil);
+		NSDateComponents *c = [NSDateComponents new];
+		c.day = sign * (size / 86400);
+		c.second = sign * (size % 86400);
+		at = [cal dateByAddingComponents:c toDate:e.startDate options:0];
+		if (size % 86400 == (offset < 0 ? 15 : 9) * 3600) {
+			c = [cal components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:at];
+			c.hour = 9;
+			at = [cal dateFromComponents:c];
+		}
+	}
+	return [at dateByAddingTimeInterval:-travelSeconds(e)];
+}
+
+static NSArray *ringTimes(EKEvent *e) {
+	NSMutableSet *at = [NSMutableSet new];
+	for (EKAlarm *x in e.alarms)
+		if (!isPlace(x)) [at addObject:fmtTime(x.absoluteDate ?: ringTime(e, x), NO)];
+	return [at.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
 
 // firstOf is the start as a clock reading, for working out repeats.
 static NSDateComponents *firstOf(EKEvent *e) {
@@ -910,7 +936,7 @@ static NSDictionary *eventPlan(EKEvent *e) {
 }
 
 static NSDictionary *eventRest(EKEvent *e) {
-	NSMutableDictionary *d = [@{@"whole": @YES, @"status": statusName(e.status), @"created": fmtTime(e.creationDate, NO), @"modified": fmtTime(e.lastModifiedDate, NO)} mutableCopy];
+	NSMutableDictionary *d = [@{@"rings": ringTimes(e), @"status": statusName(e.status), @"created": fmtTime(e.creationDate, NO), @"modified": fmtTime(e.lastModifiedDate, NO)} mutableCopy];
 	if (e.isDetached && e.occurrenceDate && ![e.occurrenceDate isEqualToDate:e.startDate]) d[@"originalStart"] = fmtTime(e.occurrenceDate, NO);
 	if (e.structuredLocation.geoLocation) d[@"place"] = placeDict(e.structuredLocation);
 	return d;
@@ -1054,7 +1080,7 @@ static void applyEventAlarms(EKEvent *e, NSDictionary *a, NSMutableArray *also) 
 		if (!d) fail(@"bad alarm time");
 		[e addAlarm:[EKAlarm alarmWithAbsoluteDate:d]];
 	}
-	if ((before || at || str(a[@"start"]) || a[@"travelTime"]) && ringOnce(e, leaveTime(e)))
+	if ((before || at || str(a[@"start"]) || a[@"travelTime"]) && ringOnce(e, ^(EKAlarm *x) { return ringTime(e, x); }))
 		[also addObject:@"a set alarm fell on the same moment as one that counts from the start, so only that one is left, and it moves with the event"];
 }
 
@@ -1277,8 +1303,7 @@ static void addForeignToEvent(EKEvent *e) {
 	for (EKAlarm *x in @[email, place]) [e addAlarm:x];
 }
 
-// draftEvent is for the tests, as draftReminder.
-static NSArray *draftEvent(NSDictionary *a) {
+static NSArray *draftSteps(NSDictionary *a) {
 	DraftEvent *e = (DraftEvent *)[DraftEvent eventWithEventStore:store()];
 	e.full = [a[@"full"] boolValue];
 	NSMutableArray *out = [NSMutableArray new];
@@ -1301,6 +1326,25 @@ static NSArray *draftEvent(NSDictionary *a) {
 		[out addObject:d];
 	}
 	return out;
+}
+
+static void setMacZone(const char *name) {
+	if (name) setenv("TZ", name, 1);
+	else unsetenv("TZ");
+	[NSTimeZone resetSystemTimeZone];
+}
+
+// draftEvent is for the tests, as draftReminder; zone puts this Mac in another time zone for it.
+static NSArray *draftEvent(NSDictionary *a) {
+	if (!str(a[@"zone"]).length) return draftSteps(a);
+	const char *tz = getenv("TZ");
+	NSString *was = tz ? @(tz) : nil;
+	setMacZone(str(a[@"zone"]).UTF8String);
+	@try {
+		return draftSteps(a);
+	} @finally {
+		setMacZone(was.UTF8String);
+	}
 }
 
 // draftPages is for the tests: every page of events or reminders that are never saved, which needs no access.

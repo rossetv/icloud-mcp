@@ -17,6 +17,7 @@ import (
 type draft struct {
 	*Store
 	full, foreign, guest, old bool
+	zone                      string // the Mac's, when it matters
 }
 
 // TestMain removes the copies EventKit made of the files that were attached. It never does so itself.
@@ -49,7 +50,7 @@ func newEvent(d draft) draft {
 			r.Args["old"] = true
 		}
 		next := append(steps[:len(steps):len(steps)], r.Args)
-		body, _ := json.Marshal(request{Op: "draftEvent", Args: map[string]any{"steps": next, "full": d.full}})
+		body, _ := json.Marshal(request{Op: "draftEvent", Args: map[string]any{"steps": next, "full": d.full, "zone": d.zone}})
 		var out struct {
 			Result []json.RawMessage
 			Error  string
@@ -495,5 +496,41 @@ func TestGuestsAreNotSentAnythingWithoutAWord(t *testing.T) {
 	}
 	if e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, 1); err != nil || len(e.Attachments) != 1 || !strings.Contains(e.Also, "guests") {
 		t.Errorf("attachments %+v, also %q, %v", e.Attachments, e.Also, err)
+	}
+}
+
+// macOS counts whole days by the calendar, and an alarm at 09:00 of an all-day event by the clock on
+// the wall. In Dublin the clocks go forward on 29 March 2026 and back on 25 October.
+func TestAlarmsRingAtTheTimeMacOSWorksOut(t *testing.T) {
+	dublin, err := time.LoadLocation("Europe/Dublin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		allDay bool
+		start  When
+		travel int
+		alarm  int
+		want   string
+	}{
+		"a day before, over the change":    {false, "2026-03-29T18:00:00+01:00", 0, 1440, "2026-03-28T18:00:00Z"},
+		"24 hours is a day too, in autumn": {false, "2026-10-25T18:00:00Z", 0, 1440, "2026-10-24T18:00:00+01:00"},
+		"a day and an hour before":         {false, "2026-03-29T18:00:00+01:00", 0, 1500, "2026-03-28T17:00:00Z"},
+		"hours are hours":                  {false, "2026-03-29T06:00:00+01:00", 0, 600, "2026-03-28T19:00:00Z"},
+		"a day before leaving":             {false, "2026-03-29T18:00:00+01:00", 40, 1440, "2026-03-28T17:20:00Z"},
+		"all day at nine":                  {true, "2026-03-29", 0, -540, "2026-03-29T09:00:00+01:00"},
+		"all day at nine, in autumn":       {true, "2026-10-25", 0, -540, "2026-10-25T09:00:00Z"},
+		"all day, nine the day before":     {true, "2026-03-30", 0, 900, "2026-03-29T09:00:00+01:00"},
+		"all day, nine two days before":    {true, "2026-03-31", 0, 2340, "2026-03-29T09:00:00+01:00"},
+	} {
+		d := newEvent(draft{full: true, zone: "Europe/Dublin"})
+		p := EventPlan{Start: c.start, Alarms: []int{c.alarm}}
+		if c.travel > 0 {
+			p.TravelTime = &c.travel
+		}
+		e, err := d.CreateEvent(t.Context(), EventInput{Title: "x", AllDay: c.allDay, EventPlan: p})
+		if err != nil || len(e.Rings) != 1 || e.Rings[0].In(dublin).Format(time.RFC3339) != c.want {
+			t.Errorf("%s: rings %v, want %s, %v", name, e.Rings, c.want, err)
+		}
 	}
 }
