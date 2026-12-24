@@ -17,7 +17,7 @@ and past 32 waiting the rest are cut off.
 | Reads | the Mail and Messages stores, its own settings |
 | Reads and writes | iCloud Drive, Desktop and Documents; its logs and its own sandbox folder |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
-| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`; nothing else |
+| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`, or their stand-ins on this Mac in `upload_local_routes`; nothing else |
 | Starts | no other program: the sandbox forbids it |
 
 The app and its settings belong to root, so nothing running as you can change them.
@@ -39,7 +39,8 @@ entitlements than your checkout does, and signs it again with your local identit
   can fill it in itself. People a calendar is shared with see the files on its events too, and no number is asked for
   them; the answer only says so afterwards. An event someone else organises takes no file.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
-  call the program. It cannot change the app or its settings, or rewrite the audit log.
+  call the program. It cannot change the app or its settings, or rewrite the audit log. With `upload_local_routes`, it
+  could listen at that port while your app is down, and get a file and its token: on this Mac no certificate is checked.
 - **Many sends or deletes.** Only `requests_per_minute` limits them, over all calls.
 - **A call cut short.** A send that timed out may have gone out, and a note may have been changed. Claude is told to
   check before it tries again.

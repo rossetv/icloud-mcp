@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -32,16 +33,17 @@ const (
 
 // Config is the checked configuration with its secrets loaded.
 type Config struct {
-	Listen            string     `json:"listen"`
-	AllowNonLoopback  bool       `json:"allow_non_loopback"`
-	PublicHost        string     `json:"public_host"`
-	Auth              Auth       `json:"auth"`
-	GatewaySecretFile string     `json:"gateway_secret_file"`
-	AuditLog          string     `json:"audit_log"`
-	TranscribeURL     string     `json:"transcribe_url"`
-	UploadLinks       []string   `json:"upload_links"`
-	Limits            Limits     `json:"-"`
-	RawLimits         limitsFile `json:"limits"`
+	Listen            string            `json:"listen"`
+	AllowNonLoopback  bool              `json:"allow_non_loopback"`
+	PublicHost        string            `json:"public_host"`
+	Auth              Auth              `json:"auth"`
+	GatewaySecretFile string            `json:"gateway_secret_file"`
+	AuditLog          string            `json:"audit_log"`
+	TranscribeURL     string            `json:"transcribe_url"`
+	UploadLinks       []string          `json:"upload_links"`
+	UploadLocalRoutes map[string]string `json:"upload_local_routes"`
+	Limits            Limits            `json:"-"`
+	RawLimits         limitsFile        `json:"limits"`
 
 	// GatewaySecret is empty when no gateway secret file is configured.
 	GatewaySecret Secret `json:"-"`
@@ -178,6 +180,15 @@ func (c *Config) validate() []error {
 		}
 	}
 
+	for from, to := range c.UploadLocalRoutes {
+		if !slices.Contains(c.UploadLinks, from) {
+			bad("upload_local_routes: each name must be one of upload_links, letter for letter")
+		}
+		if !validLocalAddress(to) {
+			bad("upload_local_routes: each address must be http://127.0.0.1:PORT/PATH and nothing more")
+		}
+	}
+
 	a := &c.Auth
 	switch a.Mode {
 	case ModeCloudflare:
@@ -296,6 +307,17 @@ func validUploadPrefix(v string) bool {
 	rest, https := strings.CutPrefix(v, "https://")
 	host, path, slash := strings.Cut(rest, "/")
 	return https && slash && checkHostPort(host) == nil && uploadPathRe.MatchString(path)
+}
+
+// validLocalAddress allows only a plain address on this Mac, by number so that no
+// name lookup can move it.
+func validLocalAddress(v string) bool {
+	rest, http := strings.CutPrefix(v, "http://")
+	hostPort, path, _ := strings.Cut(rest, "/")
+	host, port, err := net.SplitHostPort(hostPort)
+	p, perr := strconv.ParseUint(port, 10, 16)
+	ip := net.ParseIP(host)
+	return http && err == nil && perr == nil && p > 0 && ip != nil && ip.IsLoopback() && uploadPathRe.MatchString(path+"#")
 }
 
 func isLoopback(host string) bool {

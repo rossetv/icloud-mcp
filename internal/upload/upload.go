@@ -66,16 +66,18 @@ const tokenHeader = "X-Upload-Token"
 // Client posts files to links that start with one of its prefixes.
 type Client struct {
 	prefixes  []string
-	transport *http.Transport // used without an http.Client, which would add redirects
+	local     map[string]string // a prefix and the address on this Mac that stands in for it
+	transport *http.Transport   // used without an http.Client, which would add redirects
 }
 
 // New returns a client for the apps at prefixes, which the configuration has
-// checked. With none it accepts no link.
-func New(prefixes []string) *Client { return NewWith(prefixes, nil) }
+// checked. With none it accepts no link. A file for a prefix in local goes to the
+// address given there, and never to the link's own.
+func New(prefixes []string, local map[string]string) *Client { return NewWith(prefixes, local, nil) }
 
 // NewWith is New with other root certificates than the Mac's own, for tests.
-func NewWith(prefixes []string, roots *x509.CertPool) *Client {
-	return &Client{prefixes: prefixes, transport: &http.Transport{
+func NewWith(prefixes []string, local map[string]string, roots *x509.CertPool) *Client {
+	return &Client{prefixes: prefixes, local: local, transport: &http.Transport{
 		Proxy:                  nil, // the file goes nowhere else
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
@@ -111,8 +113,12 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	if !ok {
 		return Taken{}, ErrLink
 	}
+	// An app on this Mac is asked as its public address would be.
+	public, _, _ := strings.Cut(strings.TrimPrefix(prefix, "https://"), "/")
 	address, inHeader := strings.CutSuffix(prefix, "#")
-	if !inHeader {
+	if stand, ok := c.local[prefix]; ok {
+		address, inHeader = stand, true
+	} else if !inHeader {
 		address += token
 	}
 	var sent atomic.Bool
@@ -124,6 +130,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	if err != nil {
 		return Taken{}, ErrNotSent
 	}
+	req.Host = public
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if inHeader {
 		req.Header.Set(tokenHeader, token)
