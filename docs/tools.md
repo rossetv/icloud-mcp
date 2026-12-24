@@ -36,13 +36,20 @@ way.
 
 To be told an hour before you have to leave, say how long the journey takes. Claude sets it as the event's travel time;
 alarms then count from when you leave, move when you change the travel time, and the answer says when each one rings. A
-time without a time zone stays that time when you travel. A place needs its town, as for reminders. The repeat, the
-calendar, the privacy and the attachments of a repeating event cannot be changed for one occurrence alone, and a new
-repeat drops occurrences you had changed by hand on days it does not have.
+time without a time zone stays that time when you travel. A place needs its town, as for reminders; for an event with a
+place macOS may add a time-to-leave alert of its own.
+
+A repeating event is changed or deleted from an occurrence on: Claude has to say which, and the answer says what stays
+and what is gone. A new repeat drops occurrences you had changed by hand on days it does not have. The calendar, the
+privacy and the attachments are one for the whole repeat, past occurrences included.
 
 `calendar_add_attachments` takes files from iCloud Drive or a mail, up to 20 files and 20 MB for an event. Guests may see
-them, so an event with guests takes none until Claude says how many there are, and one that someone else organises takes
-none. iCloud gets a file a little later; the event shows `uploaded` once it has.
+them, those of a single changed occurrence too, so an event with guests takes none until Claude says how many there are.
+A repeat with no last day can have guests nobody could count: Claude then has to ask you about that as well. People the
+calendar is shared with can also see the files. An event that someone else organises takes none.
+
+What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time, privacy and files is not
+confirmed; an attachment shows `uploaded` once iCloud is known to have it.
 
 Apple documents no way to invite, to attach files, or to set travel time and privacy, so a macOS update may break any of
 these; the tool then says so and changes nothing.

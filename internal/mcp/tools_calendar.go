@@ -77,7 +77,7 @@ type recurrenceIn struct {
 
 // eventPlanIn is where and how often an event is, and what rings for it.
 type eventPlanIn struct {
-	Place        *placeIn      `json:"place,omitempty" jsonschema:"puts it on the map; becomes the location"`
+	Place        *placeIn      `json:"place,omitempty" jsonschema:"becomes the location; macOS may add its own time-to-leave alert"`
 	Recurrence   *recurrenceIn `json:"recurrence,omitempty" jsonschema:"start is the first time, on a day it falls on"`
 	TravelTime   *int          `json:"travelTime,omitempty" jsonschema:"minutes to get there; 0 removes it"`
 	Alarms       []int         `json:"alarms,omitempty" jsonschema:"minutes before the start or, with a travelTime, before leaving: [60,0] an hour before and at it; negative is after. All day: from midnight as the day starts, so [-540] is 09:00. [] removes them"`

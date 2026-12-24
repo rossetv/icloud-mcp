@@ -435,3 +435,15 @@ func TestAChangeToARepeatIsAskedFromWhichDateOn(t *testing.T) {
 		t.Errorf("note %q", out.Note)
 	}
 }
+
+func TestThePlaceSaysThatMacOSMayAddAnAlertOfItsOwn(t *testing.T) {
+	for _, tool := range listTools(t, CalendarTools(&fakeCalendar{}, noPlaces, EventFiles{})) {
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), `"place":`) && !strings.Contains(string(b), "macOS may add its own time-to-leave alert") {
+			t.Errorf("%s does not say so", tool.Name)
+		}
+	}
+}
