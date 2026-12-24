@@ -2,6 +2,7 @@ package mailapp
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,36 +12,34 @@ import (
 // tempPrefix starts the name of every temporary folder made here, so that ClearStale knows them.
 const tempPrefix = "icloud-mcp-"
 
+// eventKitCopies matches the folders that EventKit makes, under the name of this program, for its
+// own copy of a file it is given to attach.
+const eventKitCopies = "TemporaryItems/NSIRD_icloud-mcp_*"
+
 // ClearStale removes the temporary folders under dir that an earlier run was ended before it could
 // remove. Call it before any other call here, and only while no other copy of the program runs.
 func ClearStale(dir string) error {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, e := range ents {
-		if e.IsDir() && strings.HasPrefix(e.Name(), tempPrefix) {
-			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
-		}
-	}
-	return errors.Join(errs...)
+	return clearFolders(dir, func(os.FileInfo) bool { return true })
 }
 
 // ClearOlder removes the temporary folders under dir that were made more than age before now. A
-// staged file Messages reads after the send returned is removed this way.
+// staged file that Messages or Calendar reads after the call returned is removed this way.
 func ClearOlder(dir string, age time.Duration, now time.Time) error {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
+	return clearFolders(dir, func(info os.FileInfo) bool { return now.Sub(info.ModTime()) > age })
+}
+
+func clearFolders(dir string, old func(os.FileInfo) bool) error {
+	if _, err := os.ReadDir(dir); err != nil {
 		return err
 	}
 	var errs []error
-	for _, e := range ents {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), tempPrefix) {
-			continue
-		}
-		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > age {
-			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+	for _, pattern := range []string{tempPrefix + "*", eventKitCopies} {
+		found, _ := fs.Glob(os.DirFS(dir), pattern) // fails only on a bad pattern
+		for _, name := range found {
+			p := filepath.Join(dir, name)
+			if info, err := os.Lstat(p); err == nil && info.IsDir() && old(info) {
+				errs = append(errs, os.RemoveAll(p))
+			}
 		}
 	}
 	return errors.Join(errs...)
