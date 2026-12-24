@@ -12,6 +12,10 @@ yourself, on a Mac that stays on, behind your own sign-in.
 Claude is told to ask before anything in the last column. To enforce it, require approval for those tools in the
 connector's settings in Claude. [What can be undone, and every tool](docs/tools.md).
 
+If your other apps take or hand out one-time file links, a file can also go between them without passing through Claude,
+and a file they hand over can go by email or iMessage after a question in the chat: [files between
+apps](docs/tools.md#files-between-apps).
+
 ## Install
 
 You need a Mac with macOS 14 or later that stays on and signed in to iCloud, and cosign 3

@@ -69,6 +69,8 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `transcribe_url` | | optional; see [Voice messages](#voice-messages) |
 | `upload_links` | `[]` | optional; see [Upload links](#upload-links) |
 | `upload_local_routes` | `{}` | optional; the same apps, reached on this Mac; see [Upload links](#upload-links) |
+| `upload_jpeg` | `{}` | optional; apps that get a HEIC photo as a JPEG; see [Upload links](#upload-links) |
+| `drop_secret_file` | `""` | optional; lets other apps hand files over; see [Handed-over files](#handed-over-files) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |
@@ -93,8 +95,9 @@ that service sends it on. A message that takes longer than `limits.call_timeout_
 
 ## Upload links
 
-Claude can file a mail attachment, such as a receipt, in another of your apps, if that app's connector gives out
-one-time upload links such as `https://budget.example.com/drop#<token>`. List where those links start, up to the token:
+Claude can file a mail attachment, a file in iCloud Drive or an iMessage attachment, such as a receipt, in another of
+your apps, if that app's connector gives out one-time upload links such as `https://budget.example.com/drop#<token>`.
+List where those links start, up to the token:
 
 ```json
 "upload_links": ["https://budget.example.com/drop#", "https://archive.example.com/drop#"]
@@ -109,10 +112,22 @@ start with the new settings, nor this one with the old, and an update that does 
 `"upload_links": []`, update, then write `https://budget.example.com/drop#` for `https://budget.example.com/drop/`.
 
 The app gets one `POST` to the address before the `#`, with the token in the header `X-Upload-Token` and the file as the
-body. Once it has taken the file it answers 200 or 201 and a JSON object of up to 8 KiB that is not empty and has no
-`error`, such as `{"id": 7}`. If it has not, it answers a 4xx or 5xx and `{"error": "what to do next"}`, with
-`Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that this file must not be sent again by any
-link. Three uploads run at once and others wait their turn, all within `limits.call_timeout_seconds`.
+body. `X-Drop-Name` holds the file's name, percent-encoded; `X-Drop-Since`, when known, the date it came in; and
+`X-Drop-Place` `mail`, `drive` or `messages`. Once it has taken the file it answers 200 or 201 and a JSON object of up
+to 8 KiB that is not empty and has no `error`, such as `{"id": 7}`. If it has not, it answers a 4xx or 5xx and
+`{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that
+this file must not be sent again by any link. Three uploads run at once and others wait their turn, all within
+`limits.call_timeout_seconds`.
+
+For an app that cannot take HEIC photos, or only small ones, set limits under its address, letter for letter as in
+`upload_links`:
+
+```json
+"upload_jpeg": { "https://budget.example.com/drop#": { "max_side": 3000, "max_bytes": 5000000 } }
+```
+
+A HEIC photo for that app then goes as a JPEG with no metadata, its longer side at most `max_side` pixels (`0` or left
+out: 4096) and its size at most `max_bytes` (`0` or left out: no limit).
 
 If the app, or a proxy in front of it, runs on this Mac, a file need not go out to the internet and back. Name its
 address here for one of the `upload_links`:
@@ -126,3 +141,51 @@ the same as from outside, with `budget.example.com` as its `Host`. If nothing an
 never takes the way out instead. The app or proxy there must listen on 127.0.0.1 itself, or on the number you name, and
 not on all addresses: beside one that listens on `0.0.0.0`, another program of yours can take that port and get the
 file.
+
+With `drop_secret_file` set, every request to these addresses carries that secret in `X-Drop-Secret`, so name only apps
+or proxies you trust with it.
+
+## Handed-over files
+
+To [send a file that another app holds](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
+secret, different from the gateway's:
+
+```
+cd "/Library/Application Support/icloud-mcp"
+sudo install -m 0600 -o "$(id -un)" -g wheel /dev/null drop-secret
+openssl rand -hex 32 | sudo tee drop-secret >/dev/null
+```
+
+```json
+"drop_secret_file": "/Library/Application Support/icloud-mcp/drop-secret"
+```
+
+The links are `https://mcp.example.com/drop#<code>`, with your `public_host`. Do not add that address to `upload_links`:
+this app's own files stay on the Mac, and it does not start with it there. The other app, or a proxy on this Mac, posts the file to
+`http://127.0.0.1:8765/drop` with:
+
+| Header | |
+|---|---|
+| `Host` | your `public_host` |
+| `X-Drop-Secret` | the secret |
+| `X-Drop-From` | `whatsapp`, `archive` or `budget` |
+| `X-Upload-Token` | the code after the `#` |
+| `X-Drop-Name` | the file's name, percent-encoded UTF-8, at most 255 bytes |
+| `X-Drop-Since` | optional; when the file came into that app, RFC 3339 |
+
+The body is the file, with `Content-Length`. An answer of 201 means it waits; otherwise `{"error": "..."}` or a bare
+status says it does not. A code takes one file: once the file starts arriving, the code is used up.
+
+**`/drop` must not be reachable from outside.** A Cloudflare Tunnel or proxy for `/mcp` passes `/drop` too unless you
+stop it: have it answer 404 for `/drop`, and remove every `X-Drop-*` header that comes from outside. In Caddy, inside the
+site block above:
+
+```
+respond /drop 404
+reverse_proxy 127.0.0.1:8765 {
+	header_up -X-Drop-*
+	header_up X-Gateway-Secret "<contents of gateway-secret>"
+}
+```
+
+A proxy that lets your apps in must set `X-Drop-From` itself, from which app called, never from what the caller sent.

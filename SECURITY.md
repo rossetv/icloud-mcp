@@ -10,6 +10,25 @@ The program does not trust the proxy to have signed you in. It checks the Cloudf
 issuer, expiry, audience and your email. A wrong sign-in or proxy secret waits a second for its answer, four at a time,
 and past 32 waiting the rest are cut off.
 
+## Handed-over files
+
+With `drop_secret_file` set there is a second way in, `POST /drop`, which has no sign-in and runs no tool. It takes a
+request only with the path, your `public_host`, no `Origin`, the drop secret and a one-time code that a tool here gave
+out, up to 30 MiB, two at a time and 60 a minute. Keep it [off the internet](docs/connect.md#handed-over-files).
+
+The secret proves only that the caller knows it. You give it to your proxy, and whatever answers at an address in
+`upload_local_routes` is sent it. Whoever holds it and a live code chooses the file, its name, which app it says it
+comes from and since when, and the question repeats that.
+
+Before such a file is sent, the question in the chat is written by this app from the file and recipient themselves, and
+the yes is tied to them, works once and is void after a restart. Its limits:
+
+- The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
+- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes.
+- Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
+  read them before you say yes.
+- The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
+
 ## What the program can touch
 
 | | |
@@ -31,13 +50,14 @@ entitlements than your checkout does, and signs it again with your local identit
 ## What it does not protect you from
 
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
-  tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in
-  the connector's settings is. If you list apps in `upload_links`, such text could get a wrong attachment filed in one
-  of them, since an upload does not ask you first. An upload goes nowhere else: only root can change that list. Such text
-  could also ask for a file on an event that strangers see. An event with guests takes a file only from a call that says
-  how many there are. That protects you only when a person approves the call and sees the number: without approval, Claude
-  can fill it in itself. People a calendar is shared with see the files on its events too, and no number is asked for
-  them; the answer only says so afterwards. An event someone else organises takes no file.
+  tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
+  connector's settings is. If you list apps in `upload_links`, such text could get a wrong file, from mail, iCloud Drive
+  or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
+  change that list. Such text could also ask for a file on an event that strangers see. An event with guests takes a
+  file only from a call that says how many there are. That protects you only when a person approves the call and sees
+  the number: without approval, Claude can fill it in itself. People a calendar is shared with see the files on its
+  events too, and no number is asked for them; the answer only says so afterwards. An event someone else organises takes
+  no file.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
   call the program. It cannot change the app or its settings, or rewrite the audit log. With `upload_local_routes`, it
   could listen on that port and get a file and its token: on this Mac no certificate is checked. The app or proxy there

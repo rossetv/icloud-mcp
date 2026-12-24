@@ -11,13 +11,55 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 
 | | Looks | Adds or moves | Asks you first |
 |---|---|---|---|
-| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `copy_attachment_to_app` | `send_new` `send_reply` `send_forward` `send_draft` `move_to_trash` |
+| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `copy_attachment_to_app` | `send_new` `send_reply` `send_forward` `send_draft` `send_handed_files` `move_to_trash` |
 | `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attachments` `remove_attachment` `add_attendees` `delete_event` |
 | `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | `contact_` | `search` `read` | `create` | `update` `delete` |
 | `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
-| `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` | `replace_file` `move_to_trash` |
-| `messages_` | `list_chats` `read` `search` `new` `read_attachment` | | `send_text` `send_file` |
+| `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` `copy_file_to_app` | `replace_file` `move_to_trash` |
+| `messages_` | `list_chats` `read` `search` `new` `read_attachment` | `copy_attachment_to_app` | `send_text` `send_file` `send_handed_file` |
+| none | | `create_handed_file_link` | |
+
+The copy tools are there once you list an app in [`upload_links`](connect.md#upload-links) or set
+[`drop_secret_file`](connect.md#handed-over-files); the three `handed` tools need `drop_secret_file`.
+
+## What to always allow
+
+In the connector's settings in Claude you may let the "Looks" and "Adds or moves" tools always run, the copy tools and
+`create_handed_file_link` among them: none of them sends anything to anybody, though people you share a calendar or
+folder with see what is added there. Keep every "Asks you first" tool on needs approval. That includes
+`mail_send_handed_files` and `messages_send_handed_file`: they ask their own question, but the answer comes from the
+Claude app, and this server cannot tell who gave it.
+
+## Files between apps
+
+`mail_copy_attachment_to_app`, `drive_copy_file_to_app` and `messages_copy_attachment_to_app` copy one file into another
+of your apps. They send nothing to anyone and do not ask you first, so a scheduled run can use them.
+
+To send a person a file that another app holds, or one from mail, iCloud Drive or Messages here:
+
+1. `create_handed_file_link` gives a one-time link and a `file_id`.
+2. The app that has the file copies it to the link.
+3. `mail_send_handed_files` (up to 10 files) or `messages_send_handed_file` (one) asks you in the chat, and sends only
+   on your yes.
+
+The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
+recipient's number or address, with a name only from your contacts; a group's name, if it has one, and how many are in
+it; the way it goes; the message; and for email the sender and subject.
+
+A yes counts once, for exactly what was shown, within 5 minutes and no later than 2 minutes before the file's time is
+up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
+show the question, or a run with nobody there, gets a refusal and nothing is sent.
+
+A link and its file last 15 minutes together, and a restart of the app deletes what waits. A file is up to 30 MiB; at
+most 20 links and files, 200 MiB in all, are open at once. Email takes plain ASCII addresses. A message or subject with
+invisible characters is refused, as is a question over 4,000 characters.
+
+A HEIC photo copied to an app listed in [`upload_jpeg`](connect.md#upload-links) arrives as a JPEG, upright and without
+its place or other metadata. Otherwise it goes as it is.
+
+If an answer says a file may have been sent, look in Sent or in the conversation, and do not send it again. By iMessage
+the file goes first, then the text; whether the text arrives is not checked.
 
 ## What may surprise you
 
@@ -25,8 +67,6 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 `mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail. In a large mailbox a
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
-`mail_copy_attachment_to_app` copies an attachment out of a mail into another of your apps; it sends no email. It is there only once you
-[list that app](connect.md#upload-links), and does not ask you first, so a scheduled run can use it.
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a
@@ -71,8 +111,8 @@ may stop before the oldest; it then says so, and Claude can go on from there. A 
 three. It saves files up to 10 MB. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
 
-**Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice message comes with
-Apple's transcript where macOS made one. Claude can get the words of the others too, if you
-[set up a transcription service](connect.md#voice-messages). Messages deletes a voice message soon after you play it,
-unless you press Keep; without a transcript its words are then gone. A search reads every message, newest first, and
-says so when it has to stop early; it also says how many voice messages have no transcript to search.
+**Messages**: `messages_send_file` sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice
+message comes with Apple's transcript where macOS made one. Claude can get the words of the others too, if you [set up a
+transcription service](connect.md#voice-messages). Messages deletes a voice message soon after you play it, unless you
+press Keep; without a transcript its words are then gone. A search reads every message, newest first, and says so when
+it has to stop early; it also says how many voice messages have no transcript to search.
