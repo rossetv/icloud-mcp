@@ -466,31 +466,37 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 
 // Read opens the file at p for Claude.
 func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
-	t, err := d.resolve(p, false)
+	data, name, err := d.File(ctx, p)
 	if err != nil {
 		return attach.Result{}, err
 	}
+	return attach.Open(ctx, data, name, "", attach.DefaultLimits())
+}
+
+// File returns the content and the name of the file at p.
+func (d *Drive) File(ctx context.Context, p string) (data []byte, name string, err error) {
+	t, err := d.resolve(p, false)
+	if err != nil {
+		return nil, "", err
+	}
 	if t.isRoot() {
-		return attach.Result{}, ErrIsFolder
+		return nil, "", ErrIsFolder
 	}
 	fi, err := t.root.Lstat(t.rel)
 	if err != nil {
-		return attach.Result{}, mapErr(err)
+		return nil, "", mapErr(err)
 	}
 	if fi.IsDir() {
-		return attach.Result{}, ErrIsFolder
+		return nil, "", ErrIsFolder
 	}
 	if !fi.Mode().IsRegular() {
-		return attach.Result{}, ErrNotFile
+		return nil, "", ErrNotFile
 	}
 	if fi.Size() > maxFileBytes {
-		return attach.Result{}, ErrTooBig
+		return nil, "", ErrTooBig
 	}
-	data, err := d.readFile(ctx, t, d.dataless(fi))
-	if err != nil {
-		return attach.Result{}, err
-	}
-	return attach.Open(ctx, data, fi.Name(), "", attach.DefaultLimits())
+	data, err = d.readFile(ctx, t, d.dataless(fi))
+	return data, fi.Name(), err
 }
 
 func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, error) {
