@@ -988,6 +988,24 @@ static NSDate *eventTime(NSString *s, EKEvent *e) {
 	return instantOf(c);
 }
 
+// videoCall is the part of the notes in which macOS keeps the link of a video call.
+static NSString *videoCall(NSString *notes) {
+	if (!notes) return nil;
+	NSRange r = [notes rangeOfString:@"-{3,}\\( [^\\n]* \\)-{3,}\\n(?s:.*?)---===---" options:NSRegularExpressionSearch];
+	return r.location == NSNotFound ? nil : [notes substringWithRange:r];
+}
+
+static void applyNotes(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
+	NSString *notes = str(a[@"notes"]), *call = videoCall(e.notes);
+	if (!notes) return;
+	if (call && ![notes containsString:call]) {
+		if (videoCall(notes)) fail(@"the notes hold a video call, and these would change it: leave that part out to keep it as it is; it is changed in the Calendar app");
+		notes = notes.length ? [NSString stringWithFormat:@"%@\n\n%@", notes, call] : call;
+		[also addObject:@"macOS keeps the link of the video call in the notes, so that part stayed; it is removed in the Calendar app"];
+	}
+	e.notes = notes;
+}
+
 // setAllDay keeps the alarms as they are: EventKit puts its own in place of those that count from the start.
 static void setAllDay(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 	BOOL on = [a[@"allDay"] boolValue];
@@ -1096,7 +1114,7 @@ static NSMutableArray *applyEvent(EKEvent *e, NSDictionary *a) {
 	if (str(a[@"title"])) e.title = a[@"title"];
 	if (str(a[@"location"])) e.location = [a[@"location"] length] ? a[@"location"] : nil;
 	if ([a[@"place"] isKindOfClass:NSDictionary.class]) e.structuredLocation = placeFrom(a[@"place"]);
-	if (str(a[@"notes"])) e.notes = a[@"notes"];
+	applyNotes(e, a, also);
 	if (str(a[@"url"])) e.URL = parseURL(a[@"url"]);
 	if (str(a[@"timeZone"])) {
 		NSTimeZone *tz = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;

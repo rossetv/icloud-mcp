@@ -153,6 +153,7 @@ func bridgeError(msg string) error {
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
 		"the repeat ends before the due date", "this repeat never comes again after the due date: change one of them", "an alarm comes earlier than the repeat allows",
 		"the account of this list does not take a place",
+		"the notes hold a video call, and these would change it: leave that part out to keep it as it is; it is changed in the Calendar app",
 		"a start or end with no time goes with allDay", "the repeat ends before the start",
 		"this repeat never comes again after the start: change one of them",
 		"this calendar does not take that availability; most take busy and free",

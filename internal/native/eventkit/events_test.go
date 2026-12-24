@@ -547,3 +547,25 @@ func TestAnAlarmOfAnotherKindIsNotTakenForADouble(t *testing.T) {
 		t.Errorf("alarms %v at %v, also %q", e.Alarms, e.AlarmsAt, e.Also)
 	}
 }
+
+func TestNewNotesKeepTheVideoCall(t *testing.T) {
+	const call = "----( Video Call )----\nhttps://example.com/join/1\n---===---"
+	d := newEvent(draft{})
+	if _, err := d.CreateEvent(t.Context(), EventInput{Title: "Call", Notes: "bring the card\n\n" + call, EventPlan: EventPlan{Start: "2026-03-02T18:00:00Z"}}); err != nil {
+		t.Fatal(err)
+	}
+	for given, want := range map[string]string{
+		"bring the form":                      "bring the form\n\n" + call,
+		"":                                    call,
+		"bring both\n\n" + call + "\nthe end": "bring both\n\n" + call + "\nthe end",
+	} {
+		e := d.change(t, EventPatch{Notes: ptr(given)}, ThisEvent)
+		if e.Notes != want || strings.Contains(e.Also, "video call") == strings.Contains(given, call) {
+			t.Errorf("notes %q became %q, also %q", given, e.Notes, e.Also)
+		}
+	}
+	changed := strings.Replace(call, "join/1", "join/2", 1)
+	if _, err := d.UpdateEvent(t.Context(), "e", nil, EventPatch{Notes: ptr("other\n" + changed)}, ThisEvent); err == nil || !strings.Contains(err.Error(), "video call") {
+		t.Errorf("a video call was changed in the notes: err = %v", err)
+	}
+}
