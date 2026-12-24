@@ -135,6 +135,9 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int, cur
 		limit = defaultLimit
 	}
 	limit = min(limit, maxLimit)
+	if text == "" && cursor != "" {
+		return Found{}, paging.ErrCursor // the list of the newest notes has one page
+	}
 	all, err := c.listNotes(ctx, folderID)
 	if err != nil {
 		return Found{}, err

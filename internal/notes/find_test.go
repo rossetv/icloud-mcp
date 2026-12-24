@@ -213,6 +213,9 @@ func TestFindRefusesACursorItDidNotGive(t *testing.T) {
 			t.Errorf("%q: %v", cursor, err)
 		}
 	}
+	if f, err := c.Find(context.Background(), "", "", 0, paging.Position{At: 5, ID: inTexts}.Cursor()); !errors.Is(err, paging.ErrCursor) {
+		t.Errorf("a list has no pages, but a cursor gave %+v, %v", f, err)
+	}
 }
 
 func TestFindPassesHostileTextAsArgumentAndItsBudget(t *testing.T) {
