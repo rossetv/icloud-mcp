@@ -552,7 +552,7 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 	go func() {
 		defer func() { <-d.downloads }()
 		var b []byte
-		err := mayFetch()
+		err := files.MayFetch()
 		if err == nil {
 			b, err = load()
 		}

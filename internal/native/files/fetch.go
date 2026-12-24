@@ -1,4 +1,4 @@
-package drive
+package files
 
 /*
 #include <sys/resource.h>
@@ -7,9 +7,9 @@ import "C"
 
 import "runtime"
 
-// mayFetch lets the calling goroutine open files that are only in iCloud. macOS
+// MayFetch lets the calling goroutine open files that are only in iCloud. macOS
 // refuses them with EDEADLK to a job that launchd started.
-func mayFetch() error {
+func MayFetch() error {
 	// Never unlocked: the thread ends with the goroutine, and the policy with it,
 	// so listing and searching go on never downloading a folder.
 	runtime.LockOSThread()
