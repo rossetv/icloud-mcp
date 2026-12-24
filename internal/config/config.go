@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -32,16 +33,17 @@ const (
 
 // Config is the checked configuration with its secrets loaded.
 type Config struct {
-	Listen            string     `json:"listen"`
-	AllowNonLoopback  bool       `json:"allow_non_loopback"`
-	PublicHost        string     `json:"public_host"`
-	Auth              Auth       `json:"auth"`
-	GatewaySecretFile string     `json:"gateway_secret_file"`
-	AuditLog          string     `json:"audit_log"`
-	TranscribeURL     string     `json:"transcribe_url"`
-	UploadLinks       []string   `json:"upload_links"`
-	Limits            Limits     `json:"-"`
-	RawLimits         limitsFile `json:"limits"`
+	Listen            string            `json:"listen"`
+	AllowNonLoopback  bool              `json:"allow_non_loopback"`
+	PublicHost        string            `json:"public_host"`
+	Auth              Auth              `json:"auth"`
+	GatewaySecretFile string            `json:"gateway_secret_file"`
+	AuditLog          string            `json:"audit_log"`
+	TranscribeURL     string            `json:"transcribe_url"`
+	UploadLinks       []string          `json:"upload_links"`
+	UploadLocalRoutes map[string]string `json:"upload_local_routes"`
+	Limits            Limits            `json:"-"`
+	RawLimits         limitsFile        `json:"limits"`
 
 	// GatewaySecret is empty when no gateway secret file is configured.
 	GatewaySecret Secret `json:"-"`
@@ -174,7 +176,16 @@ func (c *Config) validate() []error {
 
 	for i, v := range c.UploadLinks {
 		if !validUploadPrefix(v) {
-			bad("upload_links[%d]: must be https://HOST/PATH/ and nothing more", i)
+			bad("upload_links[%d]: must be https://HOST/PATH# and nothing more; one that ended in / now ends in # instead, such as https://budget.example.com/drop#", i)
+		}
+	}
+
+	for from, to := range c.UploadLocalRoutes {
+		if !slices.Contains(c.UploadLinks, from) {
+			bad("upload_local_routes: each name must be one of upload_links, letter for letter")
+		}
+		if !validLocalAddress(to) {
+			bad("upload_local_routes: each address must be http://127.0.0.1:PORT/PATH and nothing more")
 		}
 	}
 
@@ -288,14 +299,27 @@ func checkTranscribeURL(v string) error {
 
 // uploadPathRe has no empty or dot segment and nothing that needs escaping, so an
 // address means the same as text and as a URL.
-var uploadPathRe = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*$`)
+var uploadPathRe = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*[A-Za-z0-9_~-][A-Za-z0-9._~-]*$`)
 
-// validUploadPrefix allows only a plain https address of a folder. A link is
-// compared with it as text, so nothing in it may be read in two ways.
+// validUploadPrefix allows only a plain https address with a # after it, where the
+// token starts. A link is compared with it as text, so nothing in it may be read in
+// two ways.
 func validUploadPrefix(v string) bool {
 	rest, https := strings.CutPrefix(v, "https://")
-	host, path, slash := strings.Cut(rest, "/")
-	return https && slash && checkHostPort(host) == nil && uploadPathRe.MatchString(path)
+	rest, mark := strings.CutSuffix(rest, "#")
+	host, path, _ := strings.Cut(rest, "/")
+	return https && mark && checkHostPort(host) == nil && uploadPathRe.MatchString(path)
+}
+
+// validLocalAddress allows only a plain address on this Mac, by number so that no
+// name lookup can move it.
+func validLocalAddress(v string) bool {
+	rest, http := strings.CutPrefix(v, "http://")
+	hostPort, path, _ := strings.Cut(rest, "/")
+	host, port, err := net.SplitHostPort(hostPort)
+	p, perr := strconv.ParseUint(port, 10, 16)
+	ip := net.ParseIP(host)
+	return http && err == nil && perr == nil && p > 0 && ip != nil && ip.IsLoopback() && uploadPathRe.MatchString(path)
 }
 
 func isLoopback(host string) bool {

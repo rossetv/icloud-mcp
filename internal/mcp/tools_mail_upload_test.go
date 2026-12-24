@@ -27,7 +27,7 @@ const uploadToken = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
 
 // testUploads accepts links of apps that no test may reach.
 func testUploads() *upload.Client {
-	return upload.New([]string{"https://budget.example.com/drop/", "https://archive.example.com/in/"})
+	return upload.New([]string{"https://budget.example.com/drop#", "https://archive.example.com/in#"}, nil)
 }
 
 type uploadRig struct {
@@ -44,9 +44,24 @@ func newUploadRig(t *testing.T, h http.HandlerFunc) *uploadRig {
 	t.Cleanup(srv.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	r := &uploadRig{mailRig: newMailRig(t), prefix: srv.URL + "/drop/", log: &bytes.Buffer{}}
+	prefix := srv.URL + "/drop#"
+	return uploadRigWith(t, prefix, upload.NewWith([]string{prefix}, nil, roots))
+}
+
+// newLocalUploadRig is newUploadRig with the app reached on this Mac.
+func newLocalUploadRig(t *testing.T, h http.HandlerFunc) *uploadRig {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	const prefix = "https://budget.example.com/drop#"
+	return uploadRigWith(t, prefix, upload.New([]string{prefix}, map[string]string{prefix: srv.URL + "/drop"}))
+}
+
+func uploadRigWith(t *testing.T, prefix string, c *upload.Client) *uploadRig {
+	t.Helper()
+	r := &uploadRig{mailRig: newMailRig(t), prefix: prefix, log: &bytes.Buffer{}}
 	r.store.raw = map[int64][]byte{7: rfc822(mailOriginal)}
-	r.deps = testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{r.prefix}, roots)))
+	r.deps = testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, c))
 	r.deps.CallTimeout = 10 * time.Second
 	r.deps.Logger = slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r.h = newHandler(t, r.deps)
@@ -70,7 +85,7 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 		}
 		return open, up
 	}
-	if open, up := describe(upload.New(nil)); up != "" || strings.Contains(open, "upload") {
+	if open, up := describe(upload.New(nil, nil)); up != "" || strings.Contains(open, "upload") {
 		t.Errorf("with no app listed: %q, %q", up, open)
 	}
 	open, up := describe(testUploads())
@@ -92,8 +107,8 @@ func TestTheInstructionsExceptUploadsFromConfirmingOnlyWhenThereAreAny(t *testin
 		tools := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), c)
 		return strings.Contains(greet(t, newHandler(t, testDeps(&fakeAudit{}, tools))).Instructions, "mail_upload_attachment")
 	}
-	if !says(testUploads()) || says(upload.New(nil)) {
-		t.Errorf("with an app listed %v, with none %v", says(testUploads()), says(upload.New(nil)))
+	if !says(testUploads()) || says(upload.New(nil, nil)) {
+		t.Errorf("with an app listed %v, with none %v", says(testUploads()), says(upload.New(nil, nil)))
 	}
 }
 
@@ -102,6 +117,7 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 		if b, _ := io.ReadAll(req.Body); string(b) != "hello" {
 			t.Errorf("sent %q", b)
 		}
+		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, `{"id": 12345678901234567890}`)
 	})
 	res := r.upload(t, r.prefix+uploadToken)
@@ -109,7 +125,7 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 	if err := json.Unmarshal(res.StructuredContent, &out); err != nil || res.IsError {
 		t.Fatalf("%v: %s", err, res.text())
 	}
-	if want := (mailUploadedOut{Taken: true, Status: 200, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
+	if want := (mailUploadedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
 		t.Errorf("got %+v, want %+v", out, want)
 	}
 	if e := r.lastAudit(t); e.Outcome != audit.OutcomeOK || !slices.Equal(e.ItemIDs, []string{"7"}) || e.Deleted {
@@ -122,7 +138,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		return func(w http.ResponseWriter, req *http.Request) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			w.Header().Set("Retry-After", wait)
-			w.Header().Set("Location", "/drop/"+uploadToken)
+			w.Header().Set("Location", "/elsewhere/"+uploadToken)
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, body)
 		}
@@ -155,30 +171,32 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			panic(http.ErrAbortHandler)
 		}, uploadToken, []string{"may have been taken", "Look in that app", "same link once more", "unclear too, skip this file and report it"}, "", audit.OutcomeError},
-		"another link": {nil, uploadToken + "/x", []string{"nothing was sent", "upload link", "skip this file and report it", "/drop/"}, "", audit.OutcomeRefused},
+		"another link": {nil, uploadToken + "/x", []string{"nothing was sent", "upload link", "skip this file and report it", "/drop#"}, "", audit.OutcomeRefused},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newUploadRig(t, tc.app)
-			res := r.upload(t, r.prefix+tc.link)
-			if !res.IsError {
-				t.Fatalf("no error: %s", res.StructuredContent)
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(res.text(), want) {
-					t.Errorf("%q lacks %q", res.text(), want)
+		for route, rig := range map[string]func(*testing.T, http.HandlerFunc) *uploadRig{"": newUploadRig, " on this Mac": newLocalUploadRig} {
+			t.Run(name+route, func(t *testing.T) {
+				r := rig(t, tc.app)
+				res := r.upload(t, r.prefix+tc.link)
+				if !res.IsError {
+					t.Fatalf("no error: %s", res.StructuredContent)
 				}
-			}
-			if tc.never != "" && strings.Contains(res.text(), tc.never) {
-				t.Errorf("%q says %q", res.text(), tc.never)
-			}
-			e := r.lastAudit(t)
-			if e.Outcome != tc.outcome || !slices.Equal(e.ItemIDs, []string{"7"}) {
-				t.Errorf("audit %+v, want %s", e, tc.outcome)
-			}
-			if all := res.text() + fmt.Sprint(e) + r.log.String(); strings.Contains(all, uploadToken) || !strings.Contains(all, "tool call") {
-				t.Errorf("the token is shown, or nothing was logged: %s", all)
-			}
-		})
+				for _, want := range tc.want {
+					if !strings.Contains(res.text(), want) {
+						t.Errorf("%q lacks %q", res.text(), want)
+					}
+				}
+				if tc.never != "" && strings.Contains(res.text(), tc.never) {
+					t.Errorf("%q says %q", res.text(), tc.never)
+				}
+				e := r.lastAudit(t)
+				if e.Outcome != tc.outcome || !slices.Equal(e.ItemIDs, []string{"7"}) {
+					t.Errorf("audit %+v, want %s", e, tc.outcome)
+				}
+				if all := res.text() + fmt.Sprint(e) + r.log.String(); strings.Contains(all, uploadToken) || !strings.Contains(all, "tool call") {
+					t.Errorf("the token is shown, or nothing was logged: %s", all)
+				}
+			})
+		}
 	}
 }
 
@@ -194,8 +212,8 @@ func TestTheLogTellsWhyAnUploadDidNotArrive(t *testing.T) {
 		"unknown certificate": {strange.URL, "CertificateVerificationError"},
 	} {
 		r := newUploadRig(t, nil)
-		prefix := tc.app + "/drop/"
-		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{prefix}, x509.NewCertPool()))}
+		prefix := tc.app + "/drop#"
+		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{prefix}, nil, x509.NewCertPool()))}
 		r.h = newHandler(t, r.deps)
 		if res := r.upload(t, prefix+uploadToken); !strings.Contains(res.text(), "nothing was sent") {
 			t.Errorf("%s: %q", name, res.text())
@@ -246,7 +264,7 @@ func TestThreeUploadsRunAtOnceAndTheOthersWaitTheirTurn(t *testing.T) {
 		}
 		three.Wait() // the first three are answered only once all of them are here
 		held.Add(-1)
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"id":7}`)
 	})
 	r.store.partial = func(int64, int) ([]byte, string, error) {
 		now := held.Add(1)
@@ -271,7 +289,7 @@ func TestThreeUploadsRunAtOnceAndTheOthersWaitTheirTurn(t *testing.T) {
 func TestAnUploadWhoseTurnDoesNotComeIsNotSent(t *testing.T) {
 	r := newUploadRig(t, func(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.Copy(io.Discard, req.Body)
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"id":7}`)
 	})
 	var reading, calls sync.WaitGroup
 	reading.Add(3)

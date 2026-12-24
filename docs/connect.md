@@ -68,6 +68,7 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `audit_log` | `/Library/Logs/icloud-mcp/audit.log` | |
 | `transcribe_url` | | optional; see [Voice messages](#voice-messages) |
 | `upload_links` | `[]` | optional; see [Upload links](#upload-links) |
+| `upload_local_routes` | `{}` | optional; the same apps, reached on this Mac; see [Upload links](#upload-links) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |
@@ -93,18 +94,35 @@ that service sends it on. A message that takes longer than `limits.call_timeout_
 ## Upload links
 
 Claude can file a mail attachment, such as a receipt, in another of your apps, if that app's connector gives out
-one-time upload links. Update iCloud MCP before you add this setting: an older version does not start with it. Then list
-where those links start:
+one-time upload links such as `https://budget.example.com/drop#<token>`. List where those links start, up to the token:
 
 ```json
-"upload_links": ["https://budget.example.com/drop/", "https://archive.example.com/drop/"]
+"upload_links": ["https://budget.example.com/drop#", "https://archive.example.com/drop#"]
 ```
 
-The file goes from this Mac straight to the app, never through Claude. Each address is `https`, ends in `/`, and must
-match the start of the link letter for letter; after it comes only a token of 20 to 128 letters, digits, `-` or `_`.
-List only addresses that are yours: Claude is not told to ask you before an upload.
+The file goes from this Mac straight to the app, never through Claude. Each address is `https`, with a path and a `#`
+after it, and must match the start of the link letter for letter; after it comes only a token of 20 to 128 letters,
+digits, `-` or `_`. List only addresses that are yours: Claude is not told to ask you before an upload.
 
-The app gets one `POST` whose body is the file. It answers 200 and a JSON object of up to 8 KiB once it has taken the
-file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude
-to wait. A 409 says that this file must not be sent again by any link. Three uploads run at once and others wait their
-turn, all within `limits.call_timeout_seconds`.
+**Updating from 0.9.0 or before?** There an address ended in `/`, with the token in the path. That version does not
+start with the new settings, nor this one with the old, and an update that does not start is rolled back. So set
+`"upload_links": []`, update, then write `https://budget.example.com/drop#` for `https://budget.example.com/drop/`.
+
+The app gets one `POST` to the address before the `#`, with the token in the header `X-Upload-Token` and the file as the
+body. Once it has taken the file it answers 200 or 201 and a JSON object of up to 8 KiB that is not empty and has no
+`error`, such as `{"id": 7}`. If it has not, it answers a 4xx or 5xx and `{"error": "what to do next"}`, with
+`Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that this file must not be sent again by any
+link. Three uploads run at once and others wait their turn, all within `limits.call_timeout_seconds`.
+
+If the app, or a proxy in front of it, runs on this Mac, a file need not go out to the internet and back. Name its
+address here for one of the `upload_links`:
+
+```json
+"upload_local_routes": { "https://budget.example.com/drop#": "http://127.0.0.1:8179/drop" }
+```
+
+Files for links that start with the first address then go to the second, a loopback address by number. The request is
+the same as from outside, with `budget.example.com` as its `Host`. If nothing answers there, nothing is sent: the file
+never takes the way out instead. The app or proxy there must listen on 127.0.0.1 itself, or on the number you name, and
+not on all addresses: beside one that listens on `0.0.0.0`, another program of yours can take that port and get the
+file.

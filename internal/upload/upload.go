@@ -35,6 +35,12 @@ var (
 
 var errGoneOut = errors.New("the file is not sent twice")
 
+// Taken is an app's answer that it has the file.
+type Taken struct {
+	Status int
+	Answer string // the app's own JSON object
+}
+
 // Refused is an app's answer that it did not take the file.
 type Refused struct {
 	Status int
@@ -54,19 +60,22 @@ func (*Unknown) Error() string { return "the app may have taken the file" }
 
 func (u *Unknown) Unwrap() error { return u.cause }
 
-// Client posts files to links that start with one of its prefixes.
+// Client posts files to links that start with one of its prefixes, each an address
+// and a #. The token after it goes in a header and never in an address.
 type Client struct {
 	prefixes  []string
-	transport *http.Transport // used without an http.Client, which would add redirects
+	local     map[string]string // a prefix and the address on this Mac that stands in for it
+	transport *http.Transport   // used without an http.Client, which would add redirects
 }
 
 // New returns a client for the apps at prefixes, which the configuration has
-// checked. With none it accepts no link.
-func New(prefixes []string) *Client { return NewWith(prefixes, nil) }
+// checked. With none it accepts no link. A file for a prefix in local goes to the
+// address given there, and never to the link's own.
+func New(prefixes []string, local map[string]string) *Client { return NewWith(prefixes, local, nil) }
 
 // NewWith is New with other root certificates than the Mac's own, for tests.
-func NewWith(prefixes []string, roots *x509.CertPool) *Client {
-	return &Client{prefixes: prefixes, transport: &http.Transport{
+func NewWith(prefixes []string, local map[string]string, roots *x509.CertPool) *Client {
+	return &Client{prefixes: prefixes, local: local, transport: &http.Transport{
 		Proxy:                  nil, // the file goes nowhere else
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
@@ -82,35 +91,44 @@ func (c *Client) Prefixes() []string { return c.prefixes }
 
 var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,128}$`)
 
-// token returns what follows a listed prefix in link. It compares the link as it
-// was given: a parsed one could name another place than its text shows.
-func (c *Client) token(link string) (string, bool) {
+// split finds the listed prefix that link starts with and the token after it. It
+// compares the link as it was given: a parsed one could name another place than
+// its text shows.
+func (c *Client) split(link string) (prefix, token string, ok bool) {
 	for _, p := range c.prefixes {
 		if t, ok := strings.CutPrefix(link, p); ok && tokenRe.MatchString(t) {
-			return t, true
+			return p, t, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
-// Post sends file to link and returns the app's JSON answer once it has taken
-// it. Any error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none
-// of them holds the link, which is a secret.
-func (c *Client) Post(ctx context.Context, link string, file []byte) (string, error) {
-	token, ok := c.token(link)
+// Post sends file to link and returns the app's answer once it has taken it. Any
+// error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none of them holds
+// the link, which is a secret.
+func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, error) {
+	prefix, token, ok := c.split(link)
 	if !ok {
-		return "", ErrLink
+		return Taken{}, ErrLink
+	}
+	// An app on this Mac is asked as its public address would be.
+	public, _, _ := strings.Cut(strings.TrimPrefix(prefix, "https://"), "/")
+	address, ok := c.local[prefix]
+	if !ok {
+		address = strings.TrimSuffix(prefix, "#")
 	}
 	var sent atomic.Bool
 	if len(file) == 0 {
 		// The headers are all there is to send.
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, nil)
 	if err != nil {
-		return "", ErrNotSent
+		return Taken{}, ErrNotSent
 	}
+	req.Host = public
 	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Upload-Token", token)
 	if len(file) > 0 {
 		// The transport asks for the body again to retry on another connection. Once
 		// any of it went out the app may have it, so there is no second one.
@@ -132,9 +150,9 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 			err = nil // such as an answer that is not HTTP and repeats the link
 		}
 		if sent.Load() {
-			return "", &Unknown{cause: err}
+			return Taken{}, &Unknown{cause: err}
 		}
-		return "", errors.Join(ErrNotSent, err)
+		return Taken{}, errors.Join(ErrNotSent, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -143,10 +161,11 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	if err != nil || len(data) > maxAnswer || json.Unmarshal(data, &fields) != nil {
 		fields = nil
 	}
-	if res.StatusCode == http.StatusOK && fields != nil && sent.Load() {
+	_, failed := fields["error"]
+	if (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && len(fields) > 0 && !failed && sent.Load() {
 		var answer bytes.Buffer
 		_ = json.Compact(&answer, data) // it has just been parsed
-		return hide(answer.String(), token), nil
+		return Taken{Status: res.StatusCode, Answer: hide(answer.String(), token)}, nil
 	}
 	var reason string
 	_ = json.Unmarshal(fields["error"], &reason) // no reason is one of the answers
@@ -157,11 +176,11 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	// A bare 5xx may come from a proxy that gave up on an app still at work.
 	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
 		if !sent.Load() {
-			return "", ErrNotSent
+			return Taken{}, ErrNotSent
 		}
-		return "", &Unknown{Wait: wait}
+		return Taken{}, &Unknown{Wait: wait}
 	}
-	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
+	return Taken{}, &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
 }
 
 // content is a file on its way out. It notes when the first of it is asked for,

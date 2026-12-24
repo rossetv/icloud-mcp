@@ -40,13 +40,14 @@ func (e env) cf(over map[string]string) string {
 		"limits":  `{}`,
 
 		"transcribe": `"http://127.0.0.1:8178/v1/audio/transcriptions"`,
-		"uploads":    `["https://budget.example.com/drop/","https://192.0.2.1:8443/","https://a.example.com/x_1/~me/v1.2/"]`,
+		"uploads":    `["https://budget.example.com/drop#","https://b.example.com:8443/a/b.c#","https://192.0.2.1:8443/d#","https://a.example.com/x_1/~me/v1.2#"]`,
+		"routes":     `{}`,
 	}
 	for k, v := range over {
 		m[k] = v
 	}
-	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s}`,
-		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"])
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s,"upload_local_routes":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"], m["routes"])
 }
 
 func (e env) load(t *testing.T, body string) (Config, error) {
@@ -150,17 +151,53 @@ func TestLoadRefusals(t *testing.T) {
 func TestLoadRefusesAnUploadAddressThatIsNotPlainHTTPS(t *testing.T) {
 	e := newEnv(t)
 	for _, v := range []string{
-		"", "budget.example.com/drop/", "http://budget.example.com/drop/", "HTTPS://budget.example.com/drop/",
-		"https://budget.example.com", "https://budget.example.com/drop", "https:///drop/", "https://:443/drop/",
-		"https://budget.example.com:0/drop/", "https://budget.example.com:+443/drop/", "https://budget.example.com:/drop/", "https://me@budget.example.com/drop/", "https://me:pw@budget.example.com/drop/",
-		"https://budget.example.com/drop/?a=/", "https://budget.example.com/drop/#/", "https://budget.example.com/drop/?", "https://budget.example.com/drop/#",
-		"https://budget.example.com/a/../drop/", "https://budget.example.com/./drop/", "https://budget.example.com//drop/",
-		"https://budget.example.com/%64rop/", `https://budget.example.com\drop/`, "https://budget.example.com/drop/ ", " https://budget.example.com/drop/",
-		"https://budget.example.com/drop/\n", "https://*.example.com/drop/",
+		"https://budget.example.com/drop/", "https://budget.example.com/drop", "https://budget.example.com/", "https://budget.example.com", "",
+		"budget.example.com/drop#", "http://budget.example.com/drop#", "HTTPS://budget.example.com/drop#",
+		"https://budget.example.com#", "https://budget.example.com/#", "https://budget.example.com/drop/#", "https:///drop#", "https://:443/drop#",
+		"https://budget.example.com:0/drop#", "https://budget.example.com:+443/drop#", "https://budget.example.com:/drop#",
+		"https://me@budget.example.com/drop#", "https://me:pw@budget.example.com/drop#", "https://*.example.com/drop#",
+		"https://budget.example.com/drop##", "https://budget.example.com/drop#x", "https://budget.example.com/drop#/",
+		"https://budget.example.com/drop?#", "https://budget.example.com/drop?a=1#", "https://budget.example.com/drop%23",
+		"https://budget.example.com/a/../drop#", "https://budget.example.com/./drop#", "https://budget.example.com/a/..#", "https://budget.example.com//drop#",
+		"https://budget.example.com/%64rop#", `https://budget.example.com\drop#`, "https://budget.example.com/drop #",
+		"https://budget.example.com/drop# ", " https://budget.example.com/drop#", "https://budget.example.com/drop#\n",
 	} {
-		_, err := e.load(t, e.cf(map[string]string{"uploads": fmt.Sprintf(`["https://archive.example.com/in/",%q]`, v)}))
-		if err == nil || !strings.Contains(err.Error(), "upload_links[1]") {
+		_, err := e.load(t, e.cf(map[string]string{"uploads": fmt.Sprintf(`["https://archive.example.com/in#",%q]`, v)}))
+		if err == nil || !strings.Contains(err.Error(), "upload_links[1]") || !strings.Contains(err.Error(), "such as https://budget.example.com/drop#") {
 			t.Errorf("%q: got %v", v, err)
+		}
+	}
+}
+
+func TestLoadTakesAnUploadRouteOnlyToThisMacAndForAListedAddress(t *testing.T) {
+	e := newEnv(t)
+	const listed = "https://budget.example.com/drop#"
+	for _, to := range []string{"http://127.0.0.1:8179/drop", "http://[::1]:8179/a/drop", "http://127.0.0.2:1/d"} {
+		cfg, err := e.load(t, e.cf(map[string]string{"routes": fmt.Sprintf(`{%q:%q}`, listed, to)}))
+		if err != nil || cfg.UploadLocalRoutes[listed] != to {
+			t.Errorf("%q: got %v, %v", to, cfg.UploadLocalRoutes, err)
+		}
+	}
+	bad := map[string]string{
+		"https://budget.example.com/drop":  "http://127.0.0.1:8179/drop",
+		"https://other.example.com/drop#":  "http://127.0.0.1:8179/drop",
+		"HTTPS://budget.example.com/drop#": "http://127.0.0.1:8179/drop",
+	}
+	for from, to := range bad {
+		if _, err := e.load(t, e.cf(map[string]string{"routes": fmt.Sprintf(`{%q:%q}`, from, to)})); err == nil || !strings.Contains(err.Error(), "upload_local_routes") {
+			t.Errorf("for %q: got %v", from, err)
+		}
+	}
+	for _, to := range []string{
+		"", "127.0.0.1:8179/drop", "https://127.0.0.1:8179/drop", "HTTP://127.0.0.1:8179/drop", "http://localhost:8179/drop",
+		"http://192.0.2.1:8179/drop", "http://0.0.0.0:8179/drop", "http://[::]:8179/drop", "http://budget.example.com:80/drop", "http://127.1:8179/drop",
+		"http://127.0.0.1/drop", "http://127.0.0.1:0/drop", "http://127.0.0.1:+80/drop", "http://127.0.0.1:99999/drop",
+		"http://127.0.0.1:8179", "http://127.0.0.1:8179/", "http://127.0.0.1:8179/drop/", "http://127.0.0.1:8179/../drop", "http://127.0.0.1:8179//drop",
+		"http://127.0.0.1:8179/drop?", "http://127.0.0.1:8179/drop?a=1", "http://127.0.0.1:8179/drop#", "http://127.0.0.1:8179/%64rop",
+		"http://me@127.0.0.1:8179/drop", "http://127.0.0.1:80@evil.example:80/drop", "http://127.0.0.1:8179/drop ",
+	} {
+		if _, err := e.load(t, e.cf(map[string]string{"routes": fmt.Sprintf(`{%q:%q}`, listed, to)})); err == nil || !strings.Contains(err.Error(), "upload_local_routes") {
+			t.Errorf("to %q: got %v", to, err)
 		}
 	}
 }
