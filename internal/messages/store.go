@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -176,29 +177,73 @@ FROM chat c ORDER BY last DESC, c.ROWID DESC LIMIT ? OFFSET ?`, limit+1, offset)
 	}
 	for i := range page.Chats {
 		if page.Chats[i].Name == "" {
-			if page.Chats[i].Name, err = s.participants(ctx, page.Chats[i].ID); err != nil {
+			ids, err := s.participants(ctx, page.Chats[i].ID)
+			if err != nil {
 				return ChatPage{}, err
 			}
+			page.Chats[i].Name = strings.Join(ids, ", ")
 		}
 	}
 	return page, nil
 }
 
-func (s *Store) participants(ctx context.Context, chatID int64) (string, error) {
+// ErrNoChat means no chat has that guid.
+var ErrNoChat = errors.New("no such chat")
+
+// ChatInfo says who a chat reaches.
+type ChatInfo struct {
+	Group        bool
+	Name         string   // the display name; often empty
+	Participants []string // their handles, without the person's own
+}
+
+// ChatByGUID looks up one chat by the guid that sending takes.
+func (s *Store) ChatByGUID(ctx context.Context, guid string) (ChatInfo, error) {
+	rows, err := s.db.Query(ctx, `SELECT ROWID, COALESCE(display_name,'') FROM chat WHERE guid=?`, guid)
+	if err != nil {
+		return ChatInfo{}, err
+	}
+	var id int64
+	var c ChatInfo
+	found := rows.Next()
+	if found {
+		err = rows.Scan(&id, &c.Name)
+	} else {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return ChatInfo{}, err
+	}
+	if !found {
+		return ChatInfo{}, ErrNoChat
+	}
+	if c.Participants, err = s.participants(ctx, id); err != nil {
+		return ChatInfo{}, err
+	}
+	// One person can have a handle for each service.
+	slices.Sort(c.Participants)
+	c.Participants = slices.Compact(c.Participants)
+	// ";+;" marks a group in a guid; a group everyone else left still is one.
+	c.Group = strings.Contains(guid, ";+;") || len(c.Participants) > 1
+	return c, nil
+}
+
+func (s *Store) participants(ctx context.Context, chatID int64) ([]string, error) {
 	rows, err := s.db.Query(ctx, `SELECT h.id FROM chat_handle_join j JOIN handle h ON h.ROWID=j.handle_id WHERE j.chat_id=? ORDER BY h.ROWID`, chatID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return "", err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return strings.Join(ids, ", "), rows.Err()
+	return ids, rows.Err()
 }
 
 // Attachment describes a file sent with a message.

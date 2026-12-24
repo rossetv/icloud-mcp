@@ -7,12 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
-const maxAttachmentBytes = 25 << 20
+const (
+	maxAttachmentBytes = 25 << 20
+	maxFileBytes       = 30 << 20 // of a whole file handed over, as for iCloud Drive
+)
 
 // heard goes with every transcript, so it is not taken for something typed.
 const heard = "a voice message, written down by speech recognition: some words may be wrong"
@@ -24,6 +28,10 @@ var (
 	ErrNoAttachment = errors.New("no such attachment")
 	// ErrNotFile means an attachment's path is not a regular file.
 	ErrNotFile = errors.New("attachment is not a regular file")
+	// ErrNotOnMac means the attachment is listed but its file is not stored here.
+	ErrNotOnMac = errors.New("the attachment's file is not on this Mac")
+	// ErrTooBig means the file is over the limit for handing it over.
+	ErrTooBig = errors.New("attachment is larger than 30 MB")
 )
 
 // resolve expands ~ and returns the real path of an attachment file, which
@@ -113,8 +121,7 @@ FROM attachment a WHERE a.ROWID=?`, id)
 	case err != nil:
 		return attach.Result{}, err
 	}
-	// Non-blocking so a pipe in place of the file cannot hang the open.
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, fi, err := openRegular(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return missing, nil
 	}
@@ -122,13 +129,6 @@ FROM attachment a WHERE a.ROWID=?`, id)
 		return attach.Result{}, err
 	}
 	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return attach.Result{}, err
-	}
-	if !fi.Mode().IsRegular() {
-		return attach.Result{}, ErrNotFile
-	}
 	if fi.Size() > maxAttachmentBytes {
 		missing.Note = "too large to open"
 		return missing, nil
@@ -145,6 +145,85 @@ FROM attachment a WHERE a.ROWID=?`, id)
 		return s.listen(ctx, data, name, mime)
 	}
 	return attach.Open(ctx, data, name, mime, attach.DefaultLimits())
+}
+
+// openRegular opens a resolved path, which must be a regular file.
+func openRegular(p string) (*os.File, os.FileInfo, error) {
+	// Non-blocking so a pipe in place of the file cannot hang the open.
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = ErrNotFile
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// File is one attachment's whole content, as it is handed to another app.
+type File struct {
+	Name string // the name it was sent under, chosen by the sender
+	Data []byte
+	Date time.Time // of the earliest message that carries it; zero when unknown
+}
+
+// File returns the attachment with the id Attachment takes, received or sent.
+func (s *Store) File(ctx context.Context, id int64) (File, error) {
+	rows, err := s.db.Query(ctx, `SELECT COALESCE(transfer_name,''), COALESCE(filename,''),
+ COALESCE((SELECT MIN(m.date) FROM message_attachment_join j JOIN message m ON m.ROWID=j.message_id WHERE j.attachment_id=a.ROWID AND m.date>0),0)
+FROM attachment a WHERE a.ROWID=?`, id)
+	if err != nil {
+		return File{}, err
+	}
+	var name, filename string
+	var date int64
+	found := rows.Next()
+	if found {
+		err = rows.Scan(&name, &filename, &date)
+	} else {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return File{}, err
+	}
+	if !found {
+		return File{}, ErrNoAttachment
+	}
+	if name == "" {
+		name = filepath.Base(filename)
+	}
+	p, err := s.resolve(filename)
+	if errors.Is(err, os.ErrNotExist) {
+		return File{}, ErrNotOnMac
+	}
+	if err != nil {
+		return File{}, err
+	}
+	f, fi, err := openRegular(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return File{}, ErrNotOnMac
+	}
+	if err != nil {
+		return File{}, err
+	}
+	defer func() { _ = f.Close() }()
+	if fi.Size() > maxFileBytes {
+		return File{}, ErrTooBig
+	}
+	data, err := readlimit.ReadUpTo(f, maxFileBytes, fi.Size())
+	if err != nil {
+		return File{}, err
+	}
+	if len(data) > maxFileBytes {
+		return File{}, ErrTooBig
+	}
+	return File{Name: name, Data: data, Date: s.toTime(date)}, nil
 }
 
 // listen gives a voice message as its words. The file itself is not decoded here.
