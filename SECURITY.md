@@ -24,8 +24,10 @@ Before such a file is sent, the question in the chat is written by this app from
 the yes is tied to them (for a group, to exactly who is in it), works once and is void after a restart. Its limits:
 
 - The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
-- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and
-  what cannot be seen in it is replaced with `_` when it arrives, so the name you read is the name sent.
+- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and what cannot be seen
+  in it is replaced with `_` when it arrives, so no hidden character goes out in it. The question shows quote marks in
+  it as plain apostrophes, and only the first 80 characters and the ending of a name over 100; the file is sent under
+  its whole name.
 - Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
   read them before you say yes.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
@@ -54,10 +56,11 @@ entitlements than your checkout does, and signs it again with your local identit
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
   connector's settings is. If you list apps in `upload_links`, such text could get a wrong file, from mail, iCloud Drive
   or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
-  change that list. Such text could also ask for a file on an event that strangers see. An event with guests takes a
-  file only from a call that says how many there are. That protects you only when a person approves the call and sees
-  the number: without approval, Claude can fill it in itself. People a calendar is shared with see the files on its
-  events too, and no number is asked for them; the answer only says so afterwards. An event someone else organises takes
+  change that list. Nothing checks whose account made the link. Such text could also ask for a file on an event that
+  strangers see. An event with guests takes a file only from a call that says how many there are. That protects you only
+  when a person approves the call and sees the number: without approval, Claude can fill it in itself. People a calendar
+  is shared with see the files on its events too, and no number is asked for them; the answer only says so afterwards.
+  An event someone else organises takes
   no file.
 - **Malware running as you.** It can read what you can, including the secret files, and in token mode that is enough to
   call the program. It cannot change the app or its settings, or rewrite the audit log. With `upload_local_routes`, it

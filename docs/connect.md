@@ -160,6 +160,12 @@ openssl rand -hex 32 | sudo tee drop-secret >/dev/null
 "drop_secret_file": "/Library/Application Support/icloud-mcp/drop-secret"
 ```
 
+Then restart the app:
+
+```
+launchctl kickstart -k "gui/$(id -u)/io.github.rossetv.icloud-mcp"
+```
+
 The links are `https://mcp.example.com/drop#<code>`, with your `public_host`. Do not add that address to `upload_links`:
 this app's own files stay on the Mac, and it does not start with it there. The other app, or a proxy on this Mac, posts the file to
 `http://127.0.0.1:8765/drop` with:
@@ -177,7 +183,13 @@ The body is the file, with `Content-Length`. An answer of 201 means it waits; ot
 status says it does not. A code takes one file: once the file starts arriving, the code is used up.
 
 **`/drop` must not be reachable from outside.** A Cloudflare Tunnel or proxy for `/mcp` passes `/drop` too unless you
-stop it: have it answer 404 for `/drop`, and remove every `X-Drop-*` header that comes from outside. In Caddy, inside the
+stop it. For a Cloudflare Tunnel, add a WAF custom rule with the action Block:
+
+```
+(http.host eq "mcp.example.com" and http.request.uri.path eq "/drop")
+```
+
+A proxy must answer 404 for `/drop`, and remove every `X-Drop-*` header that comes from outside. In Caddy, inside the
 site block above:
 
 ```
