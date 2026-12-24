@@ -220,6 +220,7 @@ type eventArgs struct {
 	AlarmsAt        *[]string       `json:"alarmsAt,omitempty"`
 	Recurrence      *wireRecurrence `json:"recurrence,omitempty"`
 	ClearRecurrence bool            `json:"clearRecurrence,omitempty"`
+	WholeHistory    bool            `json:"wholeHistory,omitempty"`
 }
 
 // checkAlarms allows an alarm after the start only where after is set.
@@ -502,6 +503,7 @@ type EventPatch struct {
 	TimeZone   *string
 	EventPlan
 	ClearRecurrence bool
+	WholeHistory    bool // the owner agreed that the past occurrences of a repeat go or change too
 }
 
 // UpdateEvent changes an event, or one occurrence of a repeating one; span says
@@ -534,7 +536,7 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *tim
 	if a == (eventArgs{}) {
 		return Event{}, Invalid("nothing to change")
 	}
-	a.ID, a.Occurrence, a.Span = id, occurrenceArg(occurrenceStart), span
+	a.ID, a.Occurrence, a.Span, a.WholeHistory = id, occurrenceArg(occurrenceStart), span, p.WholeHistory
 	return s.changedEvent(ctx, "updateEvent", a)
 }
 
@@ -608,7 +610,7 @@ func (a eventArgs) lost(e Event, encodedURL string) (lost []string) {
 	if a.AlarmsAt != nil {
 		for _, at := range *a.AlarmsAt {
 			t, err := time.Parse(time.RFC3339, at)
-			check("the alarm at "+at, err == nil && slices.ContainsFunc(e.Rings, t.Equal))
+			check("the alarm at "+t.In(e.Start.Location()).Format("2006-01-02 15:04"), err == nil && slices.ContainsFunc(e.Rings, t.Equal))
 		}
 	}
 	return lost
@@ -736,8 +738,8 @@ func (s *Store) AddAttendees(ctx context.Context, id string, occurrenceStart *ti
 }
 
 // DeleteEvent removes an event, or one occurrence and optionally later ones, and
-// returns what was removed.
-func (s *Store) DeleteEvent(ctx context.Context, id string, occurrenceStart *time.Time, span Span) (Event, error) {
+// returns what was removed. wholeHistory means that the past of a repeat may go too.
+func (s *Store) DeleteEvent(ctx context.Context, id string, occurrenceStart *time.Time, span Span, wholeHistory bool) (Event, error) {
 	if id == "" {
 		return Event{}, errField("event id")
 	}
@@ -745,7 +747,7 @@ func (s *Store) DeleteEvent(ctx context.Context, id string, occurrenceStart *tim
 	if err != nil {
 		return Event{}, err
 	}
-	return s.oneEvent(ctx, "deleteEvent", eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span})
+	return s.oneEvent(ctx, "deleteEvent", eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, WholeHistory: wholeHistory})
 }
 
 type fileArgs struct {

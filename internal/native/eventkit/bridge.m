@@ -1204,6 +1204,15 @@ static NSString *spoken(NSDate *d, EKEvent *e) {
 	return [f stringFromDate:d];
 }
 
+// written is a date as a call takes it, on the clock of the event; "-" is none.
+static NSString *written(NSDate *d, EKEvent *e) {
+	if (!d) return @"-";
+	if (e.allDay) return spoken(d, e);
+	NSISO8601DateFormatter *f = [NSISO8601DateFormatter new];
+	f.timeZone = e.timeZone ?: NSTimeZone.localTimeZone;
+	return [f stringFromDate:d];
+}
+
 // applyEventAlarms changes only the kind of alarm it is given.
 static void applyEventAlarms(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 	NSArray *before = [a[@"alarms"] isKindOfClass:NSArray.class] ? a[@"alarms"] : nil;
@@ -1328,20 +1337,42 @@ static BOOL cutsRepeat(NSDictionary *a) {
 	return NO;
 }
 
-// needFrom refuses to cut a repeat when the call does not say where: EventKit would begin at the first occurrence ever.
-static void needFrom(Series *s, NSDictionary *a) {
-	if (!s.repeats || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a) || parseTime(str(a[@"occurrence"]))) return;
-	NSDate *next = nil;
-	for (EKEvent *x in s.found)
-		if (!next && x.startDate.timeIntervalSinceNow > 0) next = x.startDate;
-	fail([NSString stringWithFormat:@"since %@ %@", fmtTime(s.first, NO), fmtTime(next, NO)]);
-}
-
 static EKEvent *occurrenceBefore(EKEvent *e, Series *s) {
 	EKEvent *before = nil;
 	for (EKEvent *x in s.found)
 		if ([x.startDate timeIntervalSinceDate:e.startDate] < -1) before = x;
 	return before;
+}
+
+static NSDate *nextToCome(NSArray<EKEvent *> *found) {
+	for (EKEvent *x in byStart(found))
+		if (x.startDate.timeIntervalSinceNow > 0) return x.startDate;
+	return nil;
+}
+
+// takesPast reports whether a change from occ on takes all of a repeat along that is over. A read without
+// an occurrence gives the first one, so its start alone does not show that this is meant.
+static BOOL takesPast(EKEvent *e, Series *s, NSDictionary *a, NSDate *occ) {
+	if (!a[@"delete"] && !a[@"clearRecurrence"] && !a[@"recurrence"] && !a[@"start"]) return NO;
+	BOOL first = s.first ? isAt(s.first, occ) : !occurrenceBefore(e, s);
+	return first && [occ compare:[gregorian(nil) startOfDayForDate:NSDate.date]] == NSOrderedAscending;
+}
+
+// needFrom refuses to cut a repeat when the call does not say where, since EventKit would begin at the
+// first occurrence ever, or when it takes the past along and does not say so.
+static void needFrom(EKEvent *e, Series *s, NSDictionary *a) {
+	if (!s.repeats || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a)) return;
+	NSDate *occ = parseTime(str(a[@"occurrence"]));
+	if (occ && ([a[@"wholeHistory"] boolValue] || !takesPast(e, s, a, occ))) return;
+	fail([NSString stringWithFormat:@"%@ %@ %@", occ ? @"history" : @"since", written(s.first, e), written(nextToCome(s.found), e)]);
+}
+
+// tellFirst says of a repeat that was read without an occurrence that this is the first one, and which is next.
+static void tellFirst(EKEvent *e, NSDictionary *a, NSArray *found, NSMutableArray *also) {
+	if (!e.hasRecurrenceRules || e.isDetached || parseTime(str(a[@"occurrence"]))) return;
+	NSDate *next = nextToCome(found);
+	[also addObject:[NSString stringWithFormat:@"this is the first occurrence of a repeat, not the next one; %@", next
+		? [NSString stringWithFormat:@"the next one is occurrence %@", written(next, e)] : @"none is known that is still to come"]];
 }
 
 // reachOf says what a change that cuts a repeat leaves as it was and what goes. Call it before the change, which moves e.
@@ -1423,7 +1454,7 @@ static void tellRest(NSDictionary *a, EKEvent *e, NSMutableArray *also) {
 // tellGuests says when others learn of a change. What is only the owner's own, such as an alarm, does not count.
 static void tellGuests(NSDictionary *a, EKEvent *e, Series *s, NSMutableArray *also) {
 	NSMutableSet *changed = [NSMutableSet setWithArray:a.allKeys];
-	[changed minusSet:[NSSet setWithArray:@[@"id", @"occurrence", @"span", @"alarms", @"alarmsAt", @"availability", @"travelTime", @"privacy"]]];
+	[changed minusSet:[NSSet setWithArray:@[@"id", @"occurrence", @"span", @"alarms", @"alarmsAt", @"availability", @"travelTime", @"privacy", @"wholeHistory"]]];
 	if ((!s.guests && s.sure) || !changed.count) return;
 	if (e.organizer && !e.organizer.isCurrentUser) [also addObject:@"someone else organises this event, so the change may stay in this calendar only"];
 	else if (!s.guests) [also addObject:@"occurrences changed by hand can have guests of their own, and not all of those could be looked at: the calendar's server may send such guests an update"];
@@ -1563,6 +1594,7 @@ static Series *draftSeries(DraftEvent *e, NSDictionary *a) {
 		[x addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyWeekly interval:1 end:nil]];
 		[masters addObject:x];
 	}
+	if (a[@"read"]) return seriesFrom(e, @{@"span": @"future"}, e, others, YES);
 	return seriesFrom(e, a, masterOf(e, masters), others, YES);
 }
 
@@ -1577,10 +1609,10 @@ static NSArray *draftSteps(NSDictionary *a) {
 		e.byHand = [full[@"byHand"] boolValue];
 		if (full[@"guest"]) addGuest(e, @"sam@example.com");
 		Series *series = draftSeries(e, full);
-		if (step[@"id"]) {
+		if (step[@"id"] && !step[@"read"]) {
 			needOccurrence(e, step);
 			wholeOnly(e, series, step);
-			needFrom(series, step);
+			needFrom(e, series, step);
 			needGuests(series, step);
 		}
 		NSString *reach = step[@"id"] ? reachOf(e, step, series) : nil;
@@ -1589,6 +1621,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
 		else also = applyEvent(e, step);
 		if (full[@"foreign"]) addForeignToEvent(e);
+		if (step[@"read"]) tellFirst(e, step, series.found, also);
 		if (reach) [also addObject:reach];
 		tellRest(step, e, also);
 		tellGuests(step, e, series, also);
@@ -1674,7 +1707,15 @@ static id run(NSString *op, NSDictionary *a) {
 		return eventPage([store() eventsMatchingPredicate:p], a);
 	}
 	if ([op isEqualToString:@"draftPages"]) return draftPages(a);
-	if ([op isEqualToString:@"event"]) return eventDict(findEvent(str(a[@"id"]), str(a[@"occurrence"])), YES);
+	if ([op isEqualToString:@"event"]) {
+		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
+		NSMutableArray *also = [NSMutableArray new];
+		BOOL whole = NO, first = e.hasRecurrenceRules && !parseTime(str(a[@"occurrence"]));
+		tellFirst(e, a, first ? listed(e, NSDate.date, [NSDate.date dateByAddingTimeInterval:4 * kYear], &whole) : nil, also);
+		NSMutableDictionary *d = eventDict(e, YES);
+		d[@"also"] = also;
+		return d;
+	}
 	if ([op isEqualToString:@"createEvent"]) {
 		EKEvent *e = [EKEvent eventWithEventStore:store()];
 		EKCalendar *c = str(a[@"calendarId"]) ? [store() calendarWithIdentifier:a[@"calendarId"]] : store().defaultCalendarForNewEvents;
@@ -1692,7 +1733,7 @@ static id run(NSString *op, NSDictionary *a) {
 		needOccurrence(e, a);
 		Series *series = seriesOf(e, a);
 		wholeOnly(e, series, a);
-		needFrom(series, a);
+		needFrom(e, series, a);
 		NSString *reach = reachOf(e, a, series);
 		EKEvent *before = reach ? occurrenceBefore(e, series) : nil;
 		__block NSMutableArray *also = nil;
@@ -1742,7 +1783,7 @@ static id run(NSString *op, NSDictionary *a) {
 		NSMutableDictionary *cut = [a mutableCopy], *d = eventDict(e, YES);
 		cut[@"delete"] = @YES;
 		Series *series = seriesOf(e, a);
-		needFrom(series, cut);
+		needFrom(e, series, cut);
 		NSString *reach = reachOf(e, cut, series);
 		EKEvent *before = reach ? occurrenceBefore(e, series) : nil;
 		NSError *err = nil;

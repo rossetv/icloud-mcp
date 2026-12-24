@@ -275,11 +275,11 @@ func TestUpdateEventSendsOnlyWhatChangedAndRefusesEmptyPatches(t *testing.T) {
 
 func TestDeleteEventReturnsWhatWasDeleted(t *testing.T) {
 	_, s := newFake(map[string]string{"deleteEvent": `{"result":{"id":"e","title":"Old","start":"2026-03-01T09:00:00Z","end":"2026-03-01T10:00:00Z"}}`})
-	e, err := s.DeleteEvent(t.Context(), "e", nil, ThisEvent)
+	e, err := s.DeleteEvent(t.Context(), "e", nil, ThisEvent, false)
 	if err != nil || e.Title != "Old" {
 		t.Fatalf("%+v %v", e, err)
 	}
-	if _, err := s.DeleteEvent(t.Context(), "", nil, ThisEvent); err == nil {
+	if _, err := s.DeleteEvent(t.Context(), "", nil, ThisEvent, false); err == nil {
 		t.Error("empty id accepted")
 	}
 }
@@ -440,7 +440,7 @@ func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
 			_, err := s.UpdateEvent(ctx, "e", nil, EventPatch{Title: ptr("y")}, ThisEvent)
 			return err
 		},
-		"delete event":   func() error { _, err := s.DeleteEvent(ctx, "e", nil, ThisEvent); return err },
+		"delete event":   func() error { _, err := s.DeleteEvent(ctx, "e", nil, ThisEvent, false); return err },
 		"reminder lists": func() error { _, err := s.ReminderLists(ctx); return err },
 		"create rem":     func() error { _, err := s.CreateReminder(ctx, ReminderInput{Title: "x"}); return err },
 		"update rem":     func() error { _, err := s.UpdateReminder(ctx, "r", ReminderPatch{Title: ptr("y")}); return err },
@@ -460,7 +460,7 @@ func TestSpanAllReachesTheBridgeAsFuture(t *testing.T) {
 	if _, err := s.UpdateEvent(t.Context(), "e", &occ, EventPatch{Title: ptr("x")}, Span("all")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DeleteEvent(t.Context(), "e", &occ, Span("all")); err != nil {
+	if _, err := s.DeleteEvent(t.Context(), "e", &occ, Span("all"), false); err != nil {
 		t.Fatal(err)
 	}
 	if f.args["updateEvent"]["span"] != "future" || f.args["deleteEvent"]["span"] != "future" {

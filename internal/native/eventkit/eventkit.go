@@ -122,9 +122,13 @@ type Guests struct {
 
 func (g Guests) Error() string { return "the event has " + strconv.Itoa(g.Known) + " guests" }
 
-// FromWhen means that a change to a repeat did not say from which occurrence on. Without one the First ever
-// is meant, and every one since would go or move. Next is the first that is still to come, if any is known.
-type FromWhen struct{ First, Next time.Time }
+// FromWhen means that a change to a repeat needs a word from the owner on where it begins: it did not say
+// from which occurrence on, or, with Past, it named the First one, and all since would go or change. Next is
+// the first still to come. Both are on the clock of the event, a plain date when it lasts all day, or empty.
+type FromWhen struct {
+	First, Next string
+	Past        bool
+}
 
 func (FromWhen) Error() string { return "this event repeats; say from which occurrence on" }
 
@@ -182,14 +186,9 @@ func bridgeError(msg string) error {
 		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
 	}
-	if rest, ok := strings.CutPrefix(msg, "since "); ok {
-		first, next, _ := strings.Cut(rest, " ")
-		var from FromWhen
-		var err error
-		if from.First, err = time.Parse(time.RFC3339, first); err == nil {
-			from.Next, _ = time.Parse(time.RFC3339, next) // none is the zero time
-			return from
-		}
+	if words := strings.Fields(msg); len(words) == 3 && (words[0] == "since" || words[0] == "history") {
+		known := func(date string) string { return strings.TrimPrefix(date, "-") }
+		return FromWhen{First: known(words[1]), Next: known(words[2]), Past: words[0] == "history"}
 	}
 	if rest, ok := strings.CutPrefix(msg, "guests "); ok {
 		n, unsure := strings.CutSuffix(rest, " unsure")

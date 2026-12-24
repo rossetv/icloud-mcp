@@ -32,6 +32,7 @@ type fakeCalendar struct {
 	gotPeople  []eventkit.Invitee
 	gotFiles   []string
 	gotGuests  eventkit.Guests
+	gotHistory bool
 	returnedEv eventkit.Event
 }
 
@@ -74,8 +75,8 @@ func (f *fakeCalendar) RemoveFile(_ context.Context, id string, occ *time.Time, 
 	return f.returnedEv, f.err
 }
 
-func (f *fakeCalendar) DeleteEvent(_ context.Context, id string, occ *time.Time, span eventkit.Span) (eventkit.Event, error) {
-	f.gotID, f.gotOcc, f.gotSpan = id, occ, span
+func (f *fakeCalendar) DeleteEvent(_ context.Context, id string, occ *time.Time, span eventkit.Span, wholeHistory bool) (eventkit.Event, error) {
+	f.gotID, f.gotOcc, f.gotSpan, f.gotHistory = id, occ, span, wholeHistory
 	return f.returnedEv, f.err
 }
 
@@ -420,10 +421,10 @@ func TestThePlaceOfAnEventComesWithItsAddress(t *testing.T) {
 }
 
 func TestAChangeToARepeatIsAskedFromWhichDateOn(t *testing.T) {
-	first, next := time.Date(2024, 1, 8, 18, 0, 0, 0, time.UTC), time.Date(2026, 12, 28, 18, 0, 0, 0, time.UTC)
+	from := eventkit.FromWhen{First: "2024-01-08", Next: "2026-12-28T18:00:00+01:00"}
 	for tool, args := range map[string]map[string]any{"calendar_update_event": {"id": "ev1", "span": "all", "clearRecurrence": true}, "calendar_delete_event": {"id": "ev1", "span": "all"}} {
-		res, entries := callWith(t, CalendarTools(&fakeCalendar{err: eventkit.FromWhen{First: first, Next: next}}, noPlaces, EventFiles{}), tool, args)
-		for _, want := range []string{"nothing was changed", "2024-01-08", "2026-12-28", "tell the owner", "whole history"} {
+		res, entries := callWith(t, CalendarTools(&fakeCalendar{err: from}, noPlaces, EventFiles{}), tool, args)
+		for _, want := range []string{"nothing was changed", "since 2024-01-08;", "2026-12-28T18:00:00+01:00", "tell the owner"} {
 			if !res.IsError || !strings.Contains(res.text(), want) || entries[0].Outcome != audit.OutcomeRefused {
 				t.Errorf("%s: no %q in %q, audit %+v", tool, want, res.text(), entries)
 			}
@@ -445,5 +446,32 @@ func TestThePlaceSaysThatMacOSMayAddAnAlertOfItsOwn(t *testing.T) {
 		if strings.Contains(string(b), `"place":`) && !strings.Contains(string(b), "macOS may add its own time-to-leave alert") {
 			t.Errorf("%s does not say so", tool.Name)
 		}
+	}
+}
+
+func TestTakingThePastAlongNeedsTheWordForIt(t *testing.T) {
+	past := eventkit.FromWhen{First: "2024-01-08", Next: "2026-12-28", Past: true}
+	for tool, args := range map[string]map[string]any{"calendar_update_event": {"clearRecurrence": true}, "calendar_delete_event": {}} {
+		args["id"], args["span"], args["occurrence"] = "ev1", "all", "2024-01-08"
+		f := &fakeCalendar{err: past}
+		res, _ := callWith(t, CalendarTools(f, noPlaces, EventFiles{}), tool, args)
+		for _, want := range []string{"nothing was changed", "first occurrence", "2024-01-08", "2026-12-28", "wholeHistory true"} {
+			if !strings.Contains(res.text(), want) {
+				t.Errorf("%s: no %q in %q", tool, want, res.text())
+			}
+		}
+		if f.gotOcc == nil || !f.gotOcc.Equal(time.Date(2024, 1, 8, 0, 0, 0, 0, time.Local)) || f.gotHistory || f.gotPatch.WholeHistory {
+			t.Errorf("%s: occurrence %v, history %v", tool, f.gotOcc, f.gotHistory || f.gotPatch.WholeHistory)
+		}
+		args["wholeHistory"] = true
+		callWith(t, CalendarTools(f, noPlaces, EventFiles{}), tool, args)
+		if !f.gotHistory && !f.gotPatch.WholeHistory {
+			t.Errorf("%s: the word did not reach the store", tool)
+		}
+	}
+	res, _ := callWith(t, CalendarTools(&fakeCalendar{returnedEv: eventkit.Event{ID: "ev1", Also: "this is the first occurrence"}}, noPlaces, EventFiles{}), "calendar_read_event", map[string]any{"id": "ev1"})
+	var out readEventOut
+	if decode(t, res, &out); out.Note != "this is the first occurrence" {
+		t.Errorf("note %q", out.Note)
 	}
 }
