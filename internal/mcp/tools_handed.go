@@ -1,0 +1,634 @@
+package mcp
+
+// Sending a file another app has handed over: the link it arrives by, and the
+// two tools that ask the person in the chat before it reaches anybody.
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	netmail "net/mail"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
+	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/waiting"
+)
+
+const (
+	handedLinkTool     = "create_handed_file_link"
+	handedMailTool     = "mail_send_handed_files"
+	handedMessagesTool = "messages_send_handed_file"
+
+	maxHandedFiles = 10
+	// Mail and Messages may read a file after their call returns. A question ends
+	// this long before the file does, and a sent file is kept this long.
+	handedKeep = 2 * time.Minute
+	// A file name longer than this is shown cut, with its ending.
+	maxShownName = 100
+)
+
+// HandedMessages is what sending a handed-over file needs of the Messages history.
+type HandedMessages interface {
+	MessageStore
+	ChatByGUID(ctx context.Context, guid string) (messages.ChatInfo, error)
+}
+
+// NameOf gives the name the owner's contacts have for a number or address, or "".
+type NameOf func(ctx context.Context, handle string) (string, error)
+
+type handedTools struct {
+	store    *waiting.Store
+	link     string
+	mail     *mailTools
+	chats    HandedMessages
+	messages MessageSender
+	nameOf   NameOf
+	now      func() time.Time
+}
+
+// HandedTools adds the tools that send files waiting in store. link is what a
+// link to this app's own /drop starts with. With no store there are none.
+func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMessages, sender MessageSender, nameOf NameOf) Register {
+	h := &handedTools{store: store, link: link, mail: &mailTools{app: mail}, chats: chats, messages: sender, nameOf: nameOf}
+	return func(ts *Toolset) {
+		if store == nil {
+			return
+		}
+		h.now = ts.deps.Now
+		Write(ts, Tool{Name: handedLinkTool, Description: "Get a one-time link for one file that is to be sent to a person by email or iMessage and is held by another app, or by mail, iCloud Drive or Messages here. " +
+			"Pass the link unchanged to the copy tool of the app that has the file; afterwards pass the file_id to " + handedMailTool + " or " + handedMessagesTool + ". " +
+			"Getting a link and copying a file to it send nothing to anyone. Get one link for each file; a file waits some minutes."}, h.createLink)
+
+		const asks = " This app asks the person in the chat itself and sends only on their yes, so call it straight away and do not ask them separately. " +
+			"It needs a Claude app that can show the question, and it never works in a run with nobody there. " +
+			"If they say no, the waiting file is deleted: do not try again unless they tell you to. A sent message cannot be recalled."
+		Asking(ts, Tool{Name: handedMailTool, Description: "SEND a new email with files that were handed over (see " + handedLinkTool + ") and no other attachment." + asks},
+			h.askMail, func(in handedMailIn) { h.drop(in.FileIDs...) })
+		Asking(ts, Tool{Name: handedMessagesTool, Description: "SEND one file that was handed over (see " + handedLinkTool + ") through the Messages app, to a number or address or into a conversation, the file first and then the text, if any." + asks},
+			h.askMessage, func(in handedMessageIn) { h.drop(in.FileID) })
+	}
+}
+
+func (h *handedTools) drop(ids ...string) {
+	for _, id := range ids {
+		h.store.Drop(id)
+	}
+}
+
+type handedLinkOut struct {
+	Link    string    `json:"link" jsonschema:"give it to the copy tool of the app that has the file, unchanged"`
+	FileID  string    `json:"file_id" jsonschema:"afterwards, give it to the tool that sends"`
+	Expires time.Time `json:"expires" jsonschema:"until when the link and the file last"`
+}
+
+func (o handedLinkOut) Audit() audit.Entry { return audit.Entry{ItemIDs: []string{o.FileID}} }
+
+func (h *handedTools) createLink(context.Context, struct{}) (handedLinkOut, error) {
+	code, id, expires, err := h.store.Create()
+	if errors.Is(err, waiting.ErrTooMany) {
+		return handedLinkOut{}, Problem(err.Error())
+	}
+	if err != nil {
+		return handedLinkOut{}, err
+	}
+	return handedLinkOut{Link: h.link + code, FileID: id, Expires: expires}, nil
+}
+
+// --- the files of a question
+
+type handedFile struct {
+	waiting.File
+	words string // name and facts, as the question shows them
+}
+
+// look finds the files that are to be sent, and the latest time a yes may come.
+func (h *handedTools) look(now time.Time, ids []string) ([]handedFile, time.Time, error) {
+	files := make([]handedFile, 0, len(ids))
+	var until time.Time
+	for i, id := range ids {
+		which := ""
+		if len(ids) > 1 {
+			which = fmt.Sprintf("file %d of %d: ", i+1, len(ids))
+		}
+		if slices.Contains(ids[:i], id) {
+			return nil, until, Problem("nothing was sent: " + which + "that file_id is named twice")
+		}
+		f, status := h.store.Lookup(id)
+		var why string
+		switch {
+		case status == waiting.Waiting:
+			why = "the file has not arrived yet; copy it to its link first, then call again"
+		case status == waiting.Expired:
+			why = "that file's time is up; get a new link with " + handedLinkTool + " and copy it again"
+		case status != waiting.Here:
+			why = "no file is waiting under that file_id: it was sent, dropped after a no, or did not arrive. " +
+				"If it may have been sent, look before handing it over again with a new link"
+		case f.Expires.Sub(now) < handedKeep:
+			why = "that file has too little time left; get a new link with " + handedLinkTool + " and copy it again"
+		}
+		if why != "" {
+			return nil, until, Problem("nothing was sent: " + which + why)
+		}
+		if end := f.Expires.Add(-handedKeep); until.IsZero() || end.Before(until) {
+			until = end
+		}
+		files = append(files, handedFile{File: f, words: fileWords(f)})
+	}
+	return files, until, nil
+}
+
+// bound is what a yes is tied to for these files, whatever the words leave out.
+func bound(files []handedFile) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, "file", f.ID, hex.EncodeToString(f.SHA256[:]), f.Name, strconv.FormatInt(f.Size, 10), f.Type,
+			f.From.App, f.From.Place, f.From.Since.UTC().Format(time.RFC3339Nano))
+	}
+	return out
+}
+
+func fileWords(f waiting.File) string {
+	name := []rune(f.Name)
+	if len(name) > maxShownName {
+		ending := filepath.Ext(f.Name)
+		if len(ending) > 20 {
+			ending = ""
+		}
+		name = []rune(string(name[:maxShownName-20]) + "..." + ending)
+	}
+	return shown(string(name)) + " (" + typeWords(f.Name, f.Type) + ", " + sizeWords(f.Size) + ", " + sourceWords(f) + ")"
+}
+
+// shown is quoted for text that must appear whole: a question too long for it is refused.
+func shown(s string) string { return quoted(s, maxWords) }
+
+// bare is shown without the quotation marks, for a number or an address.
+func bare(s string) string { return strings.TrimSuffix(strings.TrimPrefix(shown(s), "‘"), "’") }
+
+var typeNames = map[string]string{
+	"application/pdf": "PDF", "image/jpeg": "JPEG picture", "image/png": "PNG picture", "image/gif": "GIF picture",
+	"image/webp": "WebP picture", "image/heic": "HEIC photo", "video/mp4": "MP4 video", "audio/mpeg": "MP3 audio",
+	"application/ogg": "Ogg audio", "application/zip": "ZIP archive", "text/plain": "text file", "text/html": "web page",
+	"application/octet-stream": "file of unknown type",
+}
+
+// endingTypes is what a name's ending says the content is.
+var endingTypes = map[string]string{
+	".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+	".webp": "image/webp", ".heic": "image/heic", ".heif": "image/heic", ".mp4": "video/mp4", ".m4v": "video/mp4",
+	".mp3": "audio/mpeg", ".ogg": "application/ogg", ".opus": "application/ogg", ".txt": "text/plain", ".csv": "text/plain",
+	".md": "text/plain", ".zip": "application/zip", ".docx": "application/zip", ".xlsx": "application/zip",
+	".pptx": "application/zip", ".pages": "application/zip", ".numbers": "application/zip", ".key": "application/zip",
+	".epub": "application/zip",
+}
+
+func typeWords(name, contentType string) string {
+	words := typeNames[contentType]
+	if words == "" {
+		switch kind, _, _ := strings.Cut(contentType, "/"); kind {
+		case "image":
+			words = "picture"
+		case "video", "audio":
+			words = kind
+		default:
+			words = "file of type " + contentType
+		}
+	}
+	ending := strings.ToLower(filepath.Ext(name))
+	if says := endingTypes[ending]; says != "" && says != contentType {
+		return words + " by its content, although the name ends in " + ending
+	}
+	return words
+}
+
+func sizeWords(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	case n >= 1000:
+		return fmt.Sprintf("%d KB", n/1000)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+var sourceNames = map[string]string{"whatsapp": "WhatsApp", "archive": "Archive", "budget": "Budget",
+	"mail": "Mail", "drive": "iCloud Drive", "messages": "iMessage"}
+
+// sourceWords says where a file comes from and how long it has been there.
+// The age is counted up to when the file's link was made, not up to now, so
+// that the words are the same when the answer comes as when they were asked.
+func sourceWords(f waiting.File) string {
+	app := f.From.App
+	if app == "icloud" {
+		app = f.From.Place
+	}
+	since := f.From.Since
+	if since.IsZero() {
+		return "from " + sourceNames[app] + ", date not known"
+	}
+	age := f.Expires.Add(-waiting.TTL).Sub(since)
+	when := since.Local().Format("2 January 2006")
+	switch {
+	case age < time.Minute:
+		when = "less than a minute ago"
+	case age < time.Hour:
+		when = ago(int(age/time.Minute), "minute")
+	case age < 24*time.Hour:
+		when = ago(int(age/time.Hour), "hour")
+	}
+	return "in " + sourceNames[app] + " since " + when
+}
+
+func ago(n int, unit string) string {
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s ago", n, unit)
+}
+
+// person is a number or address as a question shows it, with the name the
+// owner's contacts have for it. No other name is ever shown.
+func (h *handedTools) person(ctx context.Context, handle string) string {
+	name, err := h.nameOf(ctx, handle)
+	switch {
+	case err != nil:
+		return bare(handle) + " (your contacts could not be checked)"
+	case name == "":
+		return bare(handle) + " (not in your contacts)"
+	}
+	return shown(name) + ", " + bare(handle)
+}
+
+// seen refuses text holding characters a question would leave out, which the
+// person would send without seeing. The joiner inside emoji is let through.
+func seen(what, s string) error {
+	if strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) && !unicode.IsSpace(r) && r != '\u200d' }) {
+		return Problem("nothing was sent: the " + what + " holds characters that cannot be seen; write it again without them")
+	}
+	return nil
+}
+
+// claim takes the files for one send. The caller must Finish each.
+func (h *handedTools) claim(files []handedFile) ([]waiting.File, error) {
+	ids := make([]string, len(files))
+	for i, f := range files {
+		ids[i] = f.ID
+	}
+	got, err := h.store.Claim(ids...)
+	if err != nil {
+		return nil, errors.Join(Problem("nothing was sent: "+err.Error()), err)
+	}
+	return got, nil
+}
+
+func (h *handedTools) finish(files []waiting.File) {
+	for _, f := range files {
+		h.store.Finish(f.ID, handedKeep)
+	}
+}
+
+// surelyNotSent reports a failure after which nothing can have left the Mac.
+func surelyNotSent(err error) bool {
+	for _, not := range []error{osa.ErrNotStarted, mailapp.ErrNotSent, mailapp.ErrBadAddress, mailapp.ErrNoRecipient,
+		messages.ErrNoTarget, messages.ErrBadChat, messages.ErrBadHandle, messages.ErrBadFilePath, messages.ErrNoFile} {
+		if errors.Is(err, not) {
+			return true
+		}
+	}
+	var oe *osa.Error
+	return errors.As(err, &oe) && (oe.Kind == osa.KindPermission || oe.Kind == osa.KindUnavailable)
+}
+
+// sendError is the answer to a failed send. Anything not surely unsent may have
+// gone; it is joined with mailapp.ErrSendUnknown so the audit counts it as an error.
+func sendError(err error, notSent, unsure string) error {
+	if surelyNotSent(err) || errors.Is(err, errSendFailed) {
+		return errors.Join(Problem(notSent), err)
+	}
+	return errors.Join(Problem(unsure), mailapp.ErrSendUnknown, err)
+}
+
+// --- email
+
+type handedMailIn struct {
+	FileIDs []string `json:"file_ids" jsonschema:"1 to 10 file_ids of files that have arrived"`
+	To      []string `json:"to" jsonschema:"email addresses"`
+	Cc      []string `json:"cc,omitempty"`
+	Bcc     []string `json:"bcc,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	Body    string   `json:"body,omitempty"`
+	From    string   `json:"from,omitempty" jsonschema:"an address Mail can send from; default is the first address of Mail's first account"`
+}
+
+func (in handedMailIn) AuditTargets() []string { return in.FileIDs }
+func (in handedMailIn) AuditRecipients() int   { return len(in.To) + len(in.Cc) + len(in.Bcc) }
+
+type handedMailOut struct {
+	Sent bool     `json:"sent"`
+	From string   `json:"from"`
+	To   []string `json:"to"`
+	Cc   []string `json:"cc,omitempty"`
+	Bcc  []string `json:"bcc,omitempty"`
+	// Files are the names the files were sent under.
+	Files []string `json:"files"`
+
+	ids []string
+}
+
+func (o handedMailOut) Audit() audit.Entry {
+	return audit.Entry{ItemIDs: o.ids, Recipients: len(o.To) + len(o.Cc) + len(o.Bcc)}
+}
+
+// addresses reduces each entry to its bare address. It takes only what reads as
+// one address and nothing else: plain ASCII, so that no letter can pass for another.
+func addresses(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		a, err := netmail.ParseAddress(s)
+		if err != nil || strings.Count(a.Address, "@") != 1 || strings.ContainsAny(a.Address, ",;:<>()[]\\\"`") ||
+			strings.ContainsFunc(a.Address, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return nil, Problem("nothing was sent: not a valid email address; give each recipient as one plain address")
+		}
+		out = append(out, a.Address)
+	}
+	return out, nil
+}
+
+// sender is the address an email will be sent from, chosen here so that the
+// question can show it and the send cannot use another.
+func (h *handedTools) sender(ctx context.Context, from string) (string, error) {
+	al := h.mail.accounts(ctx)
+	own, err := ownAddresses(al)
+	if err != nil {
+		return "", err
+	}
+	if from == "" {
+		for _, a := range al.list {
+			if len(a.Addresses) > 0 {
+				return a.Addresses[0], nil
+			}
+		}
+		return "", Problem("nothing was sent: Mail has no address to send from")
+	}
+	if err := checkFrom(from, own); err != nil {
+		return "", err
+	}
+	a, err := netmail.ParseAddress(from)
+	if err != nil {
+		return "", mailapp.ErrBadAddress
+	}
+	return own[strings.ToLower(a.Address)], nil
+}
+
+func (h *handedTools) askMail(ctx context.Context, in handedMailIn) (Question[handedMailOut], error) {
+	var q Question[handedMailOut]
+	if len(in.FileIDs) == 0 || len(in.FileIDs) > maxHandedFiles {
+		return q, Problem("nothing was sent: give 1 to 10 file_ids")
+	}
+	if len(in.To) == 0 {
+		return q, mailapp.ErrNoRecipient
+	}
+	var to, cc, bcc []string
+	var err error
+	for _, l := range []struct {
+		in  []string
+		out *[]string
+	}{{in.To, &to}, {in.Cc, &cc}, {in.Bcc, &bcc}} {
+		if *l.out, err = addresses(l.in); err != nil {
+			return q, err
+		}
+	}
+	if strings.ContainsAny(in.Subject, "\r\n") {
+		return q, Problem("nothing was sent: the subject must be one line")
+	}
+	if err := errors.Join(seen("subject", in.Subject), seen("message", in.Body)); err != nil {
+		return q, err
+	}
+	files, until, err := h.look(h.now(), in.FileIDs)
+	if err != nil {
+		return q, err
+	}
+	// Before the contacts are asked about each, which takes long for very many.
+	if length(to, cc, bcc) > maxWords {
+		return q, tooLong
+	}
+	from, err := h.sender(ctx, in.From)
+	if err != nil {
+		return q, err
+	}
+
+	people := func(list []string) string {
+		out := make([]string, len(list))
+		for i, a := range list {
+			out[i] = h.person(ctx, a)
+		}
+		return strings.Join(out, "; ")
+	}
+	words := "iCloud: Send an email from " + bare(from) + " to " + people(to)
+	if len(cc) > 0 {
+		words += ", copy to " + people(cc)
+	}
+	if len(bcc) > 0 {
+		words += ", hidden copy to " + people(bcc)
+	}
+	if len(files) == 1 {
+		words += ", with the file " + files[0].words
+	} else {
+		all := make([]string, len(files))
+		for i, f := range files {
+			all[i] = f.words
+		}
+		words += fmt.Sprintf(", with %d files: %s and %s", len(files), strings.Join(all[:len(all)-1], ", "), all[len(all)-1])
+	}
+	words += "? Submit sends it."
+	if in.Subject == "" {
+		words += " No subject."
+	} else {
+		words += " Subject: " + shown(in.Subject) + "."
+	}
+	words += messageWords(in.Body)
+
+	q.Words, q.Until = words, until
+	q.Bound = append([]string{"email", from}, bound(files)...)
+	for _, l := range []struct {
+		name string
+		list []string
+	}{{"to", to}, {"cc", cc}, {"bcc", bcc}} {
+		for _, a := range l.list {
+			q.Bound = append(q.Bound, l.name, a)
+		}
+	}
+	q.Bound = append(q.Bound, "subject", in.Subject, "body", in.Body)
+	q.Yes = func(ctx context.Context) (handedMailOut, error) {
+		return h.sendMail(ctx, files, mailapp.Draft{From: from, To: to, Cc: cc, Bcc: bcc, Subject: in.Subject, Body: in.Body, Send: true})
+	}
+	return q, nil
+}
+
+// length is of ASCII addresses, so bytes are characters.
+func length(lists ...[]string) (n int) {
+	for _, l := range lists {
+		for _, s := range l {
+			n += len(s)
+		}
+	}
+	return n
+}
+
+func messageWords(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return " No message."
+	}
+	return " Message: " + shown(text)
+}
+
+func (h *handedTools) sendMail(ctx context.Context, files []handedFile, d mailapp.Draft) (handedMailOut, error) {
+	got, err := h.claim(files)
+	if err != nil {
+		return handedMailOut{}, err
+	}
+	defer h.mail.app.AfterCall(ctx, func() { h.finish(got) })
+	out := handedMailOut{Sent: true, From: d.From, To: d.To, Cc: d.Cc, Bcc: d.Bcc}
+	for _, f := range got {
+		d.Attachments = append(d.Attachments, f.Path)
+		out.Files, out.ids = append(out.Files, f.Name), append(out.ids, f.ID)
+	}
+	if _, err := h.mail.app.Compose(ctx, d); err != nil {
+		return handedMailOut{}, sendError(err,
+			"not sent: Mail did not take it. The files no longer wait: to send them, hand them over again if the person asks",
+			"it may have been sent: look in Sent first, and do not send it again. The files no longer wait")
+	}
+	return out, nil
+}
+
+// --- iMessage
+
+type handedMessageIn struct {
+	FileID string `json:"file_id" jsonschema:"the file_id of a file that has arrived"`
+	To     string `json:"to,omitempty" jsonschema:"a phone number like +15555550123 or an email address; give this or chat"`
+	Chat   string `json:"chat,omitempty" jsonschema:"an existing conversation's guid from messages_list_chats; give this or to"`
+	Text   string `json:"text,omitempty" jsonschema:"a message sent right after the file"`
+}
+
+func (in handedMessageIn) AuditTargets() []string {
+	return append([]string{in.FileID}, groupTarget(in.Chat)...)
+}
+func (in handedMessageIn) AuditRecipients() int { return directRecipients(in.Chat, in.To) }
+
+type handedMessageOut struct {
+	messageSentOut
+	fileID string
+}
+
+func (o handedMessageOut) Audit() audit.Entry {
+	e := o.messageSentOut.Audit()
+	e.ItemIDs = append([]string{o.fileID}, e.ItemIDs...)
+	return e
+}
+
+// recipient works out who a send reaches: the way, and the words for who.
+func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, who string, err error) {
+	if err := to.Validate(); err != nil {
+		return "", "", err
+	}
+	if to.Handle != "" {
+		return "by iMessage", h.person(ctx, to.Handle), nil
+	}
+	c, err := h.chats.ChatByGUID(ctx, to.Chat)
+	if errors.Is(err, messages.ErrNoChat) {
+		return "", "", Problem("nothing was sent: no such conversation; list the conversations again")
+	}
+	if err != nil {
+		return "", "", err
+	}
+	switch service, _, _ := strings.Cut(to.Chat, ";"); service {
+	case "iMessage":
+		way = "by iMessage"
+	case "SMS", "RCS":
+		way = "by " + service
+	default:
+		way = "in Messages"
+	}
+	switch {
+	case !c.Group && len(c.Participants) == 1:
+		return way, h.person(ctx, c.Participants[0]), nil
+	case !c.Group:
+		return "", "", Problem("nothing was sent: it cannot be told who that conversation reaches; give the number or address in to")
+	}
+	people := strconv.Itoa(len(c.Participants)+1) + " people"
+	if c.Name != "" {
+		return way, "the group " + shown(c.Name) + ", " + people, nil
+	}
+	few := make([]string, 0, 3)
+	for _, p := range c.Participants[:min(len(c.Participants), 3)] {
+		few = append(few, bare(p))
+	}
+	who = "a group with no name, " + people + ": " + strings.Join(few, ", ")
+	if more := len(c.Participants) - len(few); more > 0 {
+		who += fmt.Sprintf(" and %d more", more)
+	}
+	return way, who + " and you", nil
+}
+
+func (h *handedTools) askMessage(ctx context.Context, in handedMessageIn) (Question[handedMessageOut], error) {
+	var q Question[handedMessageOut]
+	if err := seen("message", in.Text); err != nil {
+		return q, err
+	}
+	files, until, err := h.look(h.now(), []string{in.FileID})
+	if err != nil {
+		return q, err
+	}
+	to := target(in.To, in.Chat)
+	way, who, err := h.recipient(ctx, to)
+	if err != nil {
+		return q, err
+	}
+	q.Words = "iCloud: Send " + way + " to " + who + ", the file " + files[0].words + "? Submit sends it." + messageWords(in.Text)
+	q.Until = until
+	q.Bound = append([]string{way, "to", to.Handle, "chat", to.Chat, "text", in.Text}, bound(files)...)
+	q.Yes = func(ctx context.Context) (handedMessageOut, error) { return h.sendMessage(ctx, files, to, in.Text) }
+	return q, nil
+}
+
+// sendMessage sends the file and, only once that has gone, the text.
+func (h *handedTools) sendMessage(ctx context.Context, files []handedFile, to messages.Target, text string) (handedMessageOut, error) {
+	got, err := h.claim(files)
+	if err != nil {
+		return handedMessageOut{}, err
+	}
+	defer h.finish(got)
+	f := got[0]
+
+	start := time.Now()
+	sent, err := h.messages.SendFile(ctx, to, f.Path)
+	var out messageSentOut
+	if err == nil {
+		out, err = confirmSend(ctx, h.chats, to, start, toMessageSentOut(sent, f.Name))
+	}
+	if err != nil {
+		return handedMessageOut{}, sendError(err,
+			"not sent: neither the file nor the message went. The file no longer waits: to send it, hand it over again if the person asks",
+			"it may have been sent: look in the conversation first, and do not send it again. The message text was not sent")
+	}
+	out.Bytes = int(f.Size)
+	if strings.TrimSpace(text) != "" {
+		t, err := h.messages.SendText(ctx, to, text)
+		if err != nil {
+			return handedMessageOut{}, sendError(err,
+				"the file was sent, but the message was not. Do not send the file again; send the message alone only if the person asks",
+				"the file was sent, and the message may have been: look in the conversation first, and send neither again")
+		}
+		out.Chars = t.Chars
+	}
+	return handedMessageOut{messageSentOut: out, fileID: f.ID}, nil
+}

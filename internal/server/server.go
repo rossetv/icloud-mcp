@@ -1,5 +1,6 @@
 // Package server is the HTTP front: it refuses everything that is not a
-// well-formed, authenticated request to /mcp before the MCP handler sees it.
+// well-formed, authenticated request to /mcp before the MCP handler sees it,
+// or a file handed to /drop by an app that knows the drop secret.
 package server
 
 import (
@@ -21,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 const (
@@ -56,6 +59,10 @@ type Options struct {
 	Token         []byte
 	Access        AccessChecker
 	GatewaySecret []byte
+	// DropSecret opens POST /drop, which puts files into Drop. Without it
+	// there is no such path.
+	DropSecret []byte
+	Drop       *waiting.Store
 
 	MaxRequestBytes  int64
 	MaxResponseBytes int64
@@ -105,9 +112,20 @@ type front struct {
 	bound    int64
 	wake     chan struct{} // closed and replaced each time weight is released
 
-	mu       sync.Mutex
-	tokens   float64
-	refilled time.Time
+	rate, dropRate bucket
+	drops          chan struct{} // holds one entry for each file being taken in
+}
+
+// bucket is a token bucket refilled over a minute.
+type bucket struct {
+	mu        sync.Mutex
+	perMinute int
+	tokens    float64
+	refilled  time.Time
+}
+
+func newBucket(perMinute int, now time.Time) bucket {
+	return bucket{perMinute: perMinute, tokens: float64(perMinute), refilled: now}
 }
 
 // New wraps the MCP handler with the request checks.
@@ -121,6 +139,8 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		return nil, fmt.Errorf("server: token must be at least %d bytes", minTokenBytes)
 	case opts.MaxRequestBytes <= 0 || opts.MaxResponseBytes <= 0 || opts.CallTimeout <= 0 || opts.RequestsPerMinute <= 0:
 		return nil, errors.New("server: limits must be positive")
+	case opts.DropSecret != nil && (opts.Drop == nil || len(opts.DropSecret) < minTokenBytes || equal(opts.DropSecret, opts.GatewaySecret)):
+		return nil, fmt.Errorf("server: the drop secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
 	case opts.MaxRequestBytes > math.MaxInt64/(2*bodyCost):
 		return nil, errors.New("server: request limit too large")
 	}
@@ -143,8 +163,9 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	return &front{
 		opts: opts, mcp: mcp, log: log,
 		host:     strings.ToLower(opts.PublicHost),
-		tokens:   float64(opts.RequestsPerMinute),
-		refilled: opts.now(),
+		rate:     newBucket(opts.RequestsPerMinute, opts.now()),
+		dropRate: newBucket(dropsPerMinute, opts.now()),
+		drops:    make(chan struct{}, dropsAtOnce),
 		fails:    make(chan struct{}, failSlots),
 		wake:     make(chan struct{}),
 		bound:    flightBound(opts.MaxRequestBytes, opts.MemoryLimit),
@@ -308,6 +329,10 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			"outcome", rec.kind, "rpc", rpc)
 	}()
 
+	if f.opts.DropSecret != nil && req.URL.Path == dropPath {
+		f.serveDrop(rec, req)
+		return
+	}
 	if !f.check(rec, req) {
 		return
 	}
@@ -447,7 +472,7 @@ func (f *front) release(weight int64) {
 
 // quietKinds are refusals any local process can cause before it signs in; only a
 // few of them a second are logged, so they cannot fill the log.
-var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "method": true, "content_type": true}
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "method": true, "content_type": true}
 
 const refusedLogsPerSecond = 5
 
@@ -517,7 +542,7 @@ func (f *front) check(rec *recorder, req *http.Request) bool {
 	if !f.authenticate(rec, req) {
 		return false
 	}
-	if wait, ok := f.take(); !ok {
+	if wait, ok := f.rate.take(f.opts.now()); !ok {
 		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		rec.refuse(http.StatusTooManyRequests, "rate_limit")
 		return false
@@ -555,17 +580,16 @@ func bearer(h string) (string, bool) {
 }
 
 // take spends one token of the bucket, or says how long until one is free.
-func (f *front) take() (time.Duration, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.opts.now()
-	perSec := float64(f.opts.RequestsPerMinute) / 60
-	f.tokens = min(float64(f.opts.RequestsPerMinute), f.tokens+now.Sub(f.refilled).Seconds()*perSec)
-	f.refilled = now
-	if f.tokens < 1 {
-		return time.Duration((1 - f.tokens) / perSec * float64(time.Second)), false
+func (b *bucket) take(now time.Time) (time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	perSec := float64(b.perMinute) / 60
+	b.tokens = min(float64(b.perMinute), b.tokens+now.Sub(b.refilled).Seconds()*perSec)
+	b.refilled = now
+	if b.tokens < 1 {
+		return time.Duration((1 - b.tokens) / perSec * float64(time.Second)), false
 	}
-	f.tokens--
+	b.tokens--
 	return 0, true
 }
 

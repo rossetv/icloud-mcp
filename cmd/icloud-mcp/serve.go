@@ -21,6 +21,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/marker"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/places"
@@ -141,6 +142,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	}
 	uploads := upload.New(cfg.UploadLinks, cfg.UploadLocalRoutes).WithDropSecret(cfg.DropSecret)
 	copies := mcp.NewCopies(uploads, cfg.JPEGFor, cfg.OwnDropLink(), handed)
+	mailer := mailapp.New(mailScript)
 
 	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
 	handler, err := mcp.New(mcp.Deps{
@@ -150,13 +152,14 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		CallTimeout:     timeout,
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
-			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, copies),
+			mcp.MailTools(mailStore, mailer, markers, stageDir, copies),
 			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Stage: stage}),
 			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}),
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore, copies),
 			mcp.MessageTools(messageStore, sender, markers, stage, copies),
+			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.NameFor),
 		},
 	})
 	if err != nil {
@@ -184,6 +187,9 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		if err != nil {
 			return err
 		}
+	}
+	if handed != nil {
+		opts.DropSecret, opts.Drop = []byte(cfg.DropSecret.Reveal()), handed
 	}
 	front, err := server.New(opts, handler)
 	if err != nil {

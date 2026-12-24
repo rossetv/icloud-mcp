@@ -26,6 +26,7 @@ type askBench struct {
 	ends         time.Time
 	takes        time.Duration // how long the first step takes by the clock
 	sent         atomic.Int32
+	declined     atomic.Int32
 }
 
 func newAskBench(t *testing.T) *askBench {
@@ -41,7 +42,7 @@ func newAskBench(t *testing.T) *askBench {
 					b.sent.Add(1)
 					return deleteOut{Deleted: []string{"file-1"}}, nil
 				}}, nil
-		})
+		}, func(echoIn) { b.declined.Add(1) })
 	})
 	d.Now = func() time.Time { return b.now }
 	b.h = newHandler(t, d)
@@ -188,6 +189,28 @@ func TestAskAYesAfterANoIsRefused(t *testing.T) {
 	state := b.ask(t)
 	b.send(t, asker, state, "decline")
 	b.refused(t, b.send(t, asker, state, "accept"), used)
+}
+
+func TestAskRunsTheNoHookOnlyForANoToItsOwnOpenQuestion(t *testing.T) {
+	b := newAskBench(t)
+	forgedState := newAsks().seal(b.now.Add(answerFor), digest("send", b.words, []string{b.bound}))
+	b.send(t, asker, forgedState, "decline")
+	b.send(t, asker, b.ask(t), "")
+	b.send(t, asker, b.ask(t), "accept")
+	late := b.ask(t)
+	b.now = b.now.Add(answerFor)
+	b.send(t, asker, late, "decline")
+	if n := b.declined.Load(); n != 0 {
+		t.Fatalf("ran %d times without a no", n)
+	}
+	for i, answer := range []string{"decline", "cancel"} {
+		state := b.ask(t)
+		b.send(t, asker, state, answer)
+		b.send(t, asker, state, answer)
+		if n := b.declined.Load(); n != int32(i+1) {
+			t.Errorf("after %s twice: ran %d times", answer, n)
+		}
+	}
 }
 
 func TestAskTheQuestionEndsWithWhatItSends(t *testing.T) {

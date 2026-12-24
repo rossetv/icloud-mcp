@@ -198,7 +198,8 @@ func TestMessageToolsCarryTheRightHints(t *testing.T) {
 func TestSendToolsAskForConfirmationExactlyOnce(t *testing.T) {
 	n := 0
 	for _, tool := range listTools(t, allTools(t)...) {
-		if !strings.Contains(tool.Name, "_send_") {
+		// The two that send a handed-over file ask by themselves.
+		if !strings.Contains(tool.Name, "_send_") || tool.Name == handedMailTool || tool.Name == handedMessagesTool {
 			continue
 		}
 		n++

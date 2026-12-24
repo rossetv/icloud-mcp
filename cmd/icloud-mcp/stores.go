@@ -152,6 +152,10 @@ func (m lazyMessages) File(ctx context.Context, id int64) (messages.File, error)
 	return use(m.lazy, func(s *messages.Store) (messages.File, error) { return s.File(ctx, id) })
 }
 
+func (m lazyMessages) ChatByGUID(ctx context.Context, guid string) (messages.ChatInfo, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.ChatInfo, error) { return s.ChatByGUID(ctx, guid) })
+}
+
 func (m lazyMessages) Outgoing(ctx context.Context, to messages.Target, since time.Time) (messages.Message, bool, error) {
 	s, err := m.get()
 	if err != nil {

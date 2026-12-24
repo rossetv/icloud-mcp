@@ -24,12 +24,17 @@ func allTools(t *testing.T) []Register {
 		ReminderTools(&fakeReminders{}, noPlaces),
 		ContactTools(&fakeContacts{}),
 		DriveTools(&fakeDrive{}, testCopies()),
+		HandedTools(testWaiting(t), testOwnLink, &fakeMailApp{}, &fakeChats{}, &fakeSender{}, noName),
 	}
 }
 
 func TestEveryDestructiveToolTellsClaudeToConfirmWithTheOwner(t *testing.T) {
 	n := 0
 	for _, tool := range listTools(t, allTools(t)...) {
+		// The tools that ask by themselves say so instead.
+		if tool.Name == handedMailTool || tool.Name == handedMessagesTool {
+			continue
+		}
 		if d := tool.Annotations.DestructiveHint; d == nil || !*d {
 			continue
 		}
@@ -58,6 +63,7 @@ func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 		"drive_list", "drive_search", "drive_read", "drive_create_file", "drive_create_folder", "drive_move", "drive_replace_file", "drive_move_to_trash",
 		"reminder_list_lists", "reminder_find", "reminder_create", "reminder_update", "reminder_complete", "reminder_delete",
 		"contact_search", "contact_read", "contact_create", "contact_update", "contact_delete",
+		"create_handed_file_link", "mail_send_handed_files", "messages_send_handed_file",
 	}
 	for _, tool := range listTools(t, allTools(t)...) {
 		if !slices.Contains(allowed, tool.Name) {

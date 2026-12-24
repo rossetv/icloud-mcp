@@ -59,6 +59,9 @@ func New(d Deps) (http.Handler, error) {
 	if len(copying) > 0 {
 		text += copyInstructions + strings.Join(copying, ", ") + "."
 	}
+	if ts.names[handedMailTool] {
+		text += handedInstructions
+	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "icloud-mcp", Version: d.Version}, &sdk.ServerOptions{Instructions: text})
 	for _, add := range ts.adds {
 		add(srv)

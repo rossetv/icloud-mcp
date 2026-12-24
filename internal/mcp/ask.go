@@ -37,15 +37,16 @@ type Question[Out any] struct {
 type Asker[In, Out any] func(ctx context.Context, in In) (Question[Out], error)
 
 // Asking adds a destructive tool that puts a question to the person and acts
-// only on their yes. Its Out must be Audited.
-func Asking[In, Out any](ts *Toolset, t Tool, ask Asker[In, Out]) {
+// only on their yes. Its Out must be Audited. no, when not nil, runs once when
+// the person declines or closes a question of this server that is still open.
+func Asking[In, Out any](ts *Toolset, t Tool, ask Asker[In, Out], no func(In)) {
 	if ts.asks == nil {
 		ts.asks = newAsks()
 	}
 	t.OpenWorld = true
 	add(ts, t, kindAsking, func(req *sdk.CallToolRequest) Handler[In, Out] {
 		return func(ctx context.Context, in In) (Out, error) {
-			return consent(ctx, ts, t.Name, req, ask, in)
+			return consent(ctx, ts, t.Name, req, ask, no, in)
 		}
 	})
 }
@@ -155,7 +156,7 @@ func canAsk(req *sdk.CallToolRequest) bool {
 }
 
 // consent is an asking tool's handler: it asks, or acts on the person's yes.
-func consent[In, Out any](ctx context.Context, ts *Toolset, tool string, req *sdk.CallToolRequest, ask Asker[In, Out], in In) (Out, error) {
+func consent[In, Out any](ctx context.Context, ts *Toolset, tool string, req *sdk.CallToolRequest, ask Asker[In, Out], no func(In), in In) (Out, error) {
 	var zero Out
 	if !canAsk(req) {
 		return zero, cannotAsk
@@ -173,10 +174,14 @@ func consent[In, Out any](ctx context.Context, ts *Toolset, tool string, req *sd
 	}
 	now := ts.deps.Now()
 	// The answer uses the question up, whatever it says and whatever follows.
-	if now.Before(until) && !ts.asks.claim(id, until, now) {
+	open := now.Before(until)
+	if open && !ts.asks.claim(id, until, now) {
 		return zero, used
 	}
 	if r, _ := answers[questionID].(*sdk.ElicitResult); r == nil || r.Action != "accept" {
+		if open && no != nil && r != nil && (r.Action == "decline" || r.Action == "cancel") {
+			no(in)
+		}
 		return zero, notYes
 	}
 	if !now.Before(until) {
