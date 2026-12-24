@@ -786,3 +786,11 @@ func TestAFileOnASharedCalendarIsToldOf(t *testing.T) {
 		}
 	}
 }
+
+// The other tests stand in for what the calendar says; this asks EventKit's own class.
+func TestEventKitSaysWhetherACalendarIsShared(t *testing.T) {
+	body, _ := json.Marshal(request{Op: "draftSharing"})
+	if got := nativeInvoke(string(body)); got != `{"result":0}` {
+		t.Errorf("a new calendar, shared with nobody: %s", got)
+	}
+}

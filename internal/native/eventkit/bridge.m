@@ -32,7 +32,8 @@ static const NSTimeInterval kFetchTimeout = 30;
 @end
 
 @protocol CalendarExtras
-- (NSInteger)sharingStatus; // 0 is not shared
+- (NSUInteger)sharingStatus; // 0 is not shared
+- (BOOL)isPublished;         // anyone with its address can read it
 @end
 
 @protocol AttachmentExtras
@@ -1320,7 +1321,10 @@ static void checkBefore(EKEvent *before, NSMutableArray *also) {
 
 // sharingOf is nil when EventKit does not say.
 static NSNumber *sharingOf(EKCalendar *c) {
-	return eventExtra(^NSNumber * { return takes(c, @selector(sharingStatus), "q") ? @([(id<CalendarExtras>)c sharingStatus]) : nil; });
+	return eventExtra(^NSNumber * {
+		if (!takes(c, @selector(sharingStatus), "Q") || !takes(c, @selector(isPublished), "B")) return nil;
+		return [(id<CalendarExtras>)c isPublished] ? @1 : @([(id<CalendarExtras>)c sharingStatus]);
+	});
 }
 
 // tellSharing says who else can see a file that was attached.
@@ -1728,6 +1732,7 @@ static id run(NSString *op, NSDictionary *a) {
 		d[@"also"] = also;
 		return d;
 	}
+	if ([op isEqualToString:@"draftSharing"]) return sharingOf([EKCalendar calendarForEntityType:EKEntityTypeEvent eventStore:store()]);
 	if ([op isEqualToString:@"draftEvent"]) return draftEvent(a);
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);
 	if ([op isEqualToString:@"deleteReminder"]) {
