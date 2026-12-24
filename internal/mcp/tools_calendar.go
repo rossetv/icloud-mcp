@@ -181,10 +181,12 @@ func CalendarTools(s CalendarStore) Register {
 					return findEventsOut{}, err
 				}
 				out := findEventsOut{Events: nonNil(es), From: from, To: to, Next: next}
+				elsewhere := ""
 				if len(es) == 0 {
-					out.Note = searchNote(0, in.Cursor, next, "", "earlier and later events were not searched: only "+from.Format(time.RFC3339)+" to "+to.Format(time.RFC3339)+
-						" was; to look there give from and to, at most 366 days apart, up to 3 years each way, then say which years were searched")
+					elsewhere = "earlier and later events were not searched: only " + from.Format(time.RFC3339) + " to " + to.Format(time.RFC3339) +
+						" was; to look there give from and to, at most 366 days apart, up to 3 years each way, then say which years were searched"
 				}
+				out.Note = searchNote(len(es), in.Cursor, next, "", elsewhere)
 				return out, nil
 			})
 

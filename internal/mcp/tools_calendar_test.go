@@ -162,6 +162,9 @@ func TestFindEventsSaysWhichTimesItSearched(t *testing.T) {
 		t.Errorf("empty last page: %q", out.Note)
 	}
 	out = find(&fakeCalendar{events: []eventkit.Event{{ID: "a"}}}, map[string]any{})
+	if full := find(&fakeCalendar{events: []eventkit.Event{{ID: "a"}}, next: "n"}, map[string]any{}); !strings.Contains(full.Note, "pass next as cursor") {
+		t.Errorf("a full page: %q", full.Note)
+	}
 	if out.Note != "" || out.From.IsZero() || out.To.Sub(out.From) != 30*24*time.Hour {
 		t.Errorf("found: %+v", out)
 	}
