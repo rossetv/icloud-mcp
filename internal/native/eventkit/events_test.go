@@ -19,10 +19,12 @@ type draft struct {
 	full, foreign, guest, old bool
 	zone                      string // the Mac's, when it matters
 
-	// For a repeat, the other occurrences that the store would list, and whether those are all there can be.
-	others []other
-	sure   bool
+	others []other   // for a repeat, those that the store would list
+	split  bool      // the repeat was cut in two before, as EventKit marks it
 	first  time.Time // where the last call of create put it
+
+	isByHand bool   // the event is itself an occurrence changed by hand
+	byHand   string // where its repeat begins, when that is found
 
 	sharing any // what EventKit says of the calendar: 0 is not shared; nil when it cannot tell
 }
@@ -30,6 +32,7 @@ type draft struct {
 type other struct {
 	Start string `json:"start"`
 	Guest string `json:"guest,omitempty"`
+	Hand  bool   `json:"hand,omitempty"` // changed by hand, and held by EventKit's own class as that
 }
 
 // TestMain removes the copies EventKit made of the files that were attached. It never does so itself.
@@ -59,7 +62,8 @@ func newEvent(d draft) draft {
 				}
 			}
 		} else {
-			r.Args["others"], r.Args["sure"], r.Args["sharing"] = d.others, d.sure, d.sharing
+			r.Args["others"], r.Args["split"], r.Args["sharing"] = d.others, d.split, d.sharing
+			r.Args["byHand"], r.Args["master"] = d.isByHand, d.byHand
 			if d.old {
 				r.Args["old"] = true
 			}
@@ -673,11 +677,13 @@ func TestGuestsOfOccurrencesChangedByHandAreCounted(t *testing.T) {
 		d    draft
 		want Guests
 	}{
-		"on two of them":              {draft{sure: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", sam}}}, Guests{Known: 2}},
-		"the same one twice":          {draft{sure: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", "PAT@example.org"}}}, Guests{Known: 1}},
-		"on the first one as well":    {draft{sure: true, guest: true, others: []other{{"2026-03-03T18:00:00Z", pat}, {"2026-03-04T18:00:00Z", sam}}}, Guests{Known: 2}},
-		"none, but not all are known": {draft{others: []other{{"2026-03-03T18:00:00Z", ""}}}, Guests{Unsure: true}},
-		"one, and maybe more":         {draft{others: []other{{"2026-03-03T18:00:00Z", pat}}}, Guests{Known: 1, Unsure: true}},
+		"on two of them":                               {draft{others: []other{{Start: "2026-03-03T18:00:00Z", Guest: pat}, {Start: "2026-03-04T18:00:00Z", Guest: sam}}}, Guests{Known: 2}},
+		"the same one twice":                           {draft{others: []other{{Start: "2026-03-03T18:00:00Z", Guest: pat}, {Start: "2026-03-04T18:00:00Z", Guest: "PAT@example.org"}}}, Guests{Known: 1}},
+		"on the first one as well":                     {draft{guest: true, others: []other{{Start: "2026-03-03T18:00:00Z", Guest: pat}}}, Guests{Known: 2}},
+		"on one the store does not list, ten years on": {draft{others: []other{{Start: "2036-03-03T18:00:00Z", Guest: pat, Hand: true}}}, Guests{Known: 1}},
+		"none, but it was split":                       {draft{split: true}, Guests{Unsure: true}},
+		"one, and it was split":                        {draft{split: true, others: []other{{Start: "2026-03-03T18:00:00Z", Guest: pat}}}, Guests{Known: 1, Unsure: true}},
+		"none, but an old macOS cannot tell":           {draft{old: true}, Guests{Unsure: true}},
 	} {
 		c.d.full = true
 		d := newEvent(c.d)
@@ -694,14 +700,21 @@ func TestGuestsOfOccurrencesChangedByHandAreCounted(t *testing.T) {
 		if e := d.change(t, EventPatch{Title: ptr("Doctor")}, FutureEvents); !strings.Contains(e.Also, "guests") {
 			t.Errorf("%s: a new title: also %q", name, e.Also)
 		}
+		if c.d.old { // it takes no file either
+			continue
+		}
 		if e, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, c.want); err != nil || len(e.Attachments) != 1 {
 			t.Errorf("%s, told the truth: %v", name, err)
 		}
 	}
-	d := newEvent(draft{full: true, sure: true, others: []other{{"2026-03-03T18:00:00Z", ""}}})
-	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	// A plain weekly event with no last day and nobody invited must not teach Claude to agree to unknown guests.
+	d := newEvent(draft{full: true, others: []other{{Start: "2026-03-09T18:00:00Z"}, {Start: "2026-03-17T18:00:00Z", Hand: true}}})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: &Recurrence{Frequency: "weekly"}})
 	if e, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, Guests{}); err != nil || strings.Contains(e.Also, "guests") {
-		t.Errorf("a repeat known to have none: also %q, %v", e.Also, err)
+		t.Errorf("a file: also %q, %v", e.Also, err)
+	}
+	if e := d.change(t, EventPatch{Title: ptr("Doctor")}, FutureEvents); strings.Contains(e.Also, "guests") {
+		t.Errorf("a new title: also %q", e.Also)
 	}
 }
 
@@ -715,7 +728,7 @@ func TestARepeatIsNotChangedFromItsBeginningWithoutAWord(t *testing.T) {
 		"all day":      {AllDay: ptr(true)},
 		"a new zone":   {TimeZone: ptr("Asia/Tokyo")},
 	} {
-		d := newEvent(draft{others: []other{{"2026-03-09T18:00:00Z", ""}, {"2126-03-16T18:00:00Z", ""}}})
+		d := newEvent(draft{others: []other{{Start: "2026-03-09T18:00:00Z"}, {Start: "2126-03-16T18:00:00Z"}}})
 		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: &Recurrence{Frequency: "weekly"}})
 		_, err := d.UpdateEvent(t.Context(), "e", nil, p, FutureEvents)
 		var from FromWhen
@@ -736,10 +749,10 @@ func TestARepeatIsNotChangedFromItsBeginningWithoutAWord(t *testing.T) {
 }
 
 func TestTheAnswerSaysWhatStaysOfARepeatAndWhatGoes(t *testing.T) {
-	past, later := other{"2026-02-23T18:00:00Z", ""}, []other{{"2026-03-09T18:00:00Z", ""}, {"2026-03-16T18:00:00Z", ""}}
+	past, later := other{Start: "2026-02-23T18:00:00Z"}, []other{{Start: "2026-03-09T18:00:00Z"}, {Start: "2026-03-16T18:00:00Z"}}
 	for name, c := range map[string]struct {
 		others []other
-		sure   bool
+		ends   bool
 		patch  EventPatch
 		want   []string
 		never  string
@@ -751,8 +764,12 @@ func TestTheAnswerSaysWhatStaysOfARepeatAndWhatGoes(t *testing.T) {
 		"moved":            {append(later, past), true, EventPatch{EventPlan: EventPlan{Start: "2026-03-02T19:00:00Z"}}, []string{"2026-02-23 18:00", "stay", "moved"}, "are gone"},
 		"only a new title": {append(later, past), true, EventPatch{Title: ptr("Doctor")}, nil, "stay"},
 	} {
-		d := newEvent(draft{others: c.others, sure: c.sure})
-		e, err := d.CreateEvent(t.Context(), EventInput{Title: "Class", TimeZone: "UTC", EventPlan: EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: &Recurrence{Frequency: "weekly"}}})
+		d := newEvent(draft{others: c.others})
+		weekly := &Recurrence{Frequency: "weekly"}
+		if c.ends {
+			weekly.LastDay = "2026-03-16"
+		}
+		e, err := d.CreateEvent(t.Context(), EventInput{Title: "Class", TimeZone: "UTC", EventPlan: EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: weekly}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -861,6 +878,36 @@ func TestWhatMacOSWritesItsOwnWayWasKept(t *testing.T) {
 	for _, h := range []int{0, 1} { // 01:30 in summer time, and again an hour later
 		if again := time.Date(2026, 10, 25, h, 30, 0, 0, time.UTC).In(dublin); !When("2026-10-25T01:30:00").is(again) {
 			t.Errorf("%v does not read 01:30", again)
+		}
+	}
+}
+
+func TestAnOccurrenceChangedByHandIsNotTakenForTheStartOfItsRepeat(t *testing.T) {
+	files := ticket(t)
+	for name, c := range map[string]struct {
+		master string
+		refuse string
+	}{"the repeat is found": {"2026-03-02T18:00:00Z", "the first one"}, "it is not": {"", "the first one"}} {
+		d := newEvent(draft{full: true, byHand: c.master, isByHand: true})
+		d.create(t, EventPlan{Start: "2026-03-10T19:00:00Z"})
+		for what, change := range map[string]func() error{
+			"a file": func() error { _, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, Guests{}); return err },
+			"a calendar": func() error {
+				_, err := d.UpdateEvent(t.Context(), "e", nil, EventPatch{CalendarID: ptr("c")}, FutureEvents)
+				return err
+			},
+			"by its own start": func() error {
+				_, err := d.UpdateEvent(t.Context(), "e", ptr(time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC)), EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents)
+				return err
+			},
+		} {
+			if err := change(); err == nil || !strings.Contains(err.Error(), c.refuse) {
+				t.Errorf("%s, %s: err = %v", name, what, err)
+			}
+		}
+		e := d.change(t, EventPatch{Title: ptr("Doctor")}, FutureEvents)
+		if unsure := strings.Contains(e.Also, "guests"); unsure != (c.master == "") {
+			t.Errorf("%s: also %q", name, e.Also)
 		}
 	}
 }

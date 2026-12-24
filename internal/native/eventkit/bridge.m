@@ -29,6 +29,8 @@ static const NSTimeInterval kFetchTimeout = 30;
 - (BOOL)supportsAddingAttachments;
 - (NSSet *)detachedItems;    // the occurrences of a repeat that were changed by hand
 - (NSString *)recurrenceSet; // set when a repeat was split, so that a part of it is another event
+- (void)setDetachedItems:(NSSet *)items; // these two are for the tests
+- (void)setRecurrenceSet:(NSString *)set;
 @end
 
 @protocol CalendarExtras
@@ -891,9 +893,11 @@ static NSDateComponents *firstOf(EKEvent *e) {
 
 // Series is what a change can reach: an event alone, or all that the store lists of its repeat.
 @interface Series : NSObject
-@property(nonatomic) NSDate *first;             // when a repeat begins; nil for an event that does not repeat
+@property(nonatomic) BOOL repeats;
+@property(nonatomic) NSDate *first;             // when a repeat begins; nil when that is not known
 @property(nonatomic) NSArray<EKEvent *> *found; // in order of start
-@property(nonatomic) BOOL sure;                 // no occurrence changed by hand can be missing
+@property(nonatomic) BOOL sure;                 // no occurrence changed by hand is missing, so no guest is
+@property(nonatomic) BOOL ends;                 // the last one found is the last there is
 @end
 
 @implementation Series
@@ -928,26 +932,45 @@ static BOOL changedByHand(EKEvent *e, NSMutableSet *found) {
 	}
 }
 
-// seriesOf lists a repeat from a year before it begins to a year after its end or, when it has no last
-// day, to four years from now: then a later occurrence changed by hand can be missing. EventKit looks
-// through at most four years at a time.
-static Series *seriesOf(EKEvent *e, NSDictionary *a) {
+// masterOf picks the event that holds the whole repeat. An occurrence changed by hand can have an id of
+// its own, and is not that.
+static EKEvent *masterOf(EKEvent *e, NSArray *candidates) {
+	EKEvent *master = nil;
+	for (EKEvent *x in candidates)
+		if ([x isKindOfClass:EKEvent.class] && x.hasRecurrenceRules && !x.isDetached && (!master || [x.startDate compare:master.startDate] == NSOrderedAscending)) master = x;
+	return master ?: (e.isDetached ? nil : e);
+}
+
+// lastDay is when a repeat ends, nil when it does not or only counts.
+static NSDate *lastDay(EKEvent *master) {
+	return master.recurrenceRules.count == 1 ? master.recurrenceRules.firstObject.recurrenceEnd.endDate : nil;
+}
+
+// seriesFrom puts together what the store listed and what EventKit holds as changed by hand, wherever
+// that is now: it is to those that EventKit copies a file. A repeat that was split goes on in another event.
+static Series *seriesFrom(EKEvent *e, NSDictionary *a, EKEvent *master, NSArray *listed, BOOL whole) {
 	Series *s = [Series new];
 	s.found = @[e];
 	s.sure = YES;
-	if (!repeats(e)) return s;
-	EKEvent *master = [store() eventWithIdentifier:e.eventIdentifier] ?: e;
+	s.repeats = repeats(e);
+	if (!s.repeats) return s;
 	s.first = master.startDate;
 	if (spanOf(a) != EKSpanFutureEvents) return s;
-	NSDate *over = nil;
-	for (EKRecurrenceRule *rule in master.recurrenceRules) over = rule.recurrenceEnd.endDate;
-	BOOL ends = over && master.recurrenceRules.count == 1;
-	NSDate *from = [s.first dateByAddingTimeInterval:-kYear], *to = [ends ? over : [e.startDate laterDate:NSDate.date] dateByAddingTimeInterval:ends ? kYear : 4 * kYear];
-	NSMutableSet *found = [NSMutableSet setWithObject:e];
-	s.sure = changedByHand(master, found) && ends;
+	NSMutableSet *found = [NSMutableSet setWithArray:listed];
+	[found addObject:e];
+	s.sure = master && changedByHand(master, found);
+	s.ends = s.sure && whole && lastDay(master);
+	s.found = byStart(found.allObjects);
+	return s;
+}
+
+// listed looks through the calendar of e for its repeat. EventKit looks through at most four years at a time.
+static NSArray *listed(EKEvent *e, NSDate *from, NSDate *to, BOOL *whole) {
+	NSMutableArray *found = [NSMutableArray new];
+	*whole = YES;
 	for (int part = 0; [from compare:to] == NSOrderedAscending; part++) {
 		if (part == 25) {
-			s.sure = NO;
+			*whole = NO;
 			break;
 		}
 		NSDate *next = [from dateByAddingTimeInterval:3 * kYear];
@@ -956,8 +979,26 @@ static Series *seriesOf(EKEvent *e, NSDictionary *a) {
 			if ([x.eventIdentifier isEqualToString:e.eventIdentifier] || (seriesID(e) && [seriesID(x) isEqualToString:seriesID(e)])) [found addObject:x];
 		from = next;
 	}
-	s.found = byStart(found.allObjects);
-	return s;
+	return found;
+}
+
+// seriesOf lists a repeat from a year before it begins to a year after its end or, when it has no last
+// day, to four years from now.
+static Series *seriesOf(EKEvent *e, NSDictionary *a) {
+	if (!repeats(e)) return seriesFrom(e, a, nil, nil, YES);
+	NSMutableArray *candidates = [NSMutableArray new];
+	EKEvent *own = [store() eventWithIdentifier:e.eventIdentifier];
+	if (own) [candidates addObject:own];
+	if (!masterOf(e, candidates) || e.isDetached)
+		for (EKCalendarItem *x in seriesID(e) ? [store() calendarItemsWithExternalIdentifier:seriesID(e)] : nil)
+			if ([x.calendar.calendarIdentifier isEqualToString:e.calendar.calendarIdentifier]) [candidates addObject:x];
+	EKEvent *master = masterOf(e, candidates);
+	if (spanOf(a) != EKSpanFutureEvents) return seriesFrom(e, a, master, nil, YES);
+	NSDate *end = lastDay(master);
+	BOOL whole = NO;
+	NSArray *all = listed(e, [master.startDate ?: e.startDate dateByAddingTimeInterval:-kYear],
+		end ? [end dateByAddingTimeInterval:kYear] : [[e.startDate laterDate:NSDate.date] dateByAddingTimeInterval:4 * kYear], &whole);
+	return seriesFrom(e, a, master, all, whole);
 }
 
 static NSString *statusName(EKEventStatus s) {
@@ -1268,14 +1309,16 @@ static void changeFiles(EKEvent *e, NSDictionary *a) {
 	}
 }
 
+static BOOL isAt(NSDate *x, NSDate *y) { return x && y && fabs([x timeIntervalSinceDate:y]) < 1; }
+
 // wholeOnly refuses a change that a repeating event holds once for all its occurrences, unless it reaches them all.
-static void wholeOnly(Series *s, NSDictionary *a) {
-	if (!s.first) return;
+static void wholeOnly(EKEvent *e, Series *s, NSDictionary *a) {
+	if (!s.repeats) return;
 	BOOL later = spanOf(a) == EKSpanFutureEvents;
-	NSDate *occ = parseTime(str(a[@"occurrence"]));
+	NSDate *from = parseTime(str(a[@"occurrence"])) ?: (e.isDetached ? e.startDate : s.first);
 	if ((a[@"recurrence"] || a[@"clearRecurrence"]) && !later) fail(@"a repeat is changed from an occurrence on, not for one alone: give span all");
-	if ((a[@"calendarId"] || a[@"privacy"] || a[@"files"] || a[@"attachmentId"]) && !(later && (!occ || fabs([occ timeIntervalSinceDate:s.first]) < 1)))
-		fail(@"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, and as occurrence the first one or none");
+	if ((a[@"calendarId"] || a[@"privacy"] || a[@"files"] || a[@"attachmentId"]) && !(later && !e.isDetached && isAt(s.first, from)))
+		fail(@"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, the id of the repeat and not of an occurrence changed by hand, and as occurrence the first one or none");
 }
 
 // cutsRepeat reports whether a change makes occurrences go or move, so that it matters from which one on.
@@ -1287,7 +1330,7 @@ static BOOL cutsRepeat(NSDictionary *a) {
 
 // needFrom refuses to cut a repeat when the call does not say where: EventKit would begin at the first occurrence ever.
 static void needFrom(Series *s, NSDictionary *a) {
-	if (!s.first || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a) || parseTime(str(a[@"occurrence"]))) return;
+	if (!s.repeats || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a) || parseTime(str(a[@"occurrence"]))) return;
 	NSDate *next = nil;
 	for (EKEvent *x in s.found)
 		if (!next && x.startDate.timeIntervalSinceNow > 0) next = x.startDate;
@@ -1303,12 +1346,12 @@ static EKEvent *occurrenceBefore(EKEvent *e, Series *s) {
 
 // reachOf says what a change that cuts a repeat leaves as it was and what goes. Call it before the change, which moves e.
 static NSString *reachOf(EKEvent *e, NSDictionary *a, Series *s) {
-	if (!s.first || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a)) return nil;
+	if (!s.repeats || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a)) return nil;
 	EKEvent *before = occurrenceBefore(e, s), *next = nil;
 	for (EKEvent *x in s.found)
 		if (!next && [x.startDate timeIntervalSinceDate:e.startDate] > 1) next = x;
-	NSString *at = spoken(e.startDate, e), *last = s.sure ? [@" to " stringByAppendingString:spoken(s.found.lastObject.startDate, e)] : @"";
-	NSString *stay = before ? [NSString stringWithFormat:@"the occurrences before it, the last on %@, stay as they were", spoken(before.startDate, e)] : @"there were none before it";
+	NSString *at = spoken(e.startDate, e), *last = s.ends ? [@" to " stringByAppendingString:spoken(s.found.lastObject.startDate, e)] : @"";
+	NSString *stay = before ? [NSString stringWithFormat:@"the occurrences before it, the last on %@, stay as they were", spoken(before.startDate, e)] : s.first ? @"there were none before it" : @"it is not known what was before it";
 	NSString *later = next ? [NSString stringWithFormat:@"later ones, from %@ on%@, are gone", spoken(next.startDate, e), last] : @"there were no later ones";
 	if (a[@"delete"]) return [NSString stringWithFormat:@"the occurrence on %@ is gone; %@; %@", at, later, stay];
 	if (a[@"clearRecurrence"]) return [NSString stringWithFormat:@"the occurrence on %@ stays, now alone; %@; %@", at, later, stay];
@@ -1472,11 +1515,12 @@ static NSDictionary *reminderPage(NSArray *reminders, NSDictionary *a) {
 // DraftEvent is for the tests: an event whose calendar takes everything when full is set, as
 // iCloud's should, and whose EventKit lacks the undocumented parts when old is.
 @interface DraftEvent : EKEvent
-@property(nonatomic) BOOL full, old;
+@property(nonatomic) BOOL full, old, byHand;
 @property(nonatomic) EKEventAvailability kept;
 @end
 
 @implementation DraftEvent
+- (BOOL)isDetached { return self.byHand; }
 - (BOOL)allowsTravelTimeModifications { return self.full; }
 - (BOOL)allowsPrivacyLevelModifications { return self.full; }
 - (BOOL)supportsAddingAttachments { return self.full; }
@@ -1502,20 +1546,24 @@ static void addGuest(EKEvent *e, NSString *email) {
 	[e addAttendee:[NSClassFromString(@"EKAttendee") attendeeWithName:@"Sam Example" emailAddress:email]];
 }
 
-// draftSeries stands for seriesOf, with the other occurrences that a test names.
-static Series *draftSeries(EKEvent *e, NSDictionary *a) {
-	NSMutableArray *found = [NSMutableArray arrayWithObject:e];
-	Series *s = [Series new];
-	s.sure = !repeats(e) || [a[@"sure"] boolValue];
-	s.first = repeats(e) ? e.startDate : nil;
+// draftSeries is seriesOf, with the other occurrences that a test names in place of the store.
+static Series *draftSeries(DraftEvent *e, NSDictionary *a) {
+	NSMutableArray *others = [NSMutableArray new], *byHand = [NSMutableArray new], *masters = [NSMutableArray arrayWithObject:e];
 	for (NSDictionary *o in numbers(a[@"others"])) {
 		EKEvent *x = [EKEvent eventWithEventStore:store()];
 		x.startDate = parseTime(o[@"start"]);
 		if (str(o[@"guest"])) addGuest(x, o[@"guest"]);
-		[found addObject:x];
+		[o[@"hand"] boolValue] ? [byHand addObject:x] : [others addObject:x];
 	}
-	s.found = byStart(found);
-	return s;
+	if (byHand.count && ![(id<EventExtras>)e detachedItems].count) [(id<EventExtras>)e setDetachedItems:[NSSet setWithArray:byHand]];
+	if ([a[@"split"] boolValue]) [(id<EventExtras>)e setRecurrenceSet:@"another part"];
+	if (str(a[@"master"]).length) {
+		EKEvent *x = [EKEvent eventWithEventStore:store()];
+		x.startDate = parseTime(a[@"master"]);
+		[x addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyWeekly interval:1 end:nil]];
+		[masters addObject:x];
+	}
+	return seriesFrom(e, a, masterOf(e, masters), others, YES);
 }
 
 static NSArray *draftSteps(NSDictionary *a) {
@@ -1524,13 +1572,14 @@ static NSArray *draftSteps(NSDictionary *a) {
 	NSMutableArray *out = [NSMutableArray new];
 	for (NSDictionary *full in a[@"steps"]) {
 		NSMutableDictionary *step = [full mutableCopy]; // without what is only for the test
-		[step removeObjectsForKeys:@[@"old", @"guest", @"foreign", @"others", @"sure", @"sharing"]];
+		[step removeObjectsForKeys:@[@"old", @"guest", @"foreign", @"others", @"split", @"sharing", @"byHand", @"master"]];
 		e.old = [full[@"old"] boolValue];
+		e.byHand = [full[@"byHand"] boolValue];
 		if (full[@"guest"]) addGuest(e, @"sam@example.com");
 		Series *series = draftSeries(e, full);
 		if (step[@"id"]) {
 			needOccurrence(e, step);
-			wholeOnly(series, step);
+			wholeOnly(e, series, step);
 			needFrom(series, step);
 			needGuests(series, step);
 		}
@@ -1642,7 +1691,7 @@ static id run(NSString *op, NSDictionary *a) {
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
 		Series *series = seriesOf(e, a);
-		wholeOnly(series, a);
+		wholeOnly(e, series, a);
 		needFrom(series, a);
 		NSString *reach = reachOf(e, a, series);
 		EKEvent *before = reach ? occurrenceBefore(e, series) : nil;
@@ -1667,7 +1716,7 @@ static id run(NSString *op, NSDictionary *a) {
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
 		Series *series = seriesOf(e, a);
-		wholeOnly(series, a);
+		wholeOnly(e, series, a);
 		needGuests(series, a);
 		NSArray *had = fileNames(e);
 		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });

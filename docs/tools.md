@@ -45,8 +45,8 @@ privacy and the attachments are one for the whole repeat, past occurrences inclu
 
 `calendar_add_attachments` takes files from iCloud Drive or a mail, up to 20 files and 20 MB for an event. Guests may see
 them, those of a single changed occurrence too, so an event with guests takes none until Claude says how many there are.
-A repeat with no last day can have guests nobody could count: Claude then has to ask you about that as well. People the
-calendar is shared with can also see the files. An event that someone else organises takes none.
+A repeat that was cut in two before can have guests nobody could count: Claude then has to ask you about that as well.
+People the calendar is shared with can also see the files. An event that someone else organises takes none.
 
 What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time, privacy and files is not
 confirmed; an attachment shows `uploaded` once iCloud is known to have it.

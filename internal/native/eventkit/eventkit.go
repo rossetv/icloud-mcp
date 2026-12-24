@@ -174,7 +174,7 @@ func bridgeError(msg string) error {
 		"this version of macOS does not let the program set the privacy; it is set in the Calendar app",
 		"this calendar does not take a private event",
 		"a repeat is changed from an occurrence on, not for one alone: give span all",
-		"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, and as occurrence the first one or none",
+		"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, the id of the repeat and not of an occurrence changed by hand, and as occurrence the first one or none",
 		"this version of macOS does not let the program change attachments; they are changed in the Calendar app",
 		"someone else organises this event, so only they can change its attachments", "this calendar does not take attachments",
 		"an event holds at most 20 attachments", "the attachments of an event may take 20 MB in all",
