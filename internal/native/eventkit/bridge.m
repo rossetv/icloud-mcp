@@ -1395,8 +1395,8 @@ static NSMutableDictionary *savedReminder(EKReminder *r) {
 
 // addForeign puts on a reminder what another program could have, and these tools cannot make.
 static void addForeign(EKReminder *r) {
-	for (NSNumber *f in @[@(EKRecurrenceFrequencyYearly), @(EKRecurrenceFrequencyMonthly)])
-		[r addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:f.integerValue interval:2 end:nil]];
+	for (int i = 0; i < 2; i++) // alike, since EventKit gives them in no order
+		[r addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyYearly interval:2 end:nil]];
 	EKAlarm *email = [EKAlarm alarmWithRelativeOffset:-90], *late = [EKAlarm alarmWithRelativeOffset:600], *place = [EKAlarm new];
 	email.emailAddress = @"sam@example.com";
 	place.structuredLocation = [EKStructuredLocation locationWithTitle:@"Car"];
