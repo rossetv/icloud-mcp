@@ -31,6 +31,9 @@ folder with see what is added there. Keep every "Asks you first" tool on needs a
 `mail_send_handed_files` and `messages_send_handed_file`: they ask their own question, but the answer comes from the
 Claude app, and this server cannot tell who gave it.
 
+If several people use an app you copy to, know that the link says whose account takes the file: a message that steers
+Claude could have it filed in another person's. Keep the copy tools on needs approval if that matters.
+
 ## Files between apps
 
 `mail_copy_attachment_to_app`, `drive_copy_file_to_app` and `messages_copy_attachment_to_app` copy one file into another
