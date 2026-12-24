@@ -50,8 +50,8 @@ For a person on WhatsApp, the link comes from the WhatsApp connector's `create_h
 sends the file.
 
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
-recipient's number or address, with a name only from your contacts; for a group, how many are in it and how many of them
-are not in your contacts, and for one with no name, the first three numbers or addresses and how many more; the
+recipient's number or address, with a name only from your contacts, and none where several contacts have it; for a
+group, how many are in it and how many of them are not in your contacts or in several, and for one with no name, the first three numbers or addresses and how many more; the
 way it goes; the message; and for email the sender and subject.
 
 A number or address Claude added to your contacts, or one of a contact it renamed, comes with "added to your contacts

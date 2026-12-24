@@ -20,6 +20,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
@@ -259,27 +260,34 @@ func ago(n int, unit string) string {
 	return fmt.Sprintf("%d %s ago", n, unit)
 }
 
-// contact gives the name the owner's contacts have for handle, or "", and when
-// Claude put it there under that name, or zero.
-func (h *handedTools) contact(ctx context.Context, handle string) (name string, byClaude time.Time, err error) {
+// contact gives the name the owner's contacts have for handle, or "", whether
+// several of them have handle, and when Claude put it there, or zero.
+func (h *handedTools) contact(ctx context.Context, handle string) (name string, several bool, byClaude time.Time, err error) {
 	name, as, err := h.nameOf(ctx, handle)
-	if err == nil && name != "" {
+	if errors.Is(err, contacts.ErrSeveral) {
+		several, err = true, nil
+	}
+	if err == nil && (name != "" || several) {
 		byClaude, err = h.book.Since(as...)
 	}
-	return name, byClaude, err
+	return name, several, byClaude, err
 }
 
 // person is a number or address as a question shows it, with the name the
 // owner's contacts have for it. No other name is ever shown.
 func (h *handedTools) person(ctx context.Context, handle string) string {
-	name, byClaude, err := h.contact(ctx, handle)
+	name, several, byClaude, err := h.contact(ctx, handle)
+	var words string
 	switch {
 	case err != nil:
 		return bare(handle) + " (your contacts could not be checked)"
+	case several:
+		words = bare(handle) + " (in several of your contacts)"
 	case name == "":
 		return bare(handle) + " (not in your contacts)"
+	default:
+		words = shown(name) + ", " + bare(handle)
 	}
-	words := shown(name) + ", " + bare(handle)
 	if !byClaude.IsZero() {
 		words += " (added to your contacts by Claude on " + byClaude.Local().Format("2 January 2006") + ")"
 	}
@@ -574,23 +582,30 @@ func (o handedMessageOut) Audit() audit.Entry {
 	return e
 }
 
-// known says how many of a group's others are not in the contacts. One that
-// Claude put there is not.
+// known says how many of a group's others are not in the contacts, and how many
+// are in several. One that Claude put there is not in them.
 func (h *handedTools) known(ctx context.Context, handles []string) string {
-	unknown := 0
+	unknown, twice := 0, 0
 	for _, handle := range handles {
-		name, byClaude, err := h.contact(ctx, handle)
-		if err != nil {
+		name, several, byClaude, err := h.contact(ctx, handle)
+		switch {
+		case err != nil:
 			return " (your contacts could not be checked)"
-		}
-		if name == "" || !byClaude.IsZero() {
+		case !byClaude.IsZero() || name == "" && !several:
 			unknown++
+		case several:
+			twice++
 		}
 	}
-	if unknown == 0 {
+	switch {
+	case unknown == 0 && twice == 0:
 		return ", all in your contacts"
+	case unknown == 0:
+		return fmt.Sprintf(", %d of them in several of your contacts", twice)
+	case twice == 0:
+		return fmt.Sprintf(", %d of them not in your contacts", unknown)
 	}
-	return fmt.Sprintf(", %d of them not in your contacts", unknown)
+	return fmt.Sprintf(", %d of them not in your contacts, %d in several of your contacts", unknown, twice)
 }
 
 // recipient works out who a send reaches: the way, the words for who, and for a

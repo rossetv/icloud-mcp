@@ -2,6 +2,7 @@ package contacts
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -29,8 +30,6 @@ func TestNameForMatchesOnlyTheExactNumberOrAddress(t *testing.T) {
 		"+353870000003":      "Cy Plus", // one contact holding it twice is one holder
 		"ann@example.com":    "Ann National",
 		"087 000 0001":       "Ann National",
-		"+353870000004":      "", // two contacts
-		"shared@example.com": "",
 		"+353870000005":      "", // ends as a British number does
 		"+447000000001":      "", // ends as a national number does
 		"+353870000006":      "",
@@ -50,9 +49,8 @@ func TestNameForMatchesOnlyTheExactNumberOrAddress(t *testing.T) {
 func TestNameForGivesEveryFormTheHolderHas(t *testing.T) {
 	book(t, "ie")
 	for handle, want := range map[string][]string{
-		"+353870000003":      {"+353 (0)87 000-0003", "087 000 0003"},
-		"ann@example.com":    {"Ann@Example.com"},
-		"shared@example.com": nil,
+		"+353870000003":   {"+353 (0)87 000-0003", "087 000 0003"},
+		"ann@example.com": {"Ann@Example.com"},
 	} {
 		if _, as, err := NameFor(context.Background(), handle); err != nil || !slices.Equal(as, want) {
 			t.Errorf("NameFor(%q) as %q, %v; want %q", handle, as, err, want)
@@ -64,5 +62,18 @@ func TestNameForLeavesNationalNumbersUnmatchedWhenTheCountryIsUnknown(t *testing
 	book(t, "")
 	if got, _, err := NameFor(context.Background(), "+353870000001"); err != nil || got != "" {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestNameForTellsSeveralHoldersFromNone(t *testing.T) {
+	book(t, "ie")
+	for handle, want := range map[string][]string{
+		"+353870000004":      {"+353870000004", "087 000 0004"},
+		"shared@example.com": {"shared@example.com", "shared@example.com"},
+	} {
+		name, as, err := NameFor(context.Background(), handle)
+		if !errors.Is(err, ErrSeveral) || name != "" || !slices.Equal(as, want) {
+			t.Errorf("NameFor(%q) = %q, %q, %v", handle, name, as, err)
+		}
 	}
 }

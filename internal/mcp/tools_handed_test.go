@@ -81,7 +81,8 @@ type handedRig struct {
 	people *fakeContacts
 	path   string // of the note of what Claude put into the contacts
 	nameEr error
-	later  time.Duration // how far the server's clock is ahead
+	twice  map[string]bool // held by several contacts
+	later  time.Duration   // how far the server's clock is ahead
 	h      http.Handler
 }
 
@@ -100,7 +101,12 @@ func (r *handedRig) start(t *testing.T) {
 	t.Helper()
 	book := added.Open(r.path)
 	d := testDeps(r.audit, ContactTools(r.people, book), HandedTools(r.store, testOwnLink, r.mail, r.chats, r.sender,
-		func(_ context.Context, h string) (string, []string, error) { return r.names[h], []string{h}, r.nameEr }, book))
+		func(_ context.Context, h string) (string, []string, error) {
+			if r.twice[h] {
+				return "", []string{h}, contacts.ErrSeveral
+			}
+			return r.names[h], []string{h}, r.nameEr
+		}, book))
 	d.Now = func() time.Time { return time.Now().Add(r.later) }
 	r.h = newHandler(t, d)
 }
@@ -583,4 +589,28 @@ func TestNoOtherToolCanNameAWaitingFile(t *testing.T) {
 			t.Errorf("drive_read %q: %q", p, res.text())
 		}
 	}
+}
+
+func TestHandedQuestionSaysWhenSeveralContactsHoldANumber(t *testing.T) {
+	const shared, stranger = "+15555550101", "+15555550102"
+	r := newHandedRig(t)
+	r.twice = map[string]bool{shared: true}
+	id := r.hand(t, "a.pdf", pdf, longAgo)
+	r.chats.chats["iMessage;+;one"] = messages.ChatInfo{Group: true, Name: "Family", Participants: []string{shared}}
+	r.chats.chats["iMessage;+;both"] = messages.ChatInfo{Group: true, Name: "Family", Participants: []string{shared, stranger}}
+	words, _ := r.ask(t, handedMessagesTool, m{"file_id": id, "to": shared})
+	has(t, words, "to "+shared+" (in several of your contacts), the file")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;one"})
+	has(t, words, "2 people, 1 of them in several of your contacts,")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;both"})
+	has(t, words, "3 people, 1 of them not in your contacts, 1 in several of your contacts,")
+
+	// One that Claude put there is not taken for the person's own.
+	if res := r.call(t, "contact_create", m{"phones": []m{{"value": shared}}}, "", ""); res.IsError {
+		t.Fatal(res.text())
+	}
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "to": shared})
+	has(t, words, shared+" (in several of your contacts) (added to your contacts by Claude on ")
+	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;one"})
+	has(t, words, "2 people, 1 of them not in your contacts,")
 }
