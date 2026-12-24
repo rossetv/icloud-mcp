@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -138,6 +139,8 @@ type wireEvent struct {
 	Place             *Place
 	OriginalStart     string
 	Created, Modified string
+	Unread            bool     // it was saved, but could not be read back
+	Had               []string // the names of the attachments before
 	Also              []string // fixed words of the bridge
 }
 
@@ -536,14 +539,32 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, occurrenceStart *tim
 
 // changedEvent makes a change and compares what the calendar then holds with what it was given.
 func (s *Store) changedEvent(ctx context.Context, op string, a eventArgs) (Event, error) {
-	e, err := s.oneEvent(ctx, op, a)
-	if err == nil {
-		if lost := a.lost(e); len(lost) > 0 {
-			e.say("NOT kept by the calendar, so tell the owner: " + strings.Join(lost, ", "))
-		}
+	var w wireEvent
+	if err := s.do(ctx, permCalendars, op, a, &w); err != nil {
+		return Event{}, err
 	}
-	return e, err
+	e, err := w.event()
+	if err != nil {
+		return e, err
+	}
+	if lost := a.lost(e); len(lost) > 0 {
+		e.say(notKept + strings.Join(lost, ", ") + ". The event in this answer is how it is now")
+	}
+	var here []string
+	if a.TravelTime != nil && *a.TravelTime > 0 && e.TravelTime == float64(*a.TravelTime) {
+		here = append(here, "travel time")
+	}
+	if a.Privacy != nil && *a.Privacy != "normal" && *a.Privacy == e.Privacy {
+		here = append(here, "privacy")
+	}
+	if len(here) > 0 && !w.Unread {
+		e.say("this Mac kept the " + strings.Join(here, " and ") + "; whether iCloud does is not confirmed here")
+	}
+	return e, nil
 }
+
+// notKept starts what is said of anything that was asked for and is not there when read back.
+const notKept = "NOT kept by the calendar as given, so tell the owner: "
 
 func (e *Event) say(what string) {
 	if e.Also != "" {
@@ -554,36 +575,86 @@ func (e *Event) say(what string) {
 
 // lost names what was asked for and is not on the event that was read back.
 func (a eventArgs) lost(e Event) (lost []string) {
-	if a.TravelTime != nil && e.TravelTime != float64(*a.TravelTime) {
-		lost = append(lost, "the travel time")
+	check := func(what string, ok bool) {
+		if !ok {
+			lost = append(lost, what)
+		}
 	}
-	if a.Privacy != nil && *a.Privacy != cmp.Or(e.Privacy, "normal") {
-		lost = append(lost, "the privacy")
+	same := func(what string, given *string, is string) { check(what, given == nil || *given == is) }
+	same("the title", a.Title, e.Title)
+	same("the calendar", a.CalendarID, e.CalendarID)
+	same("the location", a.Location, e.Location)
+	same("the availability", a.Availability, e.Availability)
+	same("the privacy", a.Privacy, cmp.Or(e.Privacy, "normal"))
+	check("the notes", a.Notes == nil || strings.HasPrefix(e.Notes, *a.Notes)) // a video call may follow
+	check("the url", a.URL == nil || sameURL(*a.URL, e.URL))
+	check("all day", a.AllDay == nil || *a.AllDay == e.AllDay)
+	if !e.AllDay {
+		same("the time zone", a.TimeZone, e.TimeZone)
 	}
-	if a.Availability != nil && *a.Availability != e.Availability {
-		lost = append(lost, "the availability")
-	}
-	if a.Place != nil && (e.Place == nil || e.Place.Latitude == nil) {
-		lost = append(lost, "the point on the map")
-	}
-	if a.Recurrence != nil && e.Recurrence == nil {
-		lost = append(lost, "the repeat")
-	}
+	check("the start", a.Start == nil || a.Start.is(e.Start))
+	check("the end", a.End == nil || a.End.is(e.End))
+	check("the place", a.Place == nil || a.Place.near(e.Place))
+	check("the travel time", a.TravelTime == nil || e.TravelTime == float64(*a.TravelTime))
+	check("the repeat", a.Recurrence == nil || a.Recurrence.same(e))
+	check("the end of the repeat", !a.ClearRecurrence || e.Recurrence == nil)
 	if a.Alarms != nil {
 		for _, m := range *a.Alarms {
-			if !slices.Contains(e.Alarms, float64(m)) {
-				lost = append(lost, "the alarm of "+strconv.Itoa(m)+" minutes")
-			}
+			check("the alarm of "+strconv.Itoa(m)+" minutes", slices.Contains(e.Alarms, float64(m)))
 		}
 	}
 	if a.AlarmsAt != nil {
 		for _, at := range *a.AlarmsAt {
-			if t, err := time.Parse(time.RFC3339, at); err == nil && !slices.ContainsFunc(e.Rings, t.Equal) {
-				lost = append(lost, "the alarm at "+at)
-			}
+			t, err := time.Parse(time.RFC3339, at)
+			check("the alarm at "+at, err == nil && slices.ContainsFunc(e.Rings, t.Equal))
 		}
 	}
 	return lost
+}
+
+func sameURL(given, is string) bool {
+	x, err := url.Parse(given)
+	y, err2 := url.Parse(is)
+	return given == is || err == nil && err2 == nil && x.String() == y.String()
+}
+
+// is reports whether w names t: that moment, or that reading of the clock or the calendar where t is.
+func (w When) is(t time.Time) bool {
+	at, form := w.read(t.Location())
+	return at.Equal(t) || form == time.DateOnly && t.Format(form) == string(w)
+}
+
+// near reports whether q is p, to about a metre.
+func (p *Place) near(q *Place) bool {
+	return q != nil && q.Latitude != nil && q.Longitude != nil && p.Title == q.Title &&
+		math.Abs(*p.Latitude-*q.Latitude) < 1e-5 && math.Abs(*p.Longitude-*q.Longitude) < 1e-5
+}
+
+// same reports whether an event repeats by the whole of r.
+func (r *wireRecurrence) same(e Event) bool {
+	is := e.Recurrence
+	if is == nil || r.Frequency != is.Frequency || r.Interval != is.Interval || r.Count != is.Count {
+		return false
+	}
+	var days []string
+	for _, d := range r.Days {
+		days = append(days, d.String())
+	}
+	if !sameSet(days, is.Weekdays) || !sameSet(r.MonthDays, is.MonthDays) || !sameSet(r.Months, is.Months) ||
+		!sameSet(r.DaysOfYear, is.DaysOfYear) || !sameSet(r.SetPositions, is.SetPositions) {
+		return false
+	}
+	switch {
+	case r.LastDay != "":
+		return is.Until != nil && r.LastDay.is(is.Until.In(e.Start.Location()))
+	case r.Until != nil && is.Until != nil:
+		return r.Until.Equal(*is.Until) || e.AllDay && r.Until.In(e.Start.Location()).Format(time.DateOnly) == is.Until.Format(time.DateOnly)
+	}
+	return r.Until == nil && is.Until == nil
+}
+
+func sameSet[T cmp.Ordered](a, b []T) bool {
+	return slices.Equal(slices.Compact(slices.Sorted(slices.Values(a))), slices.Compact(slices.Sorted(slices.Values(b))))
 }
 
 // Invitee is someone to invite to an event.
@@ -678,22 +749,30 @@ func (s *Store) AddFiles(ctx context.Context, id string, occurrenceStart *time.T
 	if guests < 0 {
 		return Event{}, Invalid("guests must be 0 or more")
 	}
-	e, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, Files: paths, Guests: guests})
+	e, w, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, Files: paths, Guests: guests})
 	if err != nil {
 		return e, err
 	}
-	names := make([]string, len(e.Attachments))
-	for i, a := range e.Attachments {
-		names[i] = norm.NFC.String(a.Name)
+	there := map[string]int{}
+	for _, a := range e.Attachments {
+		there[norm.NFC.String(a.Name)]++
 	}
+	names := w.Had
 	for _, p := range paths {
-		name := filepath.Base(p)
-		i := slices.Index(names, norm.NFC.String(name))
-		if i < 0 {
-			e.say("NOT kept by the calendar, so tell the owner: the file " + strconv.Quote(name))
-			continue
+		names = append(names, filepath.Base(p))
+	}
+	var lost []string
+	for _, name := range names {
+		if key := norm.NFC.String(name); there[key] > 0 {
+			there[key]--
+		} else {
+			lost = append(lost, "the file "+strconv.Quote(name))
 		}
-		names = slices.Delete(names, i, i+1)
+	}
+	if len(lost) > 0 {
+		e.say(notKept + strings.Join(lost, ", "))
+	} else if !w.Unread {
+		e.say("the files are on the event on this Mac; whether iCloud gets them is not confirmed here: calendar_read_event shows uploaded true once it is known to have one")
 	}
 	return e, nil
 }
@@ -703,21 +782,23 @@ func (s *Store) RemoveFile(ctx context.Context, id string, occurrenceStart *time
 	if attachmentID == "" {
 		return Event{}, errField("attachment id")
 	}
-	e, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, AttachmentID: attachmentID})
+	e, _, err := s.changeFiles(ctx, fileArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart), Span: span, AttachmentID: attachmentID})
 	if err == nil && slices.ContainsFunc(e.Attachments, func(a Attachment) bool { return a.ID == attachmentID }) {
 		e.say("the attachment is STILL there, so tell the owner")
 	}
 	return e, err
 }
 
-func (s *Store) changeFiles(ctx context.Context, a fileArgs) (Event, error) {
+func (s *Store) changeFiles(ctx context.Context, a fileArgs) (e Event, w wireEvent, err error) {
 	if a.ID == "" {
-		return Event{}, errField("event id")
+		return e, w, errField("event id")
 	}
-	span, err := ParseSpan(string(a.Span))
-	if err != nil {
-		return Event{}, err
+	if a.Span, err = ParseSpan(string(a.Span)); err != nil {
+		return e, w, err
 	}
-	a.Span = span
-	return s.oneEvent(ctx, "attachments", a)
+	if err = s.do(ctx, permCalendars, "attachments", a, &w); err != nil {
+		return e, w, err
+	}
+	e, err = w.event()
+	return e, w, err
 }

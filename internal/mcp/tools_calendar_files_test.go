@@ -51,7 +51,7 @@ func TestFilesOfDriveAndMailReachTheEventUnderTheirNames(t *testing.T) {
 	if want := []string{"/staged/ticket (1).pdf", "/staged/ticket (1).pdf"}; !slices.Equal(s.gotFiles, want) || s.gotGuests != 3 || s.gotID != "ev1" {
 		t.Errorf("attached %q to %q for %d guests", s.gotFiles, s.gotID, s.gotGuests)
 	}
-	if !strings.Contains(out.Note, "guests may be told") || !strings.Contains(out.Note, "cannot be confirmed here") {
+	if !strings.Contains(out.Note, "guests may be told") {
 		t.Errorf("note %q", out.Note)
 	}
 	if len(entries) != 1 || entries[0].Recipients != 3 || !slices.Equal(entries[0].ItemIDs, []string{"ev1"}) {

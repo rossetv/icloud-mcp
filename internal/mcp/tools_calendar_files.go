@@ -53,9 +53,6 @@ func (in addEventFilesIn) AuditSpan() string        { return spanFromInput(in.Sp
 func (in removeEventFileIn) AuditSpan() string      { return spanFromInput(in.Span) }
 func (in addEventFilesIn) AuditRecipients() int     { return in.Guests }
 
-// uploadLater is what a save on this Mac does not prove.
-const uploadLater = "the files are on the event on this Mac; iCloud gets them in the background, which cannot be confirmed here: calendar_read_event shows uploaded true once it is known to have one"
-
 const wholeRepeat = " A repeating event has one set of attachments for every occurrence, past ones too: leave occurrence out and give span all."
 
 func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
@@ -79,7 +76,6 @@ func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 			e, err := s.AddFiles(ctx, in.ID, occ, span, paths, in.Guests)
 			out := changedEvent(e, "", span)
 			out.guests = in.Guests
-			out.Note = strings.TrimPrefix(out.Note+"; "+uploadLater, "; ")
 			return out, err
 		})
 

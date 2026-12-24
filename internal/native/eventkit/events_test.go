@@ -127,7 +127,7 @@ func TestEveryOptionOfAnEventReadsBackAsItWasSet(t *testing.T) {
 	if p := e.Place; p == nil || p.Title != hall().Title || *p.Latitude != 53.5 || *p.Longitude != -6.5 || p.Radius != 150 || e.Location != p.Title {
 		t.Errorf("place %+v, location %q", e.Place, e.Location)
 	}
-	if e.Availability != "free" || e.Privacy != "private" || e.TravelTime != 45 || e.Also != "" {
+	if e.Availability != "free" || e.Privacy != "private" || e.TravelTime != 45 || strings.Contains(e.Also, "NOT kept") || !strings.Contains(e.Also, "iCloud") {
 		t.Errorf("%q %q, travel %v, also %q", e.Availability, e.Privacy, e.TravelTime, e.Also)
 	}
 	// Leaving is at 17:15: an hour before that, and ten minutes after it.
@@ -256,7 +256,7 @@ func TestTheAlarmsStayWhenAnEventBecomesAllDay(t *testing.T) {
 func TestAlarmsCountFromTheTimeToLeaveAndFollowIt(t *testing.T) {
 	d := newEvent(draft{full: true})
 	e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", TravelTime: ptr(30), Alarms: []int{120}})
-	if len(e.Rings) != 1 || !e.Rings[0].Equal(time.Date(2026, 3, 2, 15, 30, 0, 0, time.UTC)) || e.Also != "" {
+	if len(e.Rings) != 1 || !e.Rings[0].Equal(time.Date(2026, 3, 2, 15, 30, 0, 0, time.UTC)) || strings.Contains(e.Also, "NOT kept") {
 		t.Errorf("two hours before leaving at 17:30 rings at %v, also %q", e.Rings, e.Also)
 	}
 	e = d.change(t, EventPatch{EventPlan: EventPlan{TravelTime: ptr(60)}}, ThisEvent)
@@ -351,20 +351,65 @@ func TestAStartOffItsRepeatAndALostOccurrenceAreToldOf(t *testing.T) {
 	}
 }
 
+// kept is what a calendar reads back when it kept all that TestWhatTheCalendarDidNotKeepIsNamed gives.
+const kept = `"id":"e","calendarId":"c","title":"Doctor","start":"2026-03-02T18:00:00Z","end":"2026-03-02T19:00:00Z","timeZone":"UTC","url":"https://example.com/a","notes":"card",` +
+	`"location":"Office","place":{"title":"Office","latitude":53.5,"longitude":-6.5},"availability":"free","privacy":"private","travelTime":30,` +
+	`"alarms":[5],"alarmsAt":["2026-03-01T08:00:00Z"],"rings":["2026-03-01T08:00:00Z","2026-03-02T17:25:00Z"],` +
+	`"recurrences":[{"frequency":"monthly","interval":2,"until":"2026-12-31T23:59:59Z","days":[{"day":6,"week":-1}],"setPositions":[1]}]`
+
 func TestWhatTheCalendarDidNotKeepIsNamed(t *testing.T) {
-	_, s := newFake(map[string]string{"updateEvent": `{"result":{"id":"e","start":"2026-03-02T18:00:00Z","end":"2026-03-02T19:00:00Z","whole":true,"alarms":[5]}}`})
-	e, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{EventPlan: EventPlan{TravelTime: ptr(30), Privacy: "private", Availability: "free",
-		Alarms: []int{5, 10}, AlarmsAt: []time.Time{day(3, 1, 8)}, Place: hall(), Recurrence: daily()}}, ThisEvent)
-	if err != nil {
-		t.Fatal(err)
+	patch := EventPatch{Title: ptr("Doctor"), CalendarID: ptr("c"), URL: ptr("https://example.com/a"), Notes: ptr("card"), TimeZone: ptr("UTC"),
+		EventPlan: EventPlan{Start: "2026-03-02T18:00:00Z", End: "2026-03-02T19:00:00Z", TravelTime: ptr(30), Privacy: "private", Availability: "free",
+			Alarms: []int{5}, AlarmsAt: []time.Time{day(3, 1, 8)}, Place: office(),
+			Recurrence: &Recurrence{Frequency: "monthly", Interval: 2, LastDay: "2026-12-31", Weekdays: []string{"last friday"}, SetPositions: []int{1}}}}
+	change := func(from, to string) string {
+		reply := strings.Replace(kept, from, to, 1)
+		if from != to && reply == kept {
+			t.Fatalf("nothing like %s", from)
+		}
+		_, s := newFake(map[string]string{"updateEvent": `{"result":{` + reply + `}}`})
+		e, err := s.UpdateEvent(t.Context(), "e", nil, patch, ThisEvent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.Also
 	}
-	for _, want := range []string{"NOT kept", "travel time", "privacy", "availability", "alarm of 10", "alarm at 2026-03-01", "point on the map", "repeat"} {
-		if !strings.Contains(e.Also, want) {
-			t.Errorf("no %q in %q", want, e.Also)
+	if also := change("", ""); strings.Contains(also, "NOT kept") || !strings.Contains(also, "travel time and privacy") || !strings.Contains(also, "iCloud") {
+		t.Errorf("all kept: also %q", also)
+	}
+	for _, c := range [][3]string{
+		{`"Doctor"`, `"Dentist"`, "title"}, {`"calendarId":"c"`, `"calendarId":"d"`, "calendar"}, {`T18:00:00Z","end"`, `T18:30:00Z","end"`, "start"},
+		{`T19:00:00Z"`, `T20:00:00Z"`, "end"}, {`example.com/a`, `example.com/b`, "url"}, {`"card"`, `""`, "notes"}, {`"timeZone":"UTC"`, `"timeZone":"Asia/Tokyo"`, "time zone"},
+		{`"title":"Office"`, `"title":"Home"`, "place"}, {`53.5`, `54.5`, "place"}, {`"free"`, `"busy"`, "availability"}, {`"private"`, `""`, "privacy"},
+		{`"travelTime":30`, `"travelTime":0`, "travel time"}, {`"alarms":[5]`, `"alarms":[]`, "alarm of 5"}, {`"rings":["2026-03-01T08:00:00Z",`, `"rings":[`, "alarm at 2026-03-01"},
+		{`"monthly"`, `"weekly"`, "repeat"}, {`"interval":2`, `"interval":1`, "repeat"}, {`"until":"2026-12-31T23:59:59Z",`, ``, "repeat"}, {`2026-12-31T23`, `2026-11-30T23`, "repeat"},
+		{`"week":-1`, `"week":1`, "repeat"}, {`"setPositions":[1]`, `"setPositions":[]`, "repeat"}, {`"recurrences"`, `"none"`, "repeat"},
+	} {
+		if also := change(c[0], c[1]); !strings.Contains(also, "NOT kept") || !strings.Contains(strings.Split(also, "NOT kept")[1], c[2]) {
+			t.Errorf("%s became %s: also %q", c[0], c[1], also)
 		}
 	}
-	if strings.Contains(e.Also, "alarm of 5 ") {
-		t.Errorf("an alarm that was kept: %q", e.Also)
+	if also := change(`"id"`, `"unread":true,"id"`); strings.Contains(also, "this Mac kept") {
+		t.Errorf("not read back: also %q", also)
+	}
+}
+
+func TestACountOfTheFilesTellsWhatWasLost(t *testing.T) {
+	for name, c := range map[string]struct {
+		had, have, lost string
+	}{
+		"a second one of the same name": {`"x.txt"`, `{"name":"x.txt"}`, `"x.txt"`},
+		"one that was there before":     {`"old.txt"`, `{"name":"x.txt"}`, `"old.txt"`},
+		"all kept":                      {`"x.txt"`, `{"name":"x.txt"},{"name":"x.txt"}`, ""},
+	} {
+		_, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","had":[` + c.had + `],"attachments":[` + c.have + `]}}`})
+		e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x.txt"}, 0)
+		if err != nil || strings.Contains(e.Also, "NOT kept") != (c.lost != "") || !strings.Contains(e.Also, c.lost) {
+			t.Errorf("%s: also %q, %v", name, e.Also, err)
+		}
+		if strings.Contains(e.Also, "are on the event on this Mac") != (c.lost == "") {
+			t.Errorf("%s: says the files are there: %q", name, e.Also)
+		}
 	}
 }
 
@@ -381,7 +426,7 @@ func TestFilesKeepTheirNamesOnAnEvent(t *testing.T) {
 	d := newEvent(draft{full: true})
 	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
 	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, paths, 0)
-	if err != nil || len(e.Attachments) != 4 || e.Also != "" {
+	if err != nil || len(e.Attachments) != 4 || strings.Contains(e.Also, "NOT kept") {
 		t.Fatalf("%+v, also %q, %v", e.Attachments, e.Also, err)
 	}
 	for _, p := range paths {
@@ -429,7 +474,7 @@ func TestFilesAreRefusedBeforeAnythingIsAttached(t *testing.T) {
 }
 
 func TestAFileThatWasNotKeptIsNamedAndGuestsAreCounted(t *testing.T) {
-	f, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","attachments":[{"id":"a","name":"Cafe\u0301.txt"},{"id":"b","name":"x.txt"}]}}`})
+	f, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","had":[],"attachments":[{"id":"a","name":"Cafe\u0301.txt"},{"id":"b","name":"x.txt"}]}}`})
 	e, err := s.AddFiles(t.Context(), "e", nil, "all", []string{"/s/Caf\u00e9.txt", "/s/x.txt", "/s/y.txt"}, 2)
 	if err != nil || !strings.Contains(e.Also, `NOT kept`) || !strings.Contains(e.Also, `"y.txt"`) || strings.Contains(e.Also, "x.txt") || strings.Contains(e.Also, "Caf") {
 		t.Errorf("also %q, %v", e.Also, err)

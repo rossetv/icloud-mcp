@@ -1161,6 +1161,12 @@ static void addFiles(EKEvent *e, NSArray *paths) {
 	}
 }
 
+static NSArray *fileNames(EKEvent *e) {
+	NSMutableArray *out = [NSMutableArray new];
+	for (NSDictionary *x in attachmentDicts(e)) [out addObject:x[@"name"] ?: @""];
+	return out;
+}
+
 static void removeFile(EKEvent *e, NSString *aid) {
 	needAttachments(e, @selector(removeAttachment:));
 	for (id x in attachmentsOf(e)) {
@@ -1196,8 +1202,9 @@ static NSMutableDictionary *savedEvent(EKEvent *e, NSMutableArray *also) {
 	} @catch (NSException *ex) {
 		kept = nil;
 	}
-	if (!kept) [also addObject:@"it was saved, but could not be read back to check that all of it was kept: read it again"];
+	if (!kept) [also addObject:@"it was saved, but could not be read back, so it is not known what was kept: read it again"];
 	NSMutableDictionary *d = eventDict(kept ?: e, YES);
+	d[@"unread"] = kept ? @NO : @YES;
 	d[@"also"] = also;
 	return d;
 }
@@ -1342,6 +1349,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 			needGuests(e, step);
 		}
 		NSMutableArray *also = [NSMutableArray new];
+		NSArray *had = fileNames(e);
 		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
 		else also = applyEvent(e, step);
 		if (step[@"foreign"]) addForeignToEvent(e);
@@ -1349,6 +1357,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		tellGuests(step, e, also);
 		NSMutableDictionary *d = eventDict(e, YES);
 		d[@"also"] = also;
+		d[@"had"] = had;
 		[out addObject:d];
 	}
 	return out;
@@ -1463,10 +1472,13 @@ static id run(NSString *op, NSDictionary *a) {
 		needOccurrence(e, a);
 		wholeOnly(e, a);
 		needGuests(e, a);
+		NSArray *had = fileNames(e);
 		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
 		NSMutableArray *also = [NSMutableArray new];
 		tellGuests(a, e, also);
-		return savedEvent(e, also);
+		NSMutableDictionary *d = savedEvent(e, also);
+		d[@"had"] = had;
+		return d;
 	}
 	if ([op isEqualToString:@"addAttendees"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
