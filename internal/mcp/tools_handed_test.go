@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
@@ -350,11 +351,12 @@ func TestHandedSayWhatToDoAfterAFailedSend(t *testing.T) {
 	cases := map[string]struct {
 		file, text error
 		sends      int
+		ok         bool // the file went, and the answer and the audit say so
 		want       []string
 	}{
 		"file not sent": {file: refused, sends: 1, want: []string{"not sent: neither"}},
 		"file unsure":   {file: unsure, sends: 1, want: []string{"may have been sent", "look in the conversation first", "do not send it again"}},
-		"text not sent": {text: refused, sends: 2, want: []string{"the file was sent, but the message was not", "Do not send the file again"}},
+		"text not sent": {text: refused, sends: 2, ok: true, want: []string{"the file was sent, but the message was not", "Do not send the file again"}},
 		"text unsure":   {text: unsure, sends: 2, want: []string{"the file was sent, and the message may have been", "send neither again"}},
 	}
 	for name, c := range cases {
@@ -365,8 +367,11 @@ func TestHandedSayWhatToDoAfterAFailedSend(t *testing.T) {
 			_, state := r.ask(t, handedMessagesTool, args)
 			res := r.call(t, handedMessagesTool, args, state, "accept")
 			has(t, res.text(), c.want...)
-			if !res.IsError || len(r.sender.sent) != c.sends {
+			if res.IsError == c.ok || len(r.sender.sent) != c.sends {
 				t.Errorf("error %v, sent %v", res.IsError, r.sender.sent)
+			}
+			if e := r.audit.all()[1]; c.ok && (e.Outcome != audit.OutcomeOK || e.Recipients != 1 || len(e.ItemIDs) == 0) {
+				t.Errorf("audit %+v", e)
 			}
 		})
 	}

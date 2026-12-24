@@ -525,6 +525,7 @@ func (in handedMessageIn) AuditRecipients() int { return directRecipients(in.Cha
 
 type handedMessageOut struct {
 	messageSentOut
+	Note   string `json:"note,omitempty" jsonschema:"what did not go, when only the file did"`
 	fileID string
 }
 
@@ -645,14 +646,19 @@ func (h *handedTools) sendMessage(ctx context.Context, files []handedFile, to me
 			"it may have been sent: look in the conversation first, and do not send it again. The message text was not sent")
 	}
 	out.Bytes = int(f.Size)
+	var note string
 	if strings.TrimSpace(text) != "" {
 		t, err := h.messages.SendText(ctx, to, text)
-		if err != nil {
-			return handedMessageOut{}, sendError(err,
-				"the file was sent, but the message was not. Do not send the file again; send the message alone only if the person asks",
-				"the file was sent, and the message may have been: look in the conversation first, and send neither again")
+		switch {
+		case err == nil:
+			out.Chars = t.Chars
+		case surelyNotSent(err):
+			// An answer and not an error: the audit must not count a file that left as refused.
+			note = "the file was sent, but the message was not. Do not send the file again; send the message alone only if the person asks"
+		default:
+			return handedMessageOut{}, errors.Join(Problem("the file was sent, and the message may have been: look in the conversation first, and send neither again"),
+				mailapp.ErrSendUnknown, err)
 		}
-		out.Chars = t.Chars
 	}
-	return handedMessageOut{messageSentOut: out, fileID: f.ID}, nil
+	return handedMessageOut{messageSentOut: out, Note: note, fileID: f.ID}, nil
 }
