@@ -2,15 +2,23 @@ package heic
 
 import "encoding/binary"
 
-// whole reports whether no part of the file is missing. ImageIO calls a cut
+// whole reports whether no part of the picture is missing. ImageIO calls a cut
 // photo complete and draws the missing picture white, so it cannot be asked.
+// Where meta says where the picture's data is, that decides: some phones and
+// tools add their own data after the last box. Else every box has to be whole.
 func whole(data []byte) bool {
-	return boxes(data, func(kind string, body []byte) bool {
+	located, missing := false, false
+	walked := boxes(data, func(kind string, body []byte) bool {
 		// meta's boxes follow 4 bytes of version and flags.
 		return kind != "meta" || len(body) >= 4 && boxes(body[4:], func(kind string, body []byte) bool {
-			return kind != "iloc" || itemsWithin(body, uint64(len(data)))
+			if kind == "iloc" {
+				all, past := itemsIn(body, uint64(len(data)))
+				located, missing = located || all, missing || past
+			}
+			return true
 		})
 	})
+	return !missing && (located || walked)
 }
 
 // boxes calls ok for each ISO box in data, and reports whether all passed and
@@ -18,8 +26,7 @@ func whole(data []byte) bool {
 func boxes(data []byte, ok func(kind string, body []byte) bool) bool {
 	for len(data) > 0 {
 		if len(data) < 8 {
-			// Zero padding cannot stand for anything lost.
-			return string(data) == "\x00\x00\x00\x00\x00\x00\x00"[:len(data)]
+			return false
 		}
 		size, header := uint64(binary.BigEndian.Uint32(data)), uint64(8)
 		switch size {
@@ -39,10 +46,11 @@ func boxes(data []byte, ok func(kind string, body []byte) bool) bool {
 	return true
 }
 
-// itemsWithin reports whether every item that the iloc box places in the file
-// ends within its n bytes. An mdat that runs to the end of the file has no size
-// to fall short of, and a file cut between two boxes leaves none unfinished.
-func itemsWithin(iloc []byte, n uint64) bool {
+// itemsIn reads where the iloc box places the items in the file of n bytes.
+// past: one of them ends beyond it. all: it gives the whole extent of each, at
+// least one of them in the file, and none is past. An mdat that runs to the end
+// of the file has no size to fall short of, so only this tells that it did.
+func itemsIn(iloc []byte, n uint64) (all, past bool) {
 	short := false
 	read := func(width int) (v uint64) {
 		if width > len(iloc) {
@@ -68,8 +76,9 @@ func itemsWithin(iloc []byte, n uint64) bool {
 		indexSize = 0
 	}
 	if version > 2 || max(offsetSize, lengthSize, baseSize, indexSize) > 8 {
-		return false
+		return false, false
 	}
+	found, open := false, false
 	for items := read(idSize); items > 0 && !short; items-- {
 		read(idSize)
 		var method uint64
@@ -86,10 +95,15 @@ func itemsWithin(iloc []byte, n uint64) bool {
 			read(indexSize)
 			offset, length := read(offsetSize), read(lengthSize)
 			// Other methods count from inside meta, which is whole by now.
-			if method == 0 && !elsewhere && (base > n || offset > n-base || length > n-base-offset) {
-				return false
+			if method != 0 || elsewhere || short {
+				continue
 			}
+			if base > n || offset > n-base || length > n-base-offset {
+				return false, true
+			}
+			found = true
+			open = open || length == 0 // all there is, however much that was
 		}
 	}
-	return !short
+	return found && !open && !short, false
 }
