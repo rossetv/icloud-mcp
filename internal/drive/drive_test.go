@@ -893,7 +893,7 @@ func TestWhatMacOSDidNotFetchIsSaidToBeOnlyInICloud(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := fetchErr(ErrTooBig); err != ErrTooBig {
+	if err := fetchErr(ErrTooBig); !errors.Is(err, ErrTooBig) || errors.Is(err, ErrNotFetched) {
 		t.Errorf("too big: %v", err)
 	}
 }

@@ -13,8 +13,8 @@ func MayFetch() error {
 	// Never unlocked: the thread ends with the goroutine, and the policy with it,
 	// so listing and searching go on never downloading a folder.
 	runtime.LockOSThread()
-	if rc, err := C.setiopolicy_np(C.IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, C.IOPOL_SCOPE_THREAD,
-		C.IOPOL_MATERIALIZE_DATALESS_FILES_ON); rc != 0 {
+	if rc, err := C.setiopolicy_np(C.IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, C.IOPOL_SCOPE_THREAD, //nolint:misspell // the system's own name
+		C.IOPOL_MATERIALIZE_DATALESS_FILES_ON); rc != 0 { //nolint:misspell // the system's own name
 		return err
 	}
 	return nil
