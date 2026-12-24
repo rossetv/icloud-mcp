@@ -128,13 +128,17 @@ func TestNotesFindSaysWhatWasNotSearched(t *testing.T) {
 		{"empty last page", "x", "c", notes.Found{}, []string{"earlier pages"}},
 		{"locked and unreadable", "x", "", notes.Found{Locked: 2, Skipped: 3}, []string{"2 locked notes", "text of 3 notes", "may still be in them"}},
 		{"whole list", "", "", notes.Found{Notes: some, Total: 1}, nil},
-		{"cut list", "", "", notes.Found{Notes: some, Total: 40}, []string{"the 1 most recently changed of 40 notes"}},
+		{"cut list", "", "", notes.Found{Notes: some, Total: 40}, []string{"the 1 most recently changed of 40 notes", "a higher limit"}},
+		{"cut list at the most", "", "", notes.Found{Notes: make([]notes.Note, 100), Total: 400}, []string{"of 400 notes; for others give text or a folder_id"}},
 	} {
 		_, call := noteHandler(t, &fakeNotes{found: c.found})
 		var out noteFindOut
 		decode(t, call("notes_find", map[string]any{"text": c.text, "cursor": c.cursor}), &out)
 		if len(c.want) == 0 && out.Note != "" {
 			t.Errorf("%s: the note is %q", c.name, out.Note)
+		}
+		if len(c.found.Notes) == 100 && strings.Contains(out.Note, "limit") {
+			t.Errorf("%s: the note %q asks for a limit it cannot have", c.name, out.Note)
 		}
 		for _, w := range c.want {
 			if !strings.Contains(out.Note, w) {

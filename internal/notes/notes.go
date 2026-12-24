@@ -37,8 +37,10 @@ const (
 	defaultLimit = 20
 	snippetLen   = 200
 	maxTextLen   = 200_000
-	maxLimit     = 100
 	searchBatch  = 100 // notes whose text one script call searches
+
+	// MaxLimit is the most notes one page of Find holds.
+	MaxLimit = 100
 )
 
 var (
@@ -134,7 +136,7 @@ func (c *Client) Find(ctx context.Context, text, folderID string, limit int, cur
 	if limit <= 0 {
 		limit = defaultLimit
 	}
-	limit = min(limit, maxLimit)
+	limit = min(limit, MaxLimit)
 	if text == "" && cursor != "" {
 		return Found{}, paging.ErrCursor // the list of the newest notes has one page
 	}

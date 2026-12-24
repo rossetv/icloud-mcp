@@ -227,7 +227,7 @@ func TestFindPassesHostileTextAsArgumentAndItsBudget(t *testing.T) {
 		t.Errorf("listed %+v", got)
 	}
 	got := a.asked("searchNotes")
-	if len(got) != 1 || got[0].args[0] != hostile || got[0].args[2] != maxLimit {
+	if len(got) != 1 || got[0].args[0] != hostile || got[0].args[2] != MaxLimit {
 		t.Fatalf("searched %+v", got)
 	}
 	if budget := got[0].args[3].(int); budget < 15 || budget > 20 {

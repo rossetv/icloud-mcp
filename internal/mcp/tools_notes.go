@@ -65,7 +65,11 @@ func findNote(in noteFindIn, f notes.Found) string {
 		if len(f.Notes) == f.Total {
 			return ""
 		}
-		return fmt.Sprintf("these are the %d most recently changed of %d notes; for others give text or a folder_id, or a higher limit", len(f.Notes), f.Total)
+		note := fmt.Sprintf("these are the %d most recently changed of %d notes; for others give text or a folder_id", len(f.Notes), f.Total)
+		if len(f.Notes) < notes.MaxLimit {
+			note += ", or a higher limit"
+		}
+		return note
 	}
 	var unread []string
 	if f.Locked > 0 {
