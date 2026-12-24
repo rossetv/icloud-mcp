@@ -614,7 +614,7 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	for _, p := range c.Participants[:min(len(c.Participants), 3)] {
 		few = append(few, bare(p))
 	}
-	who = "a group with no name, " + people + ": " + strings.Join(few, ", ")
+	who = "a group with no name, " + people + h.known(ctx, c.Participants) + ": " + strings.Join(few, ", ")
 	if more := len(c.Participants) - len(few); more > 0 {
 		who += fmt.Sprintf(" and %d more", more)
 	}

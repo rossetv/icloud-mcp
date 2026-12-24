@@ -44,9 +44,9 @@ To send a person a file that another app holds, or one from mail, iCloud Drive o
    on your yes.
 
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
-recipient's number or address, with a name only from your contacts; for a group with a name, how many are in it and
-how many of them are not in your contacts, and for one without, how many and who; the way it goes; the message; and for
-email the sender and subject.
+recipient's number or address, with a name only from your contacts; for a group, how many are in it and how many of them
+are not in your contacts, and for one with no name, who; the way it goes; the message; and for email the sender and
+subject.
 
 A yes counts once, for exactly what was shown, within 5 minutes and no later than 2 minutes before the file's time is
 up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
