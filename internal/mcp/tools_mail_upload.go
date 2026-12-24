@@ -65,18 +65,18 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (copiedOut, err
 
 // uploadUnknown says how to find out what became of a file.
 func uploadUnknown(u *upload.Unknown) Problem {
-	again := "try the same link once more. " +
-		"If that link is then refused, the file was probably taken: do not get a new link, report it. If that is unclear too, skip this file and report it"
-	switch {
-	case u.Wait > maxWait:
-		again = fmt.Sprintf("skip this file and report it, since that app asks to wait %d seconds", u.Wait)
-	case u.Wait > 0:
-		again = fmt.Sprintf("wait %d seconds, then ", u.Wait) + again
-	case u.Reason != "":
-		again = "wait a minute, then " + again
+	wait := "a minute"
+	if u.Wait > 0 {
+		wait = fmt.Sprintf("%d seconds", u.Wait)
 	}
-	return Problem("it is not known whether the file arrived: it went out but no clear answer came back, so it may have been taken. Do not copy it again now. Look in that app whether the file is there: " +
-		"if it is, do not send it again; if you cannot tell, do not send it again and report it; if it is not, " + again + "." + quotedReason(u.Reason))
+	then := "Wait " + wait + ", then look in that app. If the file is there, stop. If it is not, try the same link once more; " +
+		"if that link is refused as used, the file probably arrived: get no new link. If that is unclear too, or you cannot look, skip this file and report it"
+	if u.Wait > maxWait {
+		then = fmt.Sprintf("Look in that app whether the file is there: if it is, do not send it again; if you cannot tell, do not send it again and report it; "+
+			"if it is not, skip this file and report it, since that app asks to wait %d seconds", u.Wait)
+	}
+	return Problem("it is not known whether the file arrived: it went out but no clear answer came back, so it may have been taken. Do not copy it again now. " +
+		then + "." + quotedReason(u.Reason))
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.
