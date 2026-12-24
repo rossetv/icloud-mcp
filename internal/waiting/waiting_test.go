@@ -378,12 +378,16 @@ func TestANameIsMadeSafeBeforeItIsKept(t *testing.T) {
 		// Nothing unseen is kept: tag letters, a zero-width space, a soft hyphen, fillers, a blank.
 		"a\U000E0053\U000E0045\u200b\u00ad.pdf":               "a____.pdf",
 		"a\u3164\u115f\u1160\uffa0\u2800\U000E0100\ufe00.pdf": "a_______.pdf",
-		"a\u200d\u200d\ufe0f.pdf":                             "a\u200d__.pdf",
+		"a\u200d\u200d\ufe0f.pdf":                             "a___.pdf",
 		".\u200da.pdf":                                        "_a.pdf",
 		"a    b\u00a0\u202fc.pdf":                             "a b c.pdf",
 		// Emoji stay whole.
 		"\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525.pdf": "\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525.pdf",
-		strings.Repeat("é", 200) + ".pdf":                             strings.Repeat("é", 125) + ".pdf",
+		"\U0001F3F3\ufe0f\u200d\U0001F308.pdf":                        "\U0001F3F3\ufe0f\u200d\U0001F308.pdf",
+		// A joiner that joins nothing is unseen.
+		"a\u200d":                         "a_",
+		"a\u200d b":                       "a_ b",
+		strings.Repeat("é", 200) + ".pdf": strings.Repeat("é", 125) + ".pdf",
 	} {
 		if f := handOver(t, s, given, pdf); f.Name != want {
 			t.Errorf("%q kept as %q, want %q", given, f.Name, want)

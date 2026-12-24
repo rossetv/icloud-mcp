@@ -308,25 +308,32 @@ var endings = map[string]string{
 
 // Visible gives s with stand in place of every character a reader cannot see, or without it when
 // stand is negative. Spaces and line breaks stay, and so do the joiner and the two selectors that
-// emoji are made of, one at a time.
+// emoji are made of, one at a time, the joiner only between two characters that can be seen.
 func Visible(s string, stand rune) string {
 	var seen, selected bool // what stands before: a visible character, or one with its selector
-	return strings.Map(func(r rune) rune {
+	runes := []rune(s)
+	joins := func(i int) bool { return i+1 < len(runes) && !unicode.IsSpace(runes[i+1]) && !unseen(runes[i+1]) }
+	var out strings.Builder
+	for i, r := range runes {
 		switch {
 		case unicode.IsSpace(r):
 			seen, selected = false, false
 		case !unseen(r):
 			seen, selected = true, false
-		case seen && (r == '\u200d' || r == '\ufe0e' || r == '\ufe0f'):
-			seen, selected = false, r != '\u200d'
-		case selected && r == '\u200d':
-			selected = false
+		case seen && (r == '\ufe0e' || r == '\ufe0f'):
+			seen, selected = false, true
+		case (seen || selected) && r == '\u200d' && joins(i):
+			seen, selected = false, false
 		default:
 			seen, selected = false, false
-			return stand
+			if stand < 0 {
+				continue
+			}
+			r = stand
 		}
-		return r
-	}, s)
+		out.WriteRune(r)
+	}
+	return out.String()
 }
 
 func unseen(r rune) bool {
