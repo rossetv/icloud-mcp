@@ -109,7 +109,7 @@ func (c *Client) WithDropSecret(secret config.Secret) *Client {
 	return c
 }
 
-// Prefix returns the listed address that link starts with, when link is one Post
+// Prefix returns the listed address that link starts with, when link is one PostFile
 // would take.
 func (c *Client) Prefix(link string) (string, bool) {
 	prefix, _, ok := c.split(link)
@@ -131,11 +131,6 @@ func (c *Client) split(link string) (prefix, token string, ok bool) {
 		}
 	}
 	return "", "", false
-}
-
-// Post is PostFile with nothing about the file.
-func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, error) {
-	return c.PostFile(ctx, link, file, About{})
 }
 
 // PostFile sends file to link and returns the app's answer once it has taken it. Any
