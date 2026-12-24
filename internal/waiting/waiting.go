@@ -307,25 +307,19 @@ var endings = map[string]string{
 }
 
 // Visible gives s with stand in place of every character a reader cannot see, or without it when
-// stand is negative. Spaces and line breaks stay, and so do the joiner and the two selectors that
-// emoji are made of, one at a time, the joiner only between two characters that can be seen.
+// stand is negative. Spaces and line breaks stay, and so do the selectors, joiners and tag letters
+// that emoji and some scripts are written with, where they do that and nowhere else.
 func Visible(s string, stand rune) string {
-	var seen, selected bool // what stands before: a visible character, or one with its selector
 	runes := []rune(s)
-	joins := func(i int) bool { return i+1 < len(runes) && !unicode.IsSpace(runes[i+1]) && !unseen(runes[i+1]) }
 	var out strings.Builder
-	for i, r := range runes {
-		switch {
-		case unicode.IsSpace(r):
-			seen, selected = false, false
-		case !unseen(r):
-			seen, selected = true, false
-		case seen && (r == '\ufe0e' || r == '\ufe0f'):
-			seen, selected = false, true
-		case (seen || selected) && r == '\u200d' && joins(i):
-			seen, selected = false, false
-		default:
-			seen, selected = false, false
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if flag := tagFlag(runes[i:]); flag != "" {
+			out.WriteString(flag)
+			i += utf8.RuneCountInString(flag) - 1
+			continue
+		}
+		if !unicode.IsSpace(r) && unseen(r) && !needed(runes, i) {
 			if stand < 0 {
 				continue
 			}
@@ -334,6 +328,58 @@ func Visible(s string, stand rune) string {
 		out.WriteRune(r)
 	}
 	return out.String()
+}
+
+// tagFlag gives the flag of England, Scotland or Wales that runes start with, or "". Any other tag
+// letters would be hidden text.
+func tagFlag(runes []rune) string {
+	const letters = 7 // the black flag, five letters and the end
+	if runes[0] != '\U0001F3F4' || len(runes) < letters {
+		return ""
+	}
+	switch s := string(runes[:letters]); s {
+	case "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F",
+		"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F",
+		"\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F":
+		return s
+	}
+	return ""
+}
+
+// needed says whether the unseen character at i shapes the visible ones beside it. Two in a row never do.
+func needed(runes []rune, i int) bool {
+	at := func(i int) rune {
+		if i < 0 || i >= len(runes) {
+			return 0
+		}
+		return runes[i]
+	}
+	before, after := at(i-1), at(i+1)
+	switch runes[i] {
+	case '\ufe0e', '\ufe0f':
+		keycap := after == '\u20e3' && strings.ContainsRune("0123456789#*", before)
+		return keycap || emoji(before) || unicode.Is(unicode.So, before) && !unseen(before)
+	case '\u200d':
+		if virama(before) {
+			return unicode.IsLetter(after) && !unseen(after)
+		}
+		if before == '\ufe0e' || before == '\ufe0f' {
+			before = at(i - 2)
+		}
+		return emoji(before) && emoji(after)
+	case '\u200c':
+		return virama(before) || arabic(before) && arabic(after)
+	}
+	return false
+}
+
+func emoji(r rune) bool { return unicode.Is(emojis, r) && !unseen(r) }
+
+func arabic(r rune) bool { return unicode.Is(unicode.Arabic, r) && unicode.IsLetter(r) }
+
+// virama is the sign that takes the vowel from a letter, in the scripts of India and Sri Lanka.
+func virama(r rune) bool {
+	return strings.ContainsRune("\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca", r)
 }
 
 func unseen(r rune) bool {
@@ -364,8 +410,11 @@ func cleanName(name, contentType string) string {
 		}
 		return "file" + ending
 	}
-	// After SafeName, which can strip what a joiner followed.
-	name = Visible(mailapp.SafeName(name), '_')
+	// Visible comes last: SafeName and the cut can take away what a joiner stood beside.
+	return Visible(cutName(mailapp.SafeName(name)), '_')
+}
+
+func cutName(name string) string {
 	if len(name) <= maxNameBytes {
 		return name
 	}

@@ -271,8 +271,12 @@ func (h *handedTools) person(ctx context.Context, handle string) string {
 // seen refuses text holding characters a question would leave out, which the
 // person would send without seeing.
 func seen(what, s string) error {
-	if waiting.Visible(s, -1) != s {
-		return Problem("nothing was sent: the " + what + " holds characters that cannot be seen; write it again without them")
+	kept := []rune(waiting.Visible(s, -1))
+	for i, r := range []rune(s) {
+		if i == len(kept) || kept[i] != r {
+			return Problem(fmt.Sprintf("nothing was sent: the %s holds characters that cannot be seen, U+%04X the first; "+
+				"write it again without them. Emoji may keep their own", what, r))
+		}
 	}
 	return nil
 }

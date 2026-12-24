@@ -464,6 +464,8 @@ func TestHandedRefusesInWordsBeforeAsking(t *testing.T) {
 		{handedMailTool, "cannot be seen", mail(m{"subject": "hi\u3164"}), 0},
 		{handedMessagesTool, "cannot be seen", m{"file_id": here, "to": "+15555550123", "text": "hi\u200d\u200d\u200d"}, 0},
 		{handedMessagesTool, "cannot be seen", m{"file_id": here, "to": "+15555550123", "text": "hi\u200d"}, 0},
+		{handedMailTool, "cannot be seen, U+FE0F", mail(m{"body": "He\ufe0fre is the war\u200dranty"}), 0},
+		{handedMessagesTool, "cannot be seen, U+200C", m{"file_id": here, "to": "+15555550123", "text": "Here i\u200cs it"}, 0},
 		{handedMailTool, "one line", mail(m{"subject": "a\nb"}), 0},
 		{handedMailTool, "over 4,000 characters", mail(m{"body": strings.Repeat("x", maxWords)}), 0},
 		{handedMailTool, "from is not an address", mail(m{"from": "mallory@example.com"}), 0},

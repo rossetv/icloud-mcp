@@ -395,6 +395,59 @@ func TestANameIsMadeSafeBeforeItIsKept(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatEmojiAndScriptsNeedStaysOfTheUnseen(t *testing.T) {
+	const england = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+	for name, whole := range map[string]string{
+		"family with skin tones": "\U0001F469\U0001F3FD\u200d\U0001F469\U0001F3FB\u200d\U0001F467",
+		"rainbow flag":           "\U0001F3F3\ufe0f\u200d\U0001F308",
+		"man shrugging":          "\U0001F937\U0001F3FD\u200d\u2642\ufe0f",
+		"keycaps":                "1\ufe0f\u20e3 #\ufe0f\u20e3 *\ufe0f\u20e3",
+		"country flag":           "\U0001F1EE\U0001F1EA",
+		"England":                "Go " + england + "!",
+		"text style":             "\u2713\ufe0e \u2764\ufe0e",
+		"Persian":                "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+		"Hindi":                  "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937",
+		"Sinhala":                "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
+	} {
+		if got := Visible(whole, -1); got != whole {
+			t.Errorf("%s: %+q became %+q", name, whole, got)
+		}
+	}
+	for given, want := range map[string]string{
+		"w\ufe0fa\u200dr\u200cm":           "w_a_r_m",
+		"\u0437\u200d\u0430\ufe0f":         "\u0437_\u0430_",
+		"2024\ufe0f 1\ufe0f2":              "2024_ 1_2",
+		"\u2764\ufe0f\ufe0f":               "\u2764\ufe0f_",
+		"\U0001F468\u200d\u200d\U0001F469": "\U0001F468__\U0001F469",
+		"\U0001F468\u200dx":                "\U0001F468_x",
+		"\u0645\u200cx":                    "\u0645_x",
+		"\u0645\u06cc\u200c\u200c\u062e":   "\u0645\u06cc__\u062e",
+		"\u0915\u094d\u200d x":             "\u0915\u094d_ x",
+		"\u0645\u200d\u0645":               "\u0645_\u0645",
+		// Tag letters that spell anything but a flag.
+		"\U0001F3F4\U000E0068\U000E0069\U000E007F": "\U0001F3F4___",
+		england + "\U000E0067":                     england + "_",
+	} {
+		if got := Visible(given, '_'); got != want {
+			t.Errorf("%+q became %+q, want %+q", given, got, want)
+		}
+	}
+}
+
+func TestALongNameKeepsItsEndingAndNothingUnseenWhereItIsCut(t *testing.T) {
+	s := newStore(t)
+	for given, want := range map[string]string{
+		strings.Repeat("\u0436", 125) + ".docx": strings.Repeat("\u0436", 125) + ".docx", // 255 bytes, whole
+		strings.Repeat("\u0436", 200) + ".docx": strings.Repeat("\u0436", 125) + ".docx",
+		// The cut falls right after the joiner.
+		strings.Repeat("n", 244) + "\U0001F468\u200d\U0001F469.pdf": strings.Repeat("n", 244) + "\U0001F468_.pdf",
+	} {
+		if f := handOver(t, s, given, pdf); f.Name != want {
+			t.Errorf("%+q kept as %+q", given, f.Name)
+		}
+	}
+}
+
 func TestNothingSurvivesARestartAndNeighboursAreLeftAlone(t *testing.T) {
 	dir := t.TempDir()
 	other := filepath.Join(dir, "other")
