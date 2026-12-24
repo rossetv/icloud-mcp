@@ -2,9 +2,7 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
-	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/added"
 	"github.com/rossetv/icloud-mcp/internal/audit"
@@ -98,15 +96,13 @@ func (o contactDeletedOut) Audit() audit.Entry {
 	return audit.Entry{ItemIDs: []string{o.Deleted.ID}, Deleted: true, Permanent: true}
 }
 
-const notNoted Problem = "nothing was changed: this app keeps a note of every number and address Claude puts into the contacts, " +
-	"and that note cannot be kept now. Tell the person: contacts-by-claude.json in the app's data folder cannot be read or written, or is full"
-
-// note remembers what a contact tool is about to write.
-func note(book *added.Book, now time.Time, values []string) error {
-	if err := book.Note(now, values...); err != nil {
-		return errors.Join(notNoted, err)
+// note remembers what a contact tool has written. The contact stays written when that fails.
+func note(ts *Toolset, book *added.Book, values []string) {
+	if err := book.Note(ts.deps.Now(), values...); err != nil {
+		// The error is left out: it names the file's path.
+		ts.deps.Logger.Warn("contact written, but it could not be noted as added by Claude: " +
+			"contacts-by-claude.json in the app's data folder cannot be read or written, or is full")
 	}
-	return nil
 }
 
 // reach is every number and address of two such lists.
@@ -120,7 +116,8 @@ func reach(emails, phones []contacts.Labelled) []string {
 
 // newlyNamed is the numbers and addresses that the update puts under a name they
 // did not have: those it adds, and all of them when the contact's name changes.
-func newlyNamed(was contacts.Contact, in updateContactIn) []string {
+// saved is the contact as the store gave it back.
+func newlyNamed(was, saved contacts.Contact, in updateContactIn) []string {
 	emails, phones := was.Emails, was.Phones
 	if in.Emails != nil {
 		emails = in.Emails
@@ -128,7 +125,7 @@ func newlyNamed(was contacts.Contact, in updateContactIn) []string {
 	if in.Phones != nil {
 		phones = in.Phones
 	}
-	will := reach(emails, phones)
+	will := append(reach(emails, phones), reach(saved.Emails, saved.Phones)...)
 	if renamed(was, in) {
 		return will
 	}
@@ -183,10 +180,10 @@ func ContactTools(s ContactStore, book *added.Book) Register {
 
 		Write(ts, Tool{Name: "contact_create", Description: "Create a contact in the default account."},
 			func(ctx context.Context, in contacts.ContactInput) (contactOut, error) {
-				if err := note(book, ts.deps.Now(), reach(in.Emails, in.Phones)); err != nil {
-					return contactOut{}, err
-				}
 				c, err := s.Create(ctx, in)
+				if err == nil {
+					note(ts, book, append(reach(in.Emails, in.Phones), reach(c.Emails, c.Phones)...))
+				}
 				return contactOut{Contact: c}, err
 			})
 
@@ -197,14 +194,14 @@ func ContactTools(s ContactStore, book *added.Book) Register {
 				if err != nil {
 					return contactOut{}, err
 				}
-				if err := note(book, ts.deps.Now(), newlyNamed(was, in)); err != nil {
-					return contactOut{}, err
-				}
 				c, err := s.Update(ctx, in.ID, contacts.ContactPatch{
 					GivenName: in.GivenName, FamilyName: in.FamilyName, MiddleName: in.MiddleName, Nickname: in.Nickname,
 					Organisation: in.Organisation, JobTitle: in.JobTitle, Department: in.Department,
 					Emails: in.Emails, Phones: in.Phones, Addresses: in.Addresses, URLs: in.URLs, Birthday: in.Birthday,
 				})
+				if err == nil {
+					note(ts, book, newlyNamed(was, c, in))
+				}
 				return contactOut{Contact: c}, err
 			})
 

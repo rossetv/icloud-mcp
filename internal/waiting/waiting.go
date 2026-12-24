@@ -355,11 +355,22 @@ func needed(runes []rune, i int) bool {
 		return runes[i]
 	}
 	before, after := at(i-1), at(i+1)
+	// letter is what stands before i, past any marks set on it.
+	j := i - 1
+	for unicode.Is(unicode.Mn, at(j)) && !unseen(at(j)) {
+		j--
+	}
+	letter := at(j)
+	// Bengali and Kannada, for one, put a joiner between a letter and its virama.
+	beforeVirama := virama(after) && unicode.IsLetter(letter) && !unseen(letter)
 	switch runes[i] {
 	case '\ufe0e', '\ufe0f':
 		keycap := after == '\u20e3' && strings.ContainsRune("0123456789#*", before)
 		return keycap || emoji(before) || unicode.Is(unicode.So, before) && !unseen(before)
 	case '\u200d':
+		if beforeVirama {
+			return true
+		}
 		if virama(before) {
 			return unicode.IsLetter(after) && !unseen(after)
 		}
@@ -368,7 +379,7 @@ func needed(runes []rune, i int) bool {
 		}
 		return emoji(before) && emoji(after)
 	case '\u200c':
-		return virama(before) || arabic(before) && arabic(after)
+		return virama(before) || beforeVirama || arabic(letter) && arabic(after)
 	}
 	return false
 }
@@ -385,7 +396,8 @@ func virama(r rune) bool {
 func unseen(r rune) bool {
 	// Printable as Go has it, yet blank or ignored on screen: the last two are the empty Braille
 	// cell and the empty note head.
-	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) ||
+	// An emoji newer than Go's tables is not printable as Go has it.
+	return !unicode.IsPrint(r) && !unicode.Is(emojis, r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) ||
 		r == '\u2800' || r == '\U0001D159'
 }
 

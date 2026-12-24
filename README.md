@@ -10,7 +10,8 @@ yourself, on a Mac that stays on, behind your own sign-in.
 ![For each app, what Claude looks at, what it adds or moves, and what it asks you about first. A handed-over file is sent only after iCloud MCP itself has asked and you said yes.](docs/images/apps.svg)
 
 Claude is told to ask before anything in the last column. To enforce it, require approval for those tools in the
-connector's settings in Claude. [What can be undone, and every tool](docs/tools.md).
+connector's settings in Claude; the two that send a handed-over file ask you themselves.
+[What can be undone, and every tool](docs/tools.md).
 
 If your other apps take or hand out one-time file links, a file can also go between them without passing through Claude,
 and a file they hand over can go by email or iMessage after a question in the chat: [files between

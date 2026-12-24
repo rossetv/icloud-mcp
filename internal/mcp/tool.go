@@ -137,12 +137,8 @@ func add[In, Out any](ts *Toolset, t Tool, k kind, h func(*sdk.CallToolRequest) 
 		return
 	}
 	ts.names[t.Name] = true
-	var meta sdk.Meta
-	switch k {
-	case kindDestructive:
+	if k == kindDestructive {
 		t.Description += confirmFirst
-	case kindAsking:
-		meta = sdk.Meta{"anthropic/requiresUserInteraction": true}
 	}
 	ts.adds = append(ts.adds, func(srv *sdk.Server) {
 		defer func() {
@@ -151,7 +147,7 @@ func add[In, Out any](ts *Toolset, t Tool, k kind, h func(*sdk.CallToolRequest) 
 				ts.errs = append(ts.errs, fmt.Errorf("mcp: tool %s: %v", t.Name, v))
 			}
 		}()
-		sdk.AddTool(srv, &sdk.Tool{Meta: meta, Name: t.Name, Description: t.Description, Annotations: annotations(k, t.OpenWorld)},
+		sdk.AddTool(srv, &sdk.Tool{Name: t.Name, Description: t.Description, Annotations: annotations(k, t.OpenWorld)},
 			func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 				return call(ts, ctx, t.Name, k, h(req), in)
 			})

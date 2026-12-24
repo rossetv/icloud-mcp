@@ -368,6 +368,7 @@ var driveErrors = []plainError{
 	{drive.ErrCross, "moving between Desktop, Documents and the rest of iCloud Drive isn't supported"},
 	{drive.ErrDownload, "still downloading from iCloud; try again shortly"},
 	{drive.ErrNotFile, "not a regular file"},
+	{drive.ErrNotFetched, "that is only in iCloud and could not be fetched now; try again in a minute, or the owner can open it once on the Mac"},
 	{drive.ErrChanged, "the path changed while in use; try again"},
 	{drive.ErrBadCursor, "invalid cursor; list again from the start"},
 	{drive.ErrNoExclusive, "this disk can't save a file without the risk of overwriting another, so nothing was changed"},

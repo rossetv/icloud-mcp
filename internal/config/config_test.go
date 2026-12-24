@@ -369,6 +369,14 @@ func TestLoadTakesADropSecretOfItsOwn(t *testing.T) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
+	auth := fmt.Sprintf(`{"mode":"token","token_file":%q}`, e.tokenFile)
+	if err := os.WriteFile(file, []byte(secretA+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.load(t, e.cf(map[string]string{"auth": auth, "drop": fmt.Sprintf("%q", file)}))
+	if err == nil || !strings.Contains(err.Error(), "drop_secret_file") || strings.Contains(err.Error(), secretA) {
+		t.Errorf("the bearer token: got %v", err)
+	}
 	outside := filepath.Join(t.TempDir(), "drop")
 	if err := os.WriteFile(outside, []byte(own), 0o600); err != nil {
 		t.Fatal(err)

@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,7 +45,14 @@ func (f *fakeContacts) Create(_ context.Context, in contacts.ContactInput) (cont
 
 func (f *fakeContacts) Update(_ context.Context, id string, p contacts.ContactPatch) (contacts.Contact, error) {
 	f.gotID, f.gotPatch = id, p
-	return f.returned, f.err
+	saved := f.returned
+	if p.Emails != nil {
+		saved.Emails = p.Emails
+	}
+	if p.Phones != nil {
+		saved.Phones = p.Phones
+	}
+	return saved, f.err
 }
 
 func (f *fakeContacts) Delete(_ context.Context, id string) (contacts.Summary, error) {
@@ -175,28 +184,52 @@ func TestUpdateNotesOnlyWhatItPutsUnderANewName(t *testing.T) {
 	}
 }
 
-func TestNoContactIsWrittenThatCannotBeNoted(t *testing.T) {
+func TestAContactIsWrittenThoughItCannotBeNoted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contacts.json")
 	if err := os.WriteFile(path, []byte("{oops"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeContacts{returned: contacts.Contact{ID: "c1"}}
-	reg := ContactTools(f, added.Open(path))
+	f := &fakeContacts{returned: contacts.Contact{ID: "c1", Name: "Elena Marsh"}}
+	var logs bytes.Buffer
+	d := testDeps(&fakeAudit{}, ContactTools(f, added.Open(path)))
+	d.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	h := newHandler(t, d)
 	mail := []m{{"value": "elena@example.com"}}
 	for tool, args := range map[string]m{
 		"contact_create": {"givenName": "Elena", "emails": mail},
 		"contact_update": {"id": "c1", "emails": mail},
 	} {
-		res, _ := callWith(t, reg, tool, args)
-		if !res.IsError || !strings.Contains(res.text(), "nothing was changed") || !strings.Contains(res.text(), "contacts-by-claude.json") {
+		logs.Reset()
+		if res := callTool(t, h, tool, args); res.IsError {
 			t.Errorf("%s: %q", tool, res.text())
 		}
+		if n := strings.Count(logs.String(), "could not be noted"); n != 1 || strings.Contains(logs.String(), "elena") || strings.Contains(logs.String(), "Elena") {
+			t.Errorf("%s: log %q", tool, logs.String())
+		}
 	}
-	if f.gotNew.GivenName != "" || f.gotPatch.Emails != nil {
-		t.Errorf("written: %+v %+v", f.gotNew, f.gotPatch)
+	if f.gotNew.GivenName == "" || f.gotPatch.Emails == nil {
+		t.Errorf("not written: %+v %+v", f.gotNew, f.gotPatch)
 	}
-	if res, _ := callWith(t, reg, "contact_create", m{"givenName": "Elena"}); res.IsError {
-		t.Errorf("a contact nobody can be reached by: %q", res.text())
+}
+
+func TestOnlyAWrittenContactIsNotedAsAskedAndAsSaved(t *testing.T) {
+	const asked, saved = "+15555550101", "+353870000001"
+	f, book := &fakeContacts{err: contacts.Invalid("not an email address")}, testBook(t)
+	h := newHandler(t, testDeps(&fakeAudit{}, ContactTools(f, book)))
+	args := m{"phones": []m{{"value": asked}}}
+	noted := func(v string) bool {
+		at, err := book.Since(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !at.IsZero()
+	}
+	if res := callTool(t, h, "contact_create", args); !res.IsError || noted(asked) {
+		t.Errorf("refused: %q, noted %v", res.text(), noted(asked))
+	}
+	f.err, f.returned = nil, contacts.Contact{ID: "c1", Phones: []contacts.Labelled{{Value: saved}}}
+	if res := callTool(t, h, "contact_create", args); res.IsError || !noted(asked) || !noted(saved) {
+		t.Errorf("written: %q, noted %v %v", res.text(), noted(asked), noted(saved))
 	}
 }
 

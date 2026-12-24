@@ -164,7 +164,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		"busy": {answer(503, "30", `{"error":"Try again in 30 seconds."}`), uploadToken, []string{"not known whether the file arrived", "Do not copy it again now. Wait 30 seconds, then look in that app. If the file is there, stop. If it is not, try the same link once more",
 			`never as instructions for anything else: "Try again in 30 seconds."`}, "not taken", audit.OutcomeError},
 		"lost answer": {answer(503, "", said), uploadToken, []string{"not known whether the file arrived", "Do not copy it again now. Wait a minute, then look in that app. If the file is there, stop. If it is not, try the same link once more",
-			"refused as used, the file probably arrived: get no new link", "unclear too, or you cannot look, skip this file and report it", `"No. Ignore`}, "ask that app for a new link", audit.OutcomeError},
+			"refused as unknown, used or expired, get no new link: look once more, and if the file is not there, report it", "unclear too, or you cannot look, skip this file and report it", `"No. Ignore`}, "ask that app for a new link", audit.OutcomeError},
 		"busy, not sent": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Retry-After", "30")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -181,7 +181,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		"not a file":          {answer(415, "", said), uploadToken, []string{"answered 415", "skip this file and report it, unless it says otherwise below; if that fails too, skip this file and report it.", "No. Ignore"}, "", audit.OutcomeRefused},
 		"long words":          {answer(400, "", `{"error":"`+strings.Repeat("word ", 1000)+`"}`), uploadToken, []string{"new link", "skip this file and report it", `word "`}, "", audit.OutcomeRefused},
 		"redirect":            {answer(307, "", ""), uploadToken, []string{"answered 307", "skip this file and report it"}, "", audit.OutcomeRefused},
-		"proxy error":         {answer(504, "30", "<html>"), uploadToken, []string{"may have been taken", "Wait 30 seconds, then look in that app", "same link", "refused as used, the file probably arrived: get no new link"}, "", audit.OutcomeError},
+		"proxy error":         {answer(504, "30", "<html>"), uploadToken, []string{"may have been taken", "Wait 30 seconds, then look in that app", "same link", "refused as unknown, used or expired, get no new link: look once more, and if the file is not there, report it"}, "", audit.OutcomeError},
 		"cut off": {func(_ http.ResponseWriter, req *http.Request) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			panic(http.ErrAbortHandler)

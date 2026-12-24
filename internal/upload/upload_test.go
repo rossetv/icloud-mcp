@@ -117,7 +117,7 @@ func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
 					w.WriteHeader(http.StatusCreated)
 					_, _ = io.WriteString(w, "{\"id\": 7,\n \"name\": \"receipt\"}")
 				})
-				taken, err := c.Post(context.Background(), prefix+token, file)
+				taken, err := c.PostFile(context.Background(), prefix+token, file, About{})
 				if want := (Taken{http.StatusCreated, `{"id":7,"name":"receipt"}`}); err != nil || taken != want {
 					t.Errorf("got %+v, %v", taken, err)
 				}
@@ -173,7 +173,7 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 			{202, `{"id":7}`, "", nil, &Unknown{}},
 		} {
 			status, body, wait = tc.status, tc.body, tc.wait
-			taken, err := c.Post(context.Background(), prefix+token, []byte("file"))
+			taken, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{})
 			noToken(t, err)
 			var refused *Refused
 			var unknown *Unknown
@@ -257,7 +257,7 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 			"https://archive.example.com/drop#" + token,
 			"https://archive.example.com/in/" + token,
 		} {
-			if _, err := c.Post(context.Background(), link, []byte("file")); !errors.Is(err, ErrLink) {
+			if _, err := c.PostFile(context.Background(), link, []byte("file"), About{}); !errors.Is(err, ErrLink) {
 				t.Errorf("%q: got %v", link, err)
 			}
 		}
@@ -265,11 +265,11 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 			t.Errorf("%d requests went out", n)
 		}
 		for _, ok := range []string{token, token[:20], strings.Repeat("-", 128)} {
-			if _, err := c.Post(context.Background(), prefix+ok, []byte("file")); err != nil {
+			if _, err := c.PostFile(context.Background(), prefix+ok, []byte("file"), About{}); err != nil {
 				t.Errorf("the token %q: %v", ok, err)
 			}
 		}
-		if _, err := New(nil, nil).Post(context.Background(), prefix+token, nil); !errors.Is(err, ErrLink) {
+		if _, err := New(nil, nil).PostFile(context.Background(), prefix+token, nil, About{}); !errors.Is(err, ErrLink) {
 			t.Errorf("with nothing listed: %v", err)
 		}
 	})
@@ -289,7 +289,7 @@ func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
 					w.WriteHeader(http.StatusGone)
 					_, _ = io.WriteString(w, `{"error":"expired"}`)
 				})
-				_, err := c.Post(context.Background(), prefix+token, bytes.Repeat([]byte("a"), 16<<20))
+				_, err := c.PostFile(context.Background(), prefix+token, bytes.Repeat([]byte("a"), 16<<20), About{})
 				var r *Refused
 				if !errors.As(err, &r) || r.Reason != "expired" {
 					t.Errorf("got %v", err)
@@ -303,7 +303,7 @@ func TestAProxyFromTheEnvironmentIsNotUsed(t *testing.T) {
 	_, prefix := app(t, false, false, func(http.ResponseWriter, *http.Request) {})
 	// Go never uses a proxy for 127.0.0.1, but does for this other name of the same Mac.
 	prefix = strings.Replace(prefix, "127.0.0.1", "0.0.0.0", 1)
-	_, _ = NewWith([]string{prefix}, nil, x509.NewCertPool()).Post(context.Background(), prefix+token, []byte("file"))
+	_, _ = NewWith([]string{prefix}, nil, x509.NewCertPool()).PostFile(context.Background(), prefix+token, []byte("file"), About{})
 	if proxied.Load() {
 		t.Error("the proxy was asked")
 	}
@@ -315,7 +315,7 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			panic(http.ErrAbortHandler)
 		})
-		_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		_, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{})
 		if u := new(Unknown); !errors.As(err, &u) {
 			t.Errorf("got %v", err)
 		}
@@ -381,14 +381,14 @@ func h2App(t *testing.T, afterFile bool) (c *Client, prefix string, files *atomi
 
 func TestAnUploadTurnedAwayBeforeTheFileWentOutIsSentAgain(t *testing.T) {
 	c, prefix, files := h2App(t, false)
-	if _, err := c.Post(context.Background(), prefix+token, []byte("file")); err != nil || files.Load() != 1 {
+	if _, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{}); err != nil || files.Load() != 1 {
 		t.Errorf("got %v, and the app %d files", err, files.Load())
 	}
 }
 
 func TestAFileThatWentOutIsNeverSentAgainByItself(t *testing.T) {
 	c, prefix, files := h2App(t, true)
-	_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+	_, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{})
 	if u := new(Unknown); !errors.As(err, &u) || files.Load() != 1 {
 		t.Errorf("got %v, and the app %d files", err, files.Load())
 	}
@@ -406,7 +406,7 @@ func TestAnAnswerThatNetHTTPCannotReadDoesNotShowTheToken(t *testing.T) {
 			_, _ = io.WriteString(conn, "HTTP/1.1 "+token+"\r\n\r\n")
 			_ = conn.Close()
 		})
-		_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		_, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{})
 		if err == nil {
 			t.Error("taken")
 		}
@@ -418,11 +418,11 @@ func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
 	eachRoute(t, func(t *testing.T, local bool) {
 		// The app hangs up when it has seen the headers, before it asks for the file.
 		c, prefix := app(t, local, false, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
-		if _, err := c.Post(context.Background(), prefix+token, []byte("file")); !errors.Is(err, ErrNotSent) {
+		if _, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{}); !errors.Is(err, ErrNotSent) {
 			t.Errorf("no byte went out: got %v", err)
 		}
 		// The headers are all there is of an empty file.
-		_, err := c.Post(context.Background(), prefix+token, nil)
+		_, err := c.PostFile(context.Background(), prefix+token, nil, About{})
 		if u := new(Unknown); !errors.As(err, &u) {
 			t.Errorf("an empty file: got %v", err)
 		}
@@ -437,7 +437,7 @@ func TestAnAnswerBeforeTheFileWentOutIsNeverTaken(t *testing.T) {
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, body)
 			})
-			if _, err := c.Post(context.Background(), prefix+token, []byte("file")); !errors.Is(err, ErrNotSent) {
+			if _, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{}); !errors.Is(err, ErrNotSent) {
 				t.Errorf("%d %s: got %v", status, body, err)
 			}
 		}
@@ -457,7 +457,7 @@ func TestAFileForThisMacNeverGoesToTheInternetInstead(t *testing.T) {
 	gone := httptest.NewServer(nil)
 	gone.Close()
 	prefix := public.URL + "/drop#"
-	_, err := NewWith([]string{prefix}, map[string]string{prefix: gone.URL + "/drop"}, roots).Post(context.Background(), prefix+token, []byte("file"))
+	_, err := NewWith([]string{prefix}, map[string]string{prefix: gone.URL + "/drop"}, roots).PostFile(context.Background(), prefix+token, []byte("file"), About{})
 	if !errors.Is(err, ErrNotSent) || asked.Load() {
 		t.Errorf("got %v, and the public address was asked: %v", err, asked.Load())
 	}
@@ -475,7 +475,7 @@ func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {
 			cancel()
 			<-r.Context().Done()
 		})
-		_, err := c.Post(ctx, prefix+token, []byte("file"))
+		_, err := c.PostFile(ctx, prefix+token, []byte("file"), About{})
 		if u := new(Unknown); !errors.As(err, &u) {
 			t.Fatalf("got %v", err)
 		}
@@ -490,7 +490,7 @@ func TestNothingIsSentToAnAppThatIsAwayOrCannotProveItsName(t *testing.T) {
 	gone := httptest.NewTLSServer(nil)
 	gone.Close()
 	for name, p := range map[string]string{"unknown certificate": prefix, "nobody there": gone.URL + "/drop#"} {
-		_, err := NewWith([]string{p}, nil, x509.NewCertPool()).Post(context.Background(), p+token, []byte("file"))
+		_, err := NewWith([]string{p}, nil, x509.NewCertPool()).PostFile(context.Background(), p+token, []byte("file"), About{})
 		if !errors.Is(err, ErrNotSent) {
 			t.Errorf("%s: got %v", name, err)
 		}
@@ -542,7 +542,7 @@ func TestTheDropSecretGoesOnlyToAnAddressOnThisMac(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":"not `+dropSecret+`"}`)
 		})
 		c.WithDropSecret(config.NewSecret(dropSecret))
-		_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		_, err := c.PostFile(context.Background(), prefix+token, []byte("file"), About{})
 		var want []string
 		if local {
 			want = []string{dropSecret}

@@ -166,6 +166,9 @@ func load(path string, fc fileCheck) (Config, error) {
 		if s.IsSet() && s == cfg.GatewaySecret {
 			errs = append(errs, errors.New("drop_secret_file: must not hold the same secret as gateway_secret_file"))
 		}
+		if s.IsSet() && s == cfg.Auth.Token {
+			errs = append(errs, errors.New("drop_secret_file: must not hold the same secret as auth.token_file"))
+		}
 		cfg.DropSecret = s
 	}
 	if err := errors.Join(errs...); err != nil {

@@ -25,11 +25,14 @@ The copy tools are there once you list an app in [`upload_links`](connect.md#upl
 
 ## What to always allow
 
-In the connector's settings in Claude you may let the "Looks" and "Adds or moves" tools always run, the copy tools and
-`create_handed_file_link` among them: none of them sends anything to anybody, though people you share a calendar or
-folder with see what is added there. Keep every "Asks you first" tool on needs approval. That includes
-`mail_send_handed_files` and `messages_send_handed_file`: they ask their own question, but the answer comes from the
-Claude app, and this server cannot tell who gave it.
+In Claude, open Customize > Connectors > the connector > Tool permissions. You may let the "Looks" and "Adds or moves"
+tools always run, the copy tools and `create_handed_file_link` among them: none of them sends anything to anybody,
+though people you share a calendar or folder with see what is added there.
+
+`mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
+which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
+Claude app, which this server has to trust. Keep every other "Asks you first" tool on needs approval: it has no
+question of its own.
 
 If several people use an app you copy to, know that the link says whose account takes the file: a message that steers
 Claude could have it filed in another person's. Keep the copy tools on needs approval if that matters.
@@ -46,15 +49,18 @@ To send a person a file that another app holds, or one from mail, iCloud Drive o
 3. `mail_send_handed_files` (up to 10 files) or `messages_send_handed_file` (one) asks you in the chat, and sends only
    on your yes.
 
+For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
+sends the file.
+
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
-recipient's number or address, with a name only from your contacts; for a group, how many are in it and how many of them
-are not in your contacts, and for one with no name, the first three numbers or addresses and how many more; the
+recipient's number or address, with a name only from your contacts, and none where several contacts have it; for a
+group, how many are in it and how many of them are not in your contacts or in several, and for one with no name, the first three numbers or addresses and how many more; the
 way it goes; the message; and for email the sender and subject.
 
 A number or address Claude added to your contacts, or one of a contact it renamed, comes with "added to your contacts
 by Claude" and the date, and in a group that person counts as not in your contacts. So check the number or address, not
-the name. If the app cannot keep its note of these, it refuses to add a number or address, or to rename a contact that
-has one, and says so.
+the name. If the app cannot keep its note of these, the contact is changed all the same and the app's log says so: that
+number or address then comes without "added to your contacts by Claude".
 
 A yes counts once, for exactly what was shown, within 5 minutes and no later than 2 minutes before the file's time is
 up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
@@ -120,7 +126,7 @@ changed, or ones with attachments, checklists, tables or drawings. Notes answers
 may stop before the oldest; it then says so, and Claude can go on from there. A locked note is found by its name only.
 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
-three. It saves files up to 10 MB. A search looks at names, not inside files, and says which folders it could not open or
+three. It saves files up to 10 MB. Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
 
 **Messages**: `messages_send_file` sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice

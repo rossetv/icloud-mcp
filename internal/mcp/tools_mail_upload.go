@@ -70,7 +70,8 @@ func uploadUnknown(u *upload.Unknown) Problem {
 		wait = fmt.Sprintf("%d seconds", u.Wait)
 	}
 	then := "Wait " + wait + ", then look in that app. If the file is there, stop. If it is not, try the same link once more; " +
-		"if that link is refused as used, the file probably arrived: get no new link. If that is unclear too, or you cannot look, skip this file and report it"
+		"if that link is refused as unknown, used or expired, get no new link: look once more, and if the file is not there, report it. " +
+		"If that try is unclear too, or you cannot look, skip this file and report it"
 	if u.Wait > maxWait {
 		then = fmt.Sprintf("Look in that app whether the file is there: if it is, do not send it again; if you cannot tell, do not send it again and report it; "+
 			"if it is not, skip this file and report it, since that app asks to wait %d seconds", u.Wait)

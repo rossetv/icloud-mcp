@@ -885,6 +885,19 @@ func TestCloudReadsWaitForADownloadSlotOnlyAsLongAsTheCall(t *testing.T) {
 	}
 }
 
+func TestWhatMacOSDidNotFetchIsSaidToBeOnlyInICloud(t *testing.T) {
+	refused := &fs.PathError{Op: "openat", Path: "x", Err: syscall.EDEADLK}
+	offline := &fs.PathError{Op: "read", Path: "x", Err: syscall.ETIMEDOUT}
+	for name, err := range map[string]error{"refused": mapErr(refused), "offline": fetchErr(offline)} {
+		if !errors.Is(err, ErrNotFetched) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := fetchErr(ErrTooBig); !errors.Is(err, ErrTooBig) || errors.Is(err, ErrNotFetched) {
+		t.Errorf("too big: %v", err)
+	}
+}
+
 func TestPathThroughAFileIsNotAFolder(t *testing.T) {
 	e := newEnv(t, true)
 	if err := os.WriteFile(filepath.Join(e.base, "a.txt"), []byte("x"), 0o644); err != nil {
