@@ -10,6 +10,7 @@ import (
 	"fmt"
 	netmail "net/mail"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,6 +277,21 @@ func seen(what, s string) error {
 	return nil
 }
 
+var (
+	lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+	blankLines = regexp.MustCompile(`\n{3,}`)
+)
+
+// asSent is text as it is asked about, bound and sent. The question shows any run
+// of white space as one space, so no longer run may go along.
+func asSent(s string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	for i, l := range lines {
+		lines[i] = strings.Join(strings.Fields(l), " ")
+	}
+	return strings.TrimSpace(blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
+}
+
 // claim takes the files for one send. The caller must Finish each.
 func (h *handedTools) claim(files []handedFile) ([]waiting.File, error) {
 	ids := make([]string, len(files))
@@ -406,7 +422,8 @@ func (h *handedTools) askMail(ctx context.Context, in handedMailIn) (Question[ha
 			return q, err
 		}
 	}
-	if strings.ContainsAny(in.Subject, "\r\n") {
+	in.Subject, in.Body = asSent(in.Subject), asSent(in.Body)
+	if strings.Contains(in.Subject, "\n") {
 		return q, Problem("nothing was sent: the subject must be one line")
 	}
 	if err := errors.Join(seen("subject", in.Subject), seen("message", in.Body)); err != nil {
@@ -484,7 +501,7 @@ func length(lists ...[]string) (n int) {
 }
 
 func messageWords(text string) string {
-	if strings.TrimSpace(text) == "" {
+	if text == "" {
 		return " No message."
 	}
 	return " Message: " + shown(text)
@@ -602,6 +619,7 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 
 func (h *handedTools) askMessage(ctx context.Context, in handedMessageIn) (Question[handedMessageOut], error) {
 	var q Question[handedMessageOut]
+	in.Text = asSent(in.Text)
 	if err := seen("message", in.Text); err != nil {
 		return q, err
 	}
@@ -647,7 +665,7 @@ func (h *handedTools) sendMessage(ctx context.Context, files []handedFile, to me
 	}
 	out.Bytes = int(f.Size)
 	var note string
-	if strings.TrimSpace(text) != "" {
+	if text != "" {
 		t, err := h.messages.SendText(ctx, to, text)
 		switch {
 		case err == nil:

@@ -319,6 +319,33 @@ func TestHandedQuestionShowsEmojiAsTheyAreSent(t *testing.T) {
 	has(t, words, "Message: ‘"+strings.ReplaceAll(text, "\n", " ")+"’")
 }
 
+func TestHandedSendsNoSpaceTheQuestionWouldFoldAway(t *testing.T) {
+	r := newHandedRig(t)
+	padded := " \tSee\u3000\t  this " + strings.Repeat("\n \t", 60) + "\r\nand\u2028that" + strings.Repeat("\t", 80) + "\n"
+	const plainly = "See this\n\nand\nthat"
+
+	args := m{"file_id": r.hand(t, "a.pdf", pdf, longAgo), "to": "+15555550123", "text": padded}
+	words, state := r.ask(t, handedMessagesTool, args)
+	has(t, words, "Message: ‘See this and that’")
+	if res := r.call(t, handedMessagesTool, args, state, "accept"); res.IsError {
+		t.Fatal(res.text())
+	}
+	if want := "text " + plainly + " to +15555550123"; !slices.Contains(r.sender.sent, want) {
+		t.Errorf("sent %q", r.sender.sent)
+	}
+
+	args = m{"file_ids": []string{r.hand(t, "a.pdf", pdf, longAgo)}, "to": []string{"elena@example.com"},
+		"subject": " The \t\t warranty\n", "body": padded}
+	words, state = r.ask(t, handedMailTool, args)
+	has(t, words, "Subject: ‘The warranty’.", "Message: ‘See this and that’")
+	if res := r.call(t, handedMailTool, args, state, "accept"); res.IsError {
+		t.Fatal(res.text())
+	}
+	if d := r.mail.draft; d.Subject != "The warranty" || d.Body != plainly {
+		t.Errorf("draft %q %q", d.Subject, d.Body)
+	}
+}
+
 func TestHandedQuestionNamesWhoAConversationReaches(t *testing.T) {
 	r := newHandedRig(t)
 	r.names["+15555550123"] = "Elena Marsh"

@@ -55,7 +55,8 @@ show the question, or a run with nobody there, gets a refusal and nothing is sen
 A link and its file last 15 minutes together, and a restart of the app deletes what waits. A file is up to 30 MiB; at
 most 20 links and files, 200 MiB in all, are open at once. Email takes plain ASCII addresses. A message or subject with
 invisible characters is refused, as is a question over 4,000 characters; in a file's name they become `_` when the file
-arrives. An emoji's own joiners stay.
+arrives. An emoji's own joiners stay. A message and subject are trimmed, spare spaces and more than one blank line taken
+out, before the app asks; what it asks about is what goes.
 
 A HEIC photo copied to an app listed in [`upload_jpeg`](connect.md#upload-links) arrives as a JPEG, upright and without
 its place or other metadata. Otherwise it goes as it is.
