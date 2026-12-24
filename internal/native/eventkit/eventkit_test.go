@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -284,36 +285,44 @@ func TestParseSpan(t *testing.T) {
 	}
 }
 
-const remindersReply = `{"result":{"reminders":[
- {"id":"1","title":"Pay rent","listTitle":"Home","due":"2026-03-10T09:00:00Z","priority":1},
- {"id":"2","title":"Buy milk","notes":"Rent a van too","completed":true,"completionDate":"2026-03-01T08:00:00Z"},
- {"id":"3","title":"Call mum","due":"2026-03-05","dueAllDay":true}]}}`
+func TestRemindersAreDecodedAndGoOnFromTheirCursor(t *testing.T) {
+	f, s := newFake(map[string]string{"reminders": `{"result":{"next":{"at":9223372036854775807,"id":"2"},"items":[
+ {"id":"3","title":"Call mum","due":"2026-03-05"},
+ {"id":"2","title":"Buy milk","completed":true,"completionDate":"2026-03-01T08:00:00Z"}]}}`})
+	rs, next, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, "")
+	if err != nil || len(rs) != 2 || !rs[0].Due.AllDay() || rs[1].CompletionDate == nil || next == "" {
+		t.Fatalf("%+v %q %v", rs, next, err)
+	}
+	f.replies["reminders"] = `{"result":{"items":[]}}`
+	if _, last, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, next); err != nil || last != "" {
+		t.Errorf("last page: %q %v", last, err)
+	}
+	if after, _ := f.args["reminders"]["after"].(map[string]any); after["at"] != float64(math.MaxInt64) || after["id"] != "2" {
+		t.Errorf("went on after %v", f.args["reminders"]["after"])
+	}
+	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, "?"); !errors.Is(err, paging.ErrCursor) {
+		t.Errorf("bad cursor: %v", err)
+	}
+}
 
-func TestRemindersFilterSortAndLimit(t *testing.T) {
-	_, s := newFake(map[string]string{"reminders": remindersReply})
-	ctx := context.Background()
-	all, _, err := s.FindReminders(ctx, nil, "", nil, nil, nil, 0)
-	if err != nil || len(all) != 3 || all[0].ID != "3" || all[1].ID != "1" || all[2].ID != "2" {
-		t.Fatalf("order = %+v, %v", all, err)
+func TestReminderPagesHoldEachMatchOnceInOrder(t *testing.T) {
+	reminders := []map[string]any{{"title": "undated rent"}, {"title": "undated", "notes": "the RENT"}, {"title": "later rent", "due": "2026-03-10T09:00:00Z"}, {"title": "milk", "due": "2026-03-01"}}
+	for range 4 { // at one time, so that only the id tells them apart
+		reminders = append(reminders, map[string]any{"title": "rent", "due": "2026-03-05"})
 	}
-	if !all[0].Due.AllDay() || all[2].CompletionDate == nil {
-		t.Errorf("decode = %+v", all)
+	pages := func(args map[string]any) []string {
+		args["reminders"] = reminders
+		return slices.Concat(draftPages(t, args)...)
 	}
-	rent, _, _ := s.FindReminders(ctx, nil, "RENT", nil, nil, nil, 0)
-	if len(rent) != 2 {
-		t.Errorf("text matched %d, want title and notes", len(rent))
+	for limit := 1; limit < 9; limit++ {
+		got := pages(map[string]any{"text": "rent", "limit": limit})
+		slices.Sort(got[min(5, len(got)):]) // two undated ones have no order but their ids
+		if want := []string{"rent", "rent", "rent", "rent", "later rent", "undated", "undated rent"}; !slices.Equal(got, want) {
+			t.Errorf("limit %d: %q", limit, got)
+		}
 	}
-	done, _, _ := s.FindReminders(ctx, nil, "", ptr(false), nil, nil, 0)
-	if len(done) != 2 {
-		t.Errorf("incomplete = %d", len(done))
-	}
-	from := day(3, 6, 0)
-	dated, _, _ := s.FindReminders(ctx, nil, "", nil, &from, nil, 0)
-	if len(dated) != 1 || dated[0].ID != "1" {
-		t.Errorf("due from drops undated and earlier ones: %+v", dated)
-	}
-	if one, _, _ := s.FindReminders(ctx, nil, "", nil, nil, nil, 1); len(one) != 1 {
-		t.Errorf("limit gave %d", len(one))
+	if got := pages(map[string]any{"limit": 9, "dueFrom": "2026-03-06T00:00:00Z"}); !slices.Equal(got, []string{"later rent"}) {
+		t.Errorf("due from drops undated and earlier ones: %q", got)
 	}
 }
 
@@ -362,7 +371,7 @@ func TestCancelledContextStopsWaiting(t *testing.T) {
 	defer close(block)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := s.FindReminders(ctx, nil, "", nil, nil, nil, 0); !errors.Is(err, context.Canceled) {
+	if _, _, err := s.FindReminders(ctx, nil, "", nil, nil, nil, 0, ""); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -473,6 +482,7 @@ func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
 		"everyone given is already invited to this occurrence; for later ones, start from the next occurrence",
 		"someone else organises this event, so only they can invite people",
 		"an alarm comes earlier than the repeat allows", "the account of this list does not take a place",
+		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure",
 	} {
 		_, s := newFake(map[string]string{"updateEvent": `{"error":"` + reason + `"}`})
 		_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)
@@ -484,35 +494,20 @@ func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
 }
 
 func TestReminderFiltersGoToTheBridge(t *testing.T) {
-	f, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[]}}`})
+	f, s := newFake(map[string]string{"reminders": `{"result":{"items":[]}}`})
 	from, to := day(3, 1, 0), day(3, 9, 0)
-	if _, _, err := s.FindReminders(t.Context(), []string{"l"}, "", ptr(false), &from, &to, 0); err != nil {
+	if _, _, err := s.FindReminders(t.Context(), []string{"l"}, " rent ", ptr(false), &from, &to, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	a := f.args["reminders"]
-	if a["completed"] != false || a["dueFrom"] != "2026-03-01T00:00:00Z" || a["dueTo"] != "2026-03-09T00:00:00Z" {
+	if a["text"] != "rent" || a["completed"] != false || a["dueFrom"] != "2026-03-01T00:00:00Z" || a["dueTo"] != "2026-03-09T00:00:00Z" {
 		t.Errorf("args = %v", a)
 	}
-	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); err != nil {
+	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, has := f.args["reminders"]["completed"]; has {
 		t.Error("completed sent when not asked")
-	}
-}
-
-func TestRemindersTextGoesToTheBridgeAndACutShortListSaysSo(t *testing.T) {
-	f, s := newFake(map[string]string{"reminders": `{"result":{"reminders":[{"id":"1","title":"Pay rent"}],"truncated":true}}`})
-	rs, incomplete, err := s.FindReminders(t.Context(), nil, " rent ", nil, nil, nil, 0)
-	if err != nil || len(rs) != 1 || !incomplete {
-		t.Fatalf("got %v, incomplete=%v, %v", rs, incomplete, err)
-	}
-	if f.args["reminders"]["text"] != "rent" {
-		t.Errorf("args = %v", f.args["reminders"])
-	}
-	f.replies["reminders"] = remindersReply
-	if _, incomplete, _ := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); incomplete {
-		t.Error("a whole list was called incomplete")
 	}
 }
 
@@ -658,17 +653,17 @@ func TestBadURLFromTheBridgeIsInvalid(t *testing.T) {
 }
 
 func TestOnlyAPageIsAskedOfTheBridge(t *testing.T) {
-	f, s := newFake(map[string]string{"events": `{"result":{"items":[]}}`, "reminders": `{"result":{"reminders":[]}}`})
+	f, s := newFake(map[string]string{"events": `{"result":{"items":[]}}`, "reminders": `{"result":{"items":[]}}`})
 	if _, _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, " dentist ", 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	if a := f.args["events"]; a["text"] != "dentist" || a["limit"] != float64(5) {
 		t.Errorf("events args = %v", a)
 	}
-	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0); err != nil {
+	if _, _, err := s.FindReminders(t.Context(), nil, "", nil, nil, nil, 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	if a := f.args["reminders"]; a["limit"] != float64(defaultLimit+1) {
+	if a := f.args["reminders"]; a["limit"] != float64(defaultLimit) {
 		t.Errorf("reminders args = %v", a)
 	}
 	if _, _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, "", 1000, ""); err != nil {

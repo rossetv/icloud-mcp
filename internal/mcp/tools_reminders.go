@@ -16,7 +16,7 @@ import (
 // *eventkit.Store is one.
 type ReminderStore interface {
 	ReminderLists(ctx context.Context) ([]eventkit.ReminderList, error)
-	FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int) (reminders []eventkit.Reminder, incomplete bool, err error)
+	FindReminders(ctx context.Context, listIDs []string, text string, completed *bool, dueFrom, dueTo *time.Time, limit int, cursor string) (reminders []eventkit.Reminder, next string, err error)
 	CreateReminder(ctx context.Context, in eventkit.ReminderInput) (eventkit.Reminder, error)
 	UpdateReminder(ctx context.Context, id string, p eventkit.ReminderPatch) (eventkit.Reminder, error)
 	CompleteReminder(ctx context.Context, id string, done bool, at *time.Time) (eventkit.Reminder, error)
@@ -37,11 +37,12 @@ type findRemindersIn struct {
 	DueFrom   string   `json:"dueFrom,omitempty" jsonschema:"only reminders due at or after this, RFC 3339 with a time zone"`
 	DueTo     string   `json:"dueTo,omitempty" jsonschema:"only reminders due at or before this, RFC 3339 with a time zone"`
 	Limit     int      `json:"limit,omitempty" jsonschema:"most reminders to return; default 50, at most 100"`
+	Cursor    string   `json:"cursor,omitempty" jsonschema:"next from the previous page, to get the reminders after it"`
 }
 
 type findRemindersOut struct {
 	Reminders []eventkit.Reminder `json:"reminders"`
-	More      bool                `json:"more" jsonschema:"true when more reminders matched than were returned"`
+	Next      string              `json:"next,omitempty" jsonschema:"set when more reminders matched: pass it back as cursor, with the same filters, to get them"`
 	Note      string              `json:"note,omitempty"`
 }
 
@@ -177,7 +178,7 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 			})
 
 		Read(ts, Tool{Name: "reminder_find", OpenWorld: true,
-			Description: "Find reminders by list, text, due date range and whether they are done, in order of due date (undated last). A due date bound leaves out undated reminders. Returns at most 100. Each comes with its repeat, alarms and place; one with a due time and no alarms does not ring." + inTheApp + reminderText},
+			Description: "Find reminders by list, text, due date range and whether they are done, in order of due date (undated last), a page at a time. A due date bound leaves out undated reminders, and finds a repeating one by its next time only, not by later ones. Each comes with its repeat, alarms and place; one with a due time and no alarms does not ring." + inTheApp + reminderText},
 			func(ctx context.Context, in findRemindersIn) (findRemindersOut, error) {
 				from, err := parseOptionalTime("dueFrom", in.DueFrom)
 				if err != nil {
@@ -188,19 +189,11 @@ func ReminderTools(s ReminderStore, find PlaceFinder) Register {
 					return findRemindersOut{}, err
 				}
 				limit := capLimit(in.Limit, defaultFindLimit, maxFindLimit)
-				rs, incomplete, err := s.FindReminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit+1)
+				rs, next, err := s.FindReminders(ctx, in.ListIDs, in.Text, in.Completed, from, to, limit, in.Cursor)
 				if err != nil {
 					return findRemindersOut{}, err
 				}
-				more := len(rs) > limit || incomplete
-				if len(rs) > limit {
-					rs = rs[:limit]
-				}
-				out := findRemindersOut{Reminders: nonNil(rs), More: more}
-				if incomplete {
-					out.Note = "the results may be incomplete; a narrower search (a list, a due range, done or open) would help"
-				}
-				return out, nil
+				return findRemindersOut{Reminders: nonNil(rs), Next: next, Note: searchNote(len(rs), in.Cursor, next, "", "")}, nil
 			})
 
 		Write(ts, Tool{Name: "reminder_create", Description: "Create a reminder. A due time rings by itself. Vitamins at 10:00 every day: due 2026-03-01T10:00:00 with no zone, recurrence {\"frequency\":\"daily\"}. Rent at 09:00 on the last working day, with an hour's warning: due the next such day, recurrence {\"frequency\":\"monthly\",\"weekdays\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"setPositions\":[-1]}, alarms [60,0]. When I get to X in town Y: place {\"address\":\"X, Y\"}, no due. When more than one list can take it, say which with listId: ask the owner if it is not clear." + inTheApp},
