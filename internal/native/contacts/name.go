@@ -1,0 +1,88 @@
+package contacts
+
+import (
+	"context"
+	"strings"
+)
+
+// NameFor returns the name the person's address book gives the holder of handle,
+// an exact phone number or email address. It is empty when no contact has it, and
+// when more than one does.
+func NameFor(ctx context.Context, handle string) (string, error) {
+	handle = strings.TrimSpace(handle)
+	var r struct {
+		Region string `json:"region"`
+		People []struct {
+			Name   string   `json:"name"`
+			Phones []string `json:"phones"`
+			Emails []string `json:"emails"`
+		} `json:"people"`
+	}
+	if err := call(ctx, "all", map[string]any{}, &r); err != nil {
+		return "", err
+	}
+	region := strings.ToUpper(r.Region)
+	isEmail := validEmail(handle)
+	number := international(handle, region)
+	if !isEmail && number == "" {
+		return "", nil
+	}
+	name, holders := "", 0
+	for _, p := range r.People {
+		values, same := p.Phones, func(v string) bool { return international(v, region) == number }
+		if isEmail {
+			values, same = p.Emails, func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), handle) }
+		}
+		for _, v := range values {
+			if same(v) {
+				name, holders = p.Name, holders+1
+				break
+			}
+		}
+	}
+	if holders != 1 {
+		return "", nil
+	}
+	return name, nil
+}
+
+// Calling codes of the regions whose national numbers are a 0 and then the number.
+var trunkZeroCodes = map[string]string{
+	"AT": "43", "AU": "61", "BE": "32", "CH": "41", "DE": "49", "FI": "358", "FR": "33",
+	"GB": "44", "IE": "353", "NL": "31", "NZ": "64", "SE": "46", "ZA": "27",
+}
+
+var punctuation = strings.NewReplacer(" ", "", "\u00a0", "", "-", "", ".", "", "(", "", ")", "")
+
+// international gives a number as country code and digits, or "" when the
+// country cannot be told: a shortened or guessed match could name the wrong person.
+func international(number, region string) string {
+	number = strings.TrimSpace(number)
+	if !phoneRe.MatchString(strings.ReplaceAll(number, "\u00a0", " ")) {
+		return ""
+	}
+	abroad := strings.HasPrefix(number, "+") || strings.HasPrefix(number, "00")
+	if abroad {
+		number = strings.Replace(number, "(0)", "", 1) // the 0 dialled only at home
+	}
+	d := punctuation.Replace(number)
+	code := trunkZeroCodes[region]
+	northAmerica := region == "US" || region == "CA"
+	switch {
+	case strings.HasPrefix(d, "+"):
+		d = d[1:]
+	case strings.HasPrefix(d, "00"):
+		d = d[2:]
+	case code != "" && strings.HasPrefix(d, "0"):
+		d = code + d[1:]
+	case northAmerica && len(d) == 10 && d[0] >= '2':
+		d = "1" + d
+	case northAmerica && len(d) == 11 && d[0] == '1':
+	default:
+		return ""
+	}
+	if len(d) < 7 || len(d) > 15 || d[0] == '0' {
+		return ""
+	}
+	return d
+}
