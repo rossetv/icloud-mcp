@@ -46,6 +46,9 @@ To send a person a file that another app holds, or one from mail, iCloud Drive o
 3. `mail_send_handed_files` (up to 10 files) or `messages_send_handed_file` (one) asks you in the chat, and sends only
    on your yes.
 
+For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
+sends the file.
+
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
 recipient's number or address, with a name only from your contacts; for a group, how many are in it and how many of them
 are not in your contacts, and for one with no name, the first three numbers or addresses and how many more; the
