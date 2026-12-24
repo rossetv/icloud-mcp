@@ -474,3 +474,48 @@ func TestNothingSurvivesARestartAndNeighboursAreLeftAlone(t *testing.T) {
 		t.Fatal("the sweep of staged files would remove the folder")
 	}
 }
+
+func TestOrdinaryTextIsSeenWhole(t *testing.T) {
+	for name, whole := range map[string]string{
+		"a family":                    "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466",
+		"people holding hands":        "\U0001F9D1\U0001F3FD\u200d\U0001F91D\u200d\U0001F9D1\U0001F3FB",
+		"the flags of Britain":        "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F \U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F \U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F",
+		"a skin tone":                 "\U0001F44D\U0001F3FF",
+		"Persian":                     "\u0645\u06cc\u200c\u0631\u0648\u0645",
+		"Persian after a hamza above": "\u062e\u0627\u0646\u0647\u0654\u200c\u0645\u0627",
+		"Persian after a vowel mark":  "\u06a9\u062a\u0627\u0628\u0650\u200c\u0645\u0627",
+		"Hindi":                       "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937",
+		"Bengali ra before ya":        "\u09b0\u200d\u09cd\u09af\u09be",
+		"Bengali kept apart":          "\u09b0\u200c\u09cd\u09af",
+		"Kannada ra before ya":        "\u0cb0\u200d\u0ccd\u0caf",
+	} {
+		if got := Visible(whole, -1); got != whole {
+			t.Errorf("%s: %U became %U", name, []rune(whole), []rune(got))
+		}
+	}
+}
+
+func TestEveryEmojiIsSeen(t *testing.T) {
+	var all []rune
+	for _, r := range emojis.R16 {
+		for c := r.Lo; c <= r.Hi; c += r.Stride {
+			all = append(all, rune(c))
+		}
+	}
+	for _, r := range emojis.R32 {
+		for c := r.Lo; c <= r.Hi; c += r.Stride {
+			all = append(all, rune(c))
+		}
+	}
+	// One newer than Go's own tables is seen on its own, with a selector and joined.
+	var unseenNow []rune
+	for _, r := range all {
+		s := string(r) + "\ufe0f\u200d" + string(r)
+		if Visible(s, -1) != s {
+			unseenNow = append(unseenNow, r)
+		}
+	}
+	if len(unseenNow) > 0 {
+		t.Errorf("left out: %U", unseenNow)
+	}
+}
