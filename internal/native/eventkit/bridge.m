@@ -1021,7 +1021,9 @@ static void setAllDay(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 		[also addObject:on ? @"its alarms now count from midnight as the day starts: see rings, and give alarms if that is not wanted" : @"its alarms now count from the start time instead of midnight: see rings, and give alarms if that is not wanted"];
 }
 
-static void applyTimes(EKEvent *e, NSDictionary *a) {
+static void applyTimes(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
+	if (!e.allDay && !e.timeZone && MAX(str(a[@"start"]).length, str(a[@"end"]).length) > 19)
+		[also addObject:@"the event has no time zone, so it stays at that time on the clock wherever the owner is; to make it one moment for everyone give timeZone as well"];
 	if (str(a[@"start"])) {
 		NSDate *d = eventTime(a[@"start"], e);
 		if (!d) fail(@"bad start time");
@@ -1121,7 +1123,7 @@ static NSMutableArray *applyEvent(EKEvent *e, NSDictionary *a) {
 		if ([a[@"timeZone"] length] && !tz) fail(@"unknown time zone");
 		e.timeZone = tz;
 	}
-	applyTimes(e, a);
+	applyTimes(e, a, also);
 	applyAvailability(e, a);
 	applyTravel(e, a, also);
 	applyEventAlarms(e, a, also);

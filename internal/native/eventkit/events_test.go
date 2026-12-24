@@ -569,3 +569,14 @@ func TestNewNotesKeepTheVideoCall(t *testing.T) {
 		t.Errorf("a video call was changed in the notes: err = %v", err)
 	}
 }
+
+func TestAMomentGivenToAFloatingEventIsToldOf(t *testing.T) {
+	d := newEvent(draft{})
+	d.create(t, EventPlan{Start: "2026-07-02T10:00:00"})
+	if e := d.change(t, EventPatch{EventPlan: EventPlan{Start: "2026-07-03T11:00:00Z"}}, ThisEvent); !e.Floating || !strings.Contains(e.Also, "wherever the owner is") {
+		t.Errorf("floating %v, also %q", e.Floating, e.Also)
+	}
+	if e := d.change(t, EventPatch{TimeZone: ptr("Europe/Dublin"), EventPlan: EventPlan{Start: "2026-07-03T11:00:00Z"}}, ThisEvent); e.Floating || e.Also != "" {
+		t.Errorf("with a zone: floating %v, also %q", e.Floating, e.Also)
+	}
+}
