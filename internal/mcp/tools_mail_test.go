@@ -298,7 +298,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 		"mail_thread": {true, false}, "mail_open_attachment": {true, false},
 		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
-		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_upload_attachment": {false, false},
+		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_copy_attachment_to_app": {false, false},
 		"mail_send_new": {false, true}, "mail_send_reply": {false, true}, "mail_send_forward": {false, true},
 		"mail_send_draft": {false, true}, "mail_move_to_trash": {false, true},
 	}
@@ -306,7 +306,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	for _, tool := range listTools(t, r) {
 		a := tool.Annotations
 		got[tool.Name] = hints{a.ReadOnlyHint, a.DestructiveHint != nil && *a.DestructiveHint}
-		if (strings.HasPrefix(tool.Name, "mail_send_") || tool.Name == "mail_upload_attachment") && !*a.OpenWorldHint {
+		if (strings.HasPrefix(tool.Name, "mail_send_") || tool.Name == "mail_copy_attachment_to_app") && !*a.OpenWorldHint {
 			t.Errorf("%s: sending is not marked open-world", tool.Name)
 		}
 		if tool.Name == "mail_move_to_trash" && !strings.Contains(tool.Description, "Trash") {
