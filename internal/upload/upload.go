@@ -47,7 +47,8 @@ type Taken struct {
 	Answer string // the app's own JSON object
 }
 
-// Refused is an app's answer that it did not take the file.
+// Refused is an app's answer that it did not take the file. With a 5xx none of the
+// file had gone out.
 type Refused struct {
 	Status int
 	Reason string // the app's own words, empty when it gave none
@@ -58,8 +59,9 @@ func (*Refused) Error() string { return "the app did not take the file" }
 
 // Unknown means the file went out and it is not known whether the app took it.
 type Unknown struct {
-	Wait  int // seconds the app asked to wait, 0 when it did not say
-	cause error
+	Reason string // the words that came back, empty when there were none
+	Wait   int    // seconds the app asked to wait, 0 when it did not say
+	cause  error
 }
 
 func (*Unknown) Error() string { return "the app may have taken the file" }
@@ -219,14 +221,15 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 	if err != nil || wait < 0 {
 		wait = 0
 	}
-	// A bare 5xx may come from a proxy that gave up on an app still at work.
-	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
-		if !sent.Load() {
-			return Taken{}, ErrNotSent
-		}
-		return Taken{}, &Unknown{Wait: wait}
+	reason = c.hide(reason, token)
+	// A 5xx, whatever its words, may come from a proxy in front of an app that has the file.
+	if sent.Load() && (res.StatusCode/100 == 2 || res.StatusCode >= 500) {
+		return Taken{}, &Unknown{Reason: reason, Wait: wait}
 	}
-	return Taken{}, &Refused{Status: res.StatusCode, Reason: c.hide(reason, token), Wait: wait}
+	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
+		return Taken{}, ErrNotSent
+	}
+	return Taken{}, &Refused{Status: res.StatusCode, Reason: reason, Wait: wait}
 }
 
 // content is a file on its way out. It notes when the first of it is asked for,

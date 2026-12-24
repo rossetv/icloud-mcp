@@ -149,7 +149,7 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 		}{
 			{410, `{"error":"This link was used. Ask for a new one."}`, "", &Refused{410, "This link was used. Ask for a new one.", 0}, nil},
 			{404, `{"error":"no link ` + token + `"}`, "", &Refused{404, "no link [token]", 0}, nil},
-			{503, `{"error":"Busy."}`, "30", &Refused{503, "Busy.", 30}, nil},
+			{503, `{"error":"Busy ` + token + `"}`, "30", nil, &Unknown{Wait: 30, Reason: "Busy [token]"}},
 			{429, ``, "-5", &Refused{429, "", 0}, nil},
 			{429, ``, "99999999999999999999", &Refused{429, "", 0}, nil},
 			{413, `<html>`, "", &Refused{413, "", 0}, nil},
@@ -168,7 +168,7 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 			{201, `<html>`, "", nil, &Unknown{}},
 			{200, `{}`, "", nil, &Unknown{}},
 			{201, ` { } `, "", nil, &Unknown{}},
-			{200, `{"error":"Not taken."}`, "", nil, &Unknown{}},
+			{200, `{"error":"Not taken."}`, "", nil, &Unknown{Reason: "Not taken."}},
 			{201, `{"id":7,"error":null}`, "", nil, &Unknown{}},
 			{202, `{"id":7}`, "", nil, &Unknown{}},
 		} {
