@@ -245,7 +245,7 @@ func newMailRig(t *testing.T) *mailRig {
 		t.Fatal(err)
 	}
 	r := &mailRig{store: &fakeMailStore{}, app: &fakeMailApp{}, audit: &fakeAudit{}, markers: markers, stage: t.TempDir()}
-	r.h = newHandler(t, testDeps(r.audit, MailTools(r.store, r.app, markers, r.stage, testUploads())))
+	r.h = newHandler(t, testDeps(r.audit, MailTools(r.store, r.app, markers, r.stage, testCopies())))
 	return r
 }
 
@@ -290,7 +290,7 @@ aGVsbG8=
 `
 
 func TestMailToolsCarryTheRightHints(t *testing.T) {
-	r := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), testUploads())
+	r := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), testCopies())
 	checkTools(t, r)
 	type hints struct{ readOnly, destructive bool }
 	want := map[string]hints{
@@ -860,7 +860,7 @@ func TestMailPackageErrorsReachClaudeInPlainWords(t *testing.T) {
 	}
 
 	app := mailapp.New(mailNoRunner{})
-	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(r.store, app, r.markers, r.stage, testUploads())))
+	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(r.store, app, r.markers, r.stage, testCopies())))
 	res := callTool(t, h, "mail_send_new", map[string]any{"to": []string{"not an address"}})
 	if !res.IsError || res.text() != "not a valid email address" {
 		t.Errorf("address: got %q", res.text())
@@ -893,10 +893,10 @@ func TestMailFailedDestructiveCallsStillRecordTheirTarget(t *testing.T) {
 func TestAFailureToStageAFileIsLoggedByKindWithoutItsPath(t *testing.T) {
 	var logs bytes.Buffer
 	missing := filepath.Join(t.TempDir(), "secret-folder")
-	d := testDeps(&fakeAudit{}, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, missing, testUploads()),
+	d := testDeps(&fakeAudit{}, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, missing, testCopies()),
 		MessageTools(&fakeMessages{}, &fakeSender{}, nil, func(name string, data []byte) (string, func(), error) {
 			return mailapp.Stage(missing, name, data)
-		}))
+		}, nil))
 	d.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	h := newHandler(t, d)
 	data := base64.StdEncoding.EncodeToString([]byte("x"))

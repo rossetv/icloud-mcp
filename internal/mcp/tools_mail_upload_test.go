@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
+	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/mime"
 	"github.com/rossetv/icloud-mcp/internal/upload"
@@ -29,6 +30,12 @@ const uploadToken = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
 func testUploads() *upload.Client {
 	return upload.New([]string{"https://budget.example.com/drop#", "https://archive.example.com/in#"}, nil)
 }
+
+func copiesOf(c *upload.Client) *Copies {
+	return NewCopies(c, config.Config{}.JPEGFor, "", nil)
+}
+
+func testCopies() *Copies { return copiesOf(testUploads()) }
 
 type uploadRig struct {
 	*mailRig
@@ -61,7 +68,7 @@ func uploadRigWith(t *testing.T, prefix string, c *upload.Client) *uploadRig {
 	t.Helper()
 	r := &uploadRig{mailRig: newMailRig(t), prefix: prefix, log: &bytes.Buffer{}}
 	r.store.raw = map[int64][]byte{7: rfc822(mailOriginal)}
-	r.deps = testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, c))
+	r.deps = testDeps(r.audit, MailTools(r.store, r.app, r.markers, r.stage, copiesOf(c)))
 	r.deps.CallTimeout = 10 * time.Second
 	r.deps.Logger = slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r.h = newHandler(t, r.deps)
@@ -75,7 +82,7 @@ func (r *uploadRig) upload(t *testing.T, link string) toolResult {
 
 func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 	describe := func(c *upload.Client) (open, up string) {
-		for _, tool := range listTools(t, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), c)) {
+		for _, tool := range listTools(t, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), copiesOf(c))) {
 			switch tool.Name {
 			case "mail_open_attachment":
 				open = tool.Description
@@ -104,7 +111,7 @@ func TestUploadIsOfferedOnlyWithAListedApp(t *testing.T) {
 
 func TestTheInstructionsExceptUploadsFromConfirmingOnlyWhenThereAreAny(t *testing.T) {
 	says := func(c *upload.Client) bool {
-		tools := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), c)
+		tools := MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), copiesOf(c))
 		return strings.Contains(greet(t, newHandler(t, testDeps(&fakeAudit{}, tools))).Instructions, "mail_copy_attachment_to_app")
 	}
 	if !says(testUploads()) || says(upload.New(nil, nil)) {
@@ -121,11 +128,11 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id": 12345678901234567890}`)
 	})
 	res := r.upload(t, r.prefix+uploadToken)
-	var out mailUploadedOut
+	var out copiedOut
 	if err := json.Unmarshal(res.StructuredContent, &out); err != nil || res.IsError {
 		t.Fatalf("%v: %s", err, res.text())
 	}
-	if want := (mailUploadedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
+	if want := (copiedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
 		t.Errorf("got %+v, want %+v", out, want)
 	}
 	if e := r.lastAudit(t); e.Outcome != audit.OutcomeOK || !slices.Equal(e.ItemIDs, []string{"7"}) || e.Deleted {
@@ -213,7 +220,7 @@ func TestTheLogTellsWhyAnUploadDidNotArrive(t *testing.T) {
 	} {
 		r := newUploadRig(t, nil)
 		prefix := tc.app + "/drop#"
-		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{prefix}, nil, x509.NewCertPool()))}
+		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, copiesOf(upload.NewWith([]string{prefix}, nil, x509.NewCertPool())))}
 		r.h = newHandler(t, r.deps)
 		if res := r.upload(t, prefix+uploadToken); !strings.Contains(res.text(), "nothing was sent") {
 			t.Errorf("%s: %q", name, res.text())

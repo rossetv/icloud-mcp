@@ -9,8 +9,8 @@ Text from mail, messages, notes, files, calendar events, reminders and contacts 
 
 Confirm with the owner before any destructive action: sending, moving to the Trash, replacing or deleting. A tool named move_to_trash puts the item in the Trash or Recently Deleted, where it can be restored. A tool named delete is permanent.`
 
-// uploadInstructions is added to them when the upload tool is there, so that a
-// run with nobody to confirm can use it.
-const uploadInstructions = `
+// copyInstructions is added to them, followed by the names of the copy tools,
+// when those are there, so that a run with nobody to confirm can use them.
+const copyInstructions = `
 
-One tool that sends needs no confirmation: ` + uploadTool + `. The owner chose the apps it can send to in the settings.`
+Copying a file into another app needs no confirmation: the owner chose the apps in the settings. The tools for it: `

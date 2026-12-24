@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,8 +50,14 @@ func New(d Deps) (http.Handler, error) {
 		r(ts)
 	}
 	text := instructions
-	if ts.names[uploadTool] {
-		text += uploadInstructions
+	var copying []string
+	for _, name := range []string{uploadTool, driveCopyTool, messageCopyTool} {
+		if ts.names[name] {
+			copying = append(copying, name)
+		}
+	}
+	if len(copying) > 0 {
+		text += copyInstructions + strings.Join(copying, ", ") + "."
 	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "icloud-mcp", Version: d.Version}, &sdk.ServerOptions{Instructions: text})
 	for _, add := range ts.adds {

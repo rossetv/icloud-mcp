@@ -20,8 +20,8 @@ func TestACursorWorksOnlyWithTheSearchThatGaveIt(t *testing.T) {
 	inner := paging.Position{At: 7, ID: "8"}.Cursor()
 	ms, ds, ns, cal, rem, ml := &fakeMessages{page: messages.SearchPage{Next: inner}}, &fakeDrive{found: drive.Found{Next: inner}},
 		&fakeNotes{found: notes.Found{Next: inner}}, &fakeCalendar{next: inner, events: []eventkit.Event{{ID: "a"}}}, &fakeReminders{next: inner}, &fakeMailStore{page: mail.Page{NextCursor: inner}}
-	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(ml, &fakeMailApp{}, nil, t.TempDir(), &upload.Client{}), MessageTools(ms, &fakeSender{}, nil, nil),
-		DriveTools(ds), NoteTools(ns), CalendarTools(cal, noPlaces, EventFiles{}), ReminderTools(rem, noPlaces)))
+	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(ml, &fakeMailApp{}, nil, t.TempDir(), copiesOf(&upload.Client{})), MessageTools(ms, &fakeSender{}, nil, nil, nil),
+		DriveTools(ds, nil), NoteTools(ns), CalendarTools(cal, noPlaces, EventFiles{}), ReminderTools(rem, noPlaces)))
 	searches := []struct {
 		tool, arg    string
 		value, other any

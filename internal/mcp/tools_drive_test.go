@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/audit"
@@ -15,6 +17,8 @@ import (
 )
 
 type fakeDrive struct {
+	file  []byte
+	since time.Time
 	found drive.Found
 	read  attach.Result
 	err   error
@@ -46,6 +50,12 @@ func (f *fakeDrive) Read(_ context.Context, p string) (attach.Result, error) {
 	return f.read, f.err
 }
 
+func (f *fakeDrive) FileSince(_ context.Context, p string) ([]byte, string, time.Time, error) {
+	f.calls = append(f.calls, "file")
+	f.path = p
+	return f.file, path.Base(p), f.since, f.err
+}
+
 func (f *fakeDrive) Write(_ context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
 	f.calls = append(f.calls, "write")
 	f.path, f.data, f.overwrite = p, data, overwrite
@@ -75,7 +85,7 @@ func (f *fakeDrive) Delete(_ context.Context, p string) (drive.Deleted, error) {
 func driveHandler(t *testing.T, f *fakeDrive) (*fakeAudit, func(string, any) toolResult) {
 	t.Helper()
 	a := &fakeAudit{}
-	h := newHandler(t, testDeps(a, DriveTools(f)))
+	h := newHandler(t, testDeps(a, DriveTools(f, nil)))
 	return a, func(name string, args any) toolResult { return callTool(t, h, name, args) }
 }
 
@@ -85,8 +95,8 @@ func lastAudit(a *fakeAudit) audit.Entry {
 }
 
 func TestDriveToolsCarryTheRightHints(t *testing.T) {
-	checkTools(t, DriveTools(&fakeDrive{}))
-	got := annotationsByName(t, DriveTools(&fakeDrive{}))
+	checkTools(t, DriveTools(&fakeDrive{}, nil))
+	got := annotationsByName(t, DriveTools(&fakeDrive{}, nil))
 	for _, name := range []string{"drive_list", "drive_search", "drive_read"} {
 		if !got[name].ReadOnlyHint {
 			t.Errorf("%s is not read-only", name)
@@ -251,7 +261,7 @@ func TestDriveReplaceOverwritesAndIsAudited(t *testing.T) {
 	if e := lastAudit(a); e.Tool != "drive_replace_file" || len(e.ItemIDs) != 1 || e.ItemIDs[0] != "a.txt" || !e.Deleted {
 		t.Errorf("audit %+v", e)
 	}
-	for _, tool := range listTools(t, DriveTools(f)) {
+	for _, tool := range listTools(t, DriveTools(f, nil)) {
 		if tool.Name == "drive_replace_file" && !strings.Contains(tool.Description, "Trash") {
 			t.Errorf("description %q", tool.Description)
 		}

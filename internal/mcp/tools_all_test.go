@@ -17,13 +17,13 @@ func allTools(t *testing.T) []Register {
 	}
 	stage := &fakeStage{}
 	return []Register{
-		MailTools(&fakeMailStore{}, &fakeMailApp{}, markers, t.TempDir(), testUploads()),
-		MessageTools(&fakeMessages{}, &fakeSender{}, markers, stage.stage),
+		MailTools(&fakeMailStore{}, &fakeMailApp{}, markers, t.TempDir(), testCopies()),
+		MessageTools(&fakeMessages{}, &fakeSender{}, markers, stage.stage, testCopies()),
 		NoteTools(&fakeNotes{}),
 		CalendarTools(&fakeCalendar{}, noPlaces, EventFiles{}),
 		ReminderTools(&fakeReminders{}, noPlaces),
 		ContactTools(&fakeContacts{}),
-		DriveTools(&fakeDrive{}),
+		DriveTools(&fakeDrive{}, testCopies()),
 	}
 }
 
@@ -49,6 +49,7 @@ func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 		"mail_draft_new", "mail_draft_reply", "mail_draft_forward",
 		"mail_send_new", "mail_send_reply", "mail_send_forward", "mail_send_draft",
 		"mail_mark_read", "mail_flag", "mail_move", "mail_archive", "mail_copy_attachment_to_app", "mail_move_to_trash",
+		"messages_copy_attachment_to_app", "drive_copy_file_to_app",
 		"messages_list_chats", "messages_read", "messages_search", "messages_new", "messages_read_attachment",
 		"messages_send_text", "messages_send_file",
 		"notes_list_folders", "notes_find", "notes_read", "notes_create", "notes_change", "notes_move_to_trash",

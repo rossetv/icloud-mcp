@@ -22,6 +22,7 @@ import (
 type fakeMessages struct {
 	incoming []messages.Message
 	att      attach.Result
+	file     messages.File
 	err      error
 	// outgoing is what each check of a send finds in turn, the last one
 	// repeating; when empty, a check finds the message delivered.
@@ -104,6 +105,11 @@ func (f *fakeMessages) Outgoing(_ context.Context, to messages.Target, since tim
 	return m, true, nil
 }
 
+func (f *fakeMessages) File(context.Context, int64) (messages.File, error) {
+	f.calls = append(f.calls, "wholeFile")
+	return f.file, f.err
+}
+
 func (f *fakeMessages) Attachment(context.Context, int64) (attach.Result, error) {
 	f.calls = append(f.calls, "attachment")
 	return f.att, f.err
@@ -167,14 +173,14 @@ func newMessagesRig(t *testing.T) *messagesRig {
 	}
 	r := &messagesRig{store: &fakeMessages{}, sender: &fakeSender{}, stage: &fakeStage{}, markers: m, audit: &fakeAudit{}}
 	r.stage.sentFrom = r.sender
-	h := newHandler(t, testDeps(r.audit, MessageTools(r.store, r.sender, m, r.stage.stage)))
+	h := newHandler(t, testDeps(r.audit, MessageTools(r.store, r.sender, m, r.stage.stage, nil)))
 	r.call = func(name string, args any) toolResult { return callTool(t, h, name, args) }
 	return r
 }
 
 func TestMessageToolsCarryTheRightHints(t *testing.T) {
 	rig := newMessagesRig(t)
-	regs := MessageTools(rig.store, rig.sender, rig.markers, rig.stage.stage)
+	regs := MessageTools(rig.store, rig.sender, rig.markers, rig.stage.stage, nil)
 	checkTools(t, regs)
 	got := annotationsByName(t, regs)
 	for _, name := range []string{"messages_list_chats", "messages_read", "messages_search", "messages_new", "messages_read_attachment"} {
