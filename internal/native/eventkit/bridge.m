@@ -1352,8 +1352,10 @@ static void needGuests(Series *s, NSDictionary *a) {
 		fail([NSString stringWithFormat:@"guests %lu%@", (unsigned long)s.guests, s.sure ? @"" : @" unsure"]);
 }
 
+static NSString *encodedURL(NSDictionary *a) { return parseURL(str(a[@"url"])).absoluteString ?: @""; }
+
 // savedEvent reads an event back from the store, so that the answer says what was kept and not what was asked.
-static NSMutableDictionary *savedEvent(EKEvent *e, NSMutableArray *also) {
+static NSMutableDictionary *savedEvent(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 	EKEvent *kept = nil;
 	@try {
 		kept = occurrenceIn([EKEventStore new], e.eventIdentifier, e.startDate);
@@ -1362,6 +1364,7 @@ static NSMutableDictionary *savedEvent(EKEvent *e, NSMutableArray *also) {
 	}
 	if (!kept) [also addObject:@"it was saved, but could not be read back, so it is not known what was kept: read it again"];
 	NSMutableDictionary *d = eventDict(kept ?: e, YES);
+	d[@"encodedURL"] = encodedURL(a);
 	d[@"unread"] = kept ? @NO : @YES;
 	d[@"also"] = also;
 	return d;
@@ -1542,6 +1545,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		tellGuests(step, e, series, also);
 		tellSharing(step, [full[@"sharing"] isKindOfClass:NSNumber.class] ? full[@"sharing"] : nil, also);
 		NSMutableDictionary *d = eventDict(e, YES);
+		d[@"encodedURL"] = encodedURL(step);
 		d[@"also"] = also;
 		d[@"had"] = had;
 		[out addObject:d];
@@ -1631,7 +1635,7 @@ static id run(NSString *op, NSDictionary *a) {
 		NSMutableArray *also = applyEvent(e, a);
 		save(e, EKSpanThisEvent);
 		tellRest(a, e, also);
-		return savedEvent(e, also);
+		return savedEvent(e, a, also);
 	}
 	if ([op isEqualToString:@"updateEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
@@ -1656,7 +1660,7 @@ static id run(NSString *op, NSDictionary *a) {
 		checkBefore(before, also);
 		tellRest(a, e, also);
 		tellGuests(a, e, series, also);
-		return savedEvent(e, also);
+		return savedEvent(e, a, also);
 	}
 	if ([op isEqualToString:@"attachments"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
@@ -1670,7 +1674,7 @@ static id run(NSString *op, NSDictionary *a) {
 		NSMutableArray *also = [NSMutableArray new];
 		tellGuests(a, e, series, also);
 		tellSharing(a, sharingOf(e.calendar), also);
-		NSMutableDictionary *d = savedEvent(e, also);
+		NSMutableDictionary *d = savedEvent(e, a, also);
 		d[@"had"] = had;
 		return d;
 	}

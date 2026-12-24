@@ -824,3 +824,43 @@ func TestAnOccurrenceWithoutATitleIsFoundAgain(t *testing.T) {
 		}
 	}
 }
+
+// The zone, the link and the time are read back from an event that EventKit made, which writes them its own way.
+func TestWhatMacOSWritesItsOwnWayWasKept(t *testing.T) {
+	for name, c := range map[string]struct {
+		zone, url string
+		start     When
+	}{
+		"UTC, which macOS calls GMT": {zone: "UTC", start: "2026-03-02T18:00:00"},
+		"another name of a zone":     {zone: "Asia/Calcutta", start: "2026-03-02T18:00:00"},
+		"an umlaut and brackets":     {url: "https://example.com/\u00fc?a=[x]", start: "2026-03-02T18:00:00Z"},
+		"a host with an umlaut":      {url: "https://m\u00fcnchen.example/x", start: "2026-03-02T18:00:00Z"},
+	} {
+		d := newEvent(draft{full: true})
+		e, err := d.CreateEvent(t.Context(), EventInput{Title: "x", URL: c.url, TimeZone: c.zone, EventPlan: EventPlan{Start: c.start}})
+		if err != nil || strings.Contains(e.Also, "NOT kept") {
+			t.Errorf("%s: also %q, %v", name, e.Also, err)
+		}
+	}
+	d := newEvent(draft{full: true})
+	if _, err := d.CreateEvent(t.Context(), EventInput{Title: "x", TimeZone: "Europe/Dublin", EventPlan: EventPlan{Start: "2026-10-24T01:30:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, twice := range []When{"2026-10-25T01:00:00", "2026-10-25T01:30:00"} { // the clocks go back at two
+		if e := d.change(t, EventPatch{EventPlan: EventPlan{Start: twice}}, ThisEvent); strings.Contains(e.Also, "NOT kept") {
+			t.Errorf("%s: %v, also %q", twice, e.Start, e.Also)
+		}
+	}
+	at := time.Date(2026, 3, 2, 18, 0, 0, 0, time.UTC)
+	for given, is := range map[string]string{"UTC": "Europe/London", "Europe/Dublin": "", "": "GMT"} {
+		if sameZone(given, is, at) {
+			t.Errorf("%q passes for %q", is, given)
+		}
+	}
+	dublin, _ := time.LoadLocation("Europe/Dublin")
+	for _, h := range []int{0, 1} { // 01:30 in summer time, and again an hour later
+		if again := time.Date(2026, 10, 25, h, 30, 0, 0, time.UTC).In(dublin); !When("2026-10-25T01:30:00").is(again) {
+			t.Errorf("%v does not read 01:30", again)
+		}
+	}
+}

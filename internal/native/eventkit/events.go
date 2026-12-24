@@ -140,6 +140,7 @@ type wireEvent struct {
 	OriginalStart     string
 	Created, Modified string
 	Unread            bool     // it was saved, but could not be read back
+	EncodedURL        string   // the url that was given, as NSURL writes it
 	Had               []string // the names of the attachments before
 	Also              []string // fixed words of the bridge
 }
@@ -547,7 +548,7 @@ func (s *Store) changedEvent(ctx context.Context, op string, a eventArgs) (Event
 	if err != nil {
 		return e, err
 	}
-	if lost := a.lost(e); len(lost) > 0 {
+	if lost := a.lost(e, w.EncodedURL); len(lost) > 0 {
 		e.say(notKept + strings.Join(lost, ", ") + ". The event in this answer is how it is now")
 	}
 	var here []string
@@ -574,7 +575,8 @@ func (e *Event) say(what string) {
 }
 
 // lost names what was asked for and is not on the event that was read back.
-func (a eventArgs) lost(e Event) (lost []string) {
+// encodedURL is the url asked for as NSURL writes it, which encodes some of it.
+func (a eventArgs) lost(e Event, encodedURL string) (lost []string) {
 	check := func(what string, ok bool) {
 		if !ok {
 			lost = append(lost, what)
@@ -587,10 +589,10 @@ func (a eventArgs) lost(e Event) (lost []string) {
 	same("the availability", a.Availability, e.Availability)
 	same("the privacy", a.Privacy, cmp.Or(e.Privacy, "normal"))
 	check("the notes", a.Notes == nil || strings.HasPrefix(e.Notes, *a.Notes)) // a video call may follow
-	check("the url", a.URL == nil || sameURL(*a.URL, e.URL))
+	check("the url", a.URL == nil || e.URL == cmp.Or(encodedURL, *a.URL))
 	check("all day", a.AllDay == nil || *a.AllDay == e.AllDay)
 	if !e.AllDay {
-		same("the time zone", a.TimeZone, e.TimeZone)
+		check("the time zone", a.TimeZone == nil || sameZone(*a.TimeZone, e.TimeZone, e.Start))
 	}
 	check("the start", a.Start == nil || a.Start.is(e.Start))
 	check("the end", a.End == nil || a.End.is(e.End))
@@ -612,16 +614,32 @@ func (a eventArgs) lost(e Event) (lost []string) {
 	return lost
 }
 
-func sameURL(given, is string) bool {
-	x, err := url.Parse(given)
-	y, err2 := url.Parse(is)
-	return given == is || err == nil && err2 == nil && x.String() == y.String()
+// sameZone reports whether two zones have the same clock in the years around a time: macOS gives some
+// another name, such as GMT for UTC.
+func sameZone(given, is string, around time.Time) bool {
+	if given == is || given == "" || is == "" {
+		return given == is
+	}
+	x, err := time.LoadLocation(given)
+	y, err2 := time.LoadLocation(is)
+	if err != nil || err2 != nil {
+		return false
+	}
+	for week := range 104 {
+		t := around.AddDate(0, 0, 7*(week-52))
+		_, a := t.In(x).Zone()
+		_, b := t.In(y).Zone()
+		if a != b {
+			return false
+		}
+	}
+	return true
 }
 
 // is reports whether w names t: that moment, or that reading of the clock or the calendar where t is.
 func (w When) is(t time.Time) bool {
 	at, form := w.read(t.Location())
-	return at.Equal(t) || form == time.DateOnly && t.Format(form) == string(w)
+	return at.Equal(t) || form != "" && form != time.RFC3339 && t.Format(form) == string(w)
 }
 
 // near reports whether q is p, to about a metre.
