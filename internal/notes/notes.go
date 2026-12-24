@@ -217,7 +217,9 @@ func (c *Client) describe(ctx context.Context, picked []listed) ([]Note, error) 
 }
 
 // A search goes through the names, then the texts; its cursor starts with which. It goes by the
-// date a note was made, not changed, so that an edit between two pages does not move a note.
+// date a note was made, not changed, so that an edit between two pages does not change the order.
+// An edit of a note's first line, its name, may still move it from one to the other: that note
+// can then be missed, or come twice.
 const (
 	inNames = "n"
 	inTexts = "t"
