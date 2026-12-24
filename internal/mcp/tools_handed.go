@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/added"
@@ -46,7 +47,10 @@ type HandedMessages interface {
 
 // NameOf gives the name the owner's contacts have for a number or address, or "",
 // and the number or address as they hold it.
-type NameOf func(ctx context.Context, handle string) (name string, as []string, err error)
+type NameOf = func(handle string) (name string, as []string, err error)
+
+// Names reads the owner's contacts once, for any number of look-ups.
+type Names func(ctx context.Context) (NameOf, error)
 
 type handedTools struct {
 	store    *waiting.Store
@@ -54,7 +58,7 @@ type handedTools struct {
 	mail     *mailTools
 	chats    HandedMessages
 	messages MessageSender
-	nameOf   NameOf
+	names    Names
 	book     *added.Book
 	now      func() time.Time
 }
@@ -62,8 +66,8 @@ type handedTools struct {
 // HandedTools adds the tools that send files waiting in store. link is what a
 // link to this app's own /drop starts with, and book what Claude itself put into
 // the contacts. With no store there are none.
-func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMessages, sender MessageSender, nameOf NameOf, book *added.Book) Register {
-	h := &handedTools{store: store, link: link, mail: &mailTools{app: mail}, chats: chats, messages: sender, nameOf: nameOf, book: book}
+func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMessages, sender MessageSender, names Names, book *added.Book) Register {
+	h := &handedTools{store: store, link: link, mail: &mailTools{app: mail}, chats: chats, messages: sender, names: names, book: book}
 	return func(ts *Toolset) {
 		if store == nil {
 			return
@@ -260,10 +264,22 @@ func ago(n int, unit string) string {
 	return fmt.Sprintf("%d %s ago", n, unit)
 }
 
+// lookUp reads the contacts for one call, when it first names somebody.
+func (h *handedTools) lookUp(ctx context.Context) NameOf {
+	read := sync.OnceValues(func() (NameOf, error) { return h.names(ctx) })
+	return func(handle string) (string, []string, error) {
+		nameOf, err := read()
+		if err != nil {
+			return "", nil, err
+		}
+		return nameOf(handle)
+	}
+}
+
 // contact gives the name the owner's contacts have for handle, or "", whether
 // several of them have handle, and when Claude put it there, or zero.
-func (h *handedTools) contact(ctx context.Context, handle string) (name string, several bool, byClaude time.Time, err error) {
-	name, as, err := h.nameOf(ctx, handle)
+func (h *handedTools) contact(nameOf NameOf, handle string) (name string, several bool, byClaude time.Time, err error) {
+	name, as, err := nameOf(handle)
 	if errors.Is(err, contacts.ErrSeveral) {
 		several, err = true, nil
 	}
@@ -275,8 +291,8 @@ func (h *handedTools) contact(ctx context.Context, handle string) (name string, 
 
 // person is a number or address as a question shows it, with the name the
 // owner's contacts have for it. No other name is ever shown.
-func (h *handedTools) person(ctx context.Context, handle string) string {
-	name, several, byClaude, err := h.contact(ctx, handle)
+func (h *handedTools) person(nameOf NameOf, handle string) string {
+	name, several, byClaude, err := h.contact(nameOf, handle)
 	var words string
 	switch {
 	case err != nil:
@@ -472,10 +488,11 @@ func (h *handedTools) askMail(ctx context.Context, in handedMailIn) (Question[ha
 		return q, err
 	}
 
+	nameOf := h.lookUp(ctx)
 	people := func(list []string) string {
 		out := make([]string, len(list))
 		for i, a := range list {
-			out[i] = h.person(ctx, a)
+			out[i] = h.person(nameOf, a)
 		}
 		return strings.Join(out, "; ")
 	}
@@ -584,10 +601,10 @@ func (o handedMessageOut) Audit() audit.Entry {
 
 // known says how many of a group's others are not in the contacts, and how many
 // are in several. One that Claude put there is not in them.
-func (h *handedTools) known(ctx context.Context, handles []string) string {
+func (h *handedTools) known(nameOf NameOf, handles []string) string {
 	unknown, twice := 0, 0
 	for _, handle := range handles {
-		name, several, byClaude, err := h.contact(ctx, handle)
+		name, several, byClaude, err := h.contact(nameOf, handle)
 		switch {
 		case err != nil:
 			return " (your contacts could not be checked)"
@@ -614,8 +631,9 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	if err := to.Validate(); err != nil {
 		return "", "", nil, err
 	}
+	nameOf := h.lookUp(ctx)
 	if to.Handle != "" {
-		return "by iMessage", h.person(ctx, to.Handle), nil, nil
+		return "by iMessage", h.person(nameOf, to.Handle), nil, nil
 	}
 	c, err := h.chats.ChatByGUID(ctx, to.Chat)
 	if errors.Is(err, messages.ErrNoChat) {
@@ -635,20 +653,20 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	members = slices.Sorted(slices.Values(c.Participants))
 	switch {
 	case !c.Group && len(c.Participants) == 1:
-		return way, h.person(ctx, c.Participants[0]), members, nil
+		return way, h.person(nameOf, c.Participants[0]), members, nil
 	case !c.Group:
 		return "", "", nil, Problem("nothing was sent: it cannot be told who that conversation reaches; give the number or address in to")
 	}
 	people := strconv.Itoa(len(c.Participants)+1) + " people"
 	if c.Name != "" {
 		// Anybody can give a group any name, so the question says how far the person knows it.
-		return way, "the group " + shown(c.Name) + ", " + people + h.known(ctx, c.Participants), members, nil
+		return way, "the group " + shown(c.Name) + ", " + people + h.known(nameOf, c.Participants), members, nil
 	}
 	few := make([]string, 0, 3)
 	for _, p := range c.Participants[:min(len(c.Participants), 3)] {
 		few = append(few, bare(p))
 	}
-	who = "a group with no name, " + people + h.known(ctx, c.Participants) + ": " + strings.Join(few, ", ")
+	who = "a group with no name, " + people + h.known(nameOf, c.Participants) + ": " + strings.Join(few, ", ")
 	if more := len(c.Participants) - len(few); more > 0 {
 		who += fmt.Sprintf(" and %d more", more)
 	}

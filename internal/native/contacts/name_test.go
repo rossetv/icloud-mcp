@@ -22,6 +22,15 @@ func book(t *testing.T, region string) {
 	}})
 }
 
+func nameFor(t *testing.T, handle string) (string, []string, error) {
+	t.Helper()
+	of, err := Names(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return of(handle)
+}
+
 func TestNameForMatchesOnlyTheExactNumberOrAddress(t *testing.T) {
 	book(t, "ie")
 	for handle, want := range map[string]string{
@@ -39,9 +48,9 @@ func TestNameForMatchesOnlyTheExactNumberOrAddress(t *testing.T) {
 		"Ann National":       "",
 		"":                   "",
 	} {
-		got, _, err := NameFor(context.Background(), handle)
+		got, _, err := nameFor(t, handle)
 		if err != nil || got != want {
-			t.Errorf("NameFor(%q) = %q, %v; want %q", handle, got, err, want)
+			t.Errorf("nameFor(%q) = %q, %v; want %q", handle, got, err, want)
 		}
 	}
 }
@@ -52,15 +61,15 @@ func TestNameForGivesEveryFormTheHolderHas(t *testing.T) {
 		"+353870000003":   {"+353 (0)87 000-0003", "087 000 0003"},
 		"ann@example.com": {"Ann@Example.com"},
 	} {
-		if _, as, err := NameFor(context.Background(), handle); err != nil || !slices.Equal(as, want) {
-			t.Errorf("NameFor(%q) as %q, %v; want %q", handle, as, err, want)
+		if _, as, err := nameFor(t, handle); err != nil || !slices.Equal(as, want) {
+			t.Errorf("nameFor(%q) as %q, %v; want %q", handle, as, err, want)
 		}
 	}
 }
 
 func TestNameForLeavesNationalNumbersUnmatchedWhenTheCountryIsUnknown(t *testing.T) {
 	book(t, "")
-	if got, _, err := NameFor(context.Background(), "+353870000001"); err != nil || got != "" {
+	if got, _, err := nameFor(t, "+353870000001"); err != nil || got != "" {
 		t.Fatalf("%q %v", got, err)
 	}
 }
@@ -71,9 +80,9 @@ func TestNameForTellsSeveralHoldersFromNone(t *testing.T) {
 		"+353870000004":      {"+353870000004", "087 000 0004"},
 		"shared@example.com": {"shared@example.com", "shared@example.com"},
 	} {
-		name, as, err := NameFor(context.Background(), handle)
+		name, as, err := nameFor(t, handle)
 		if !errors.Is(err, ErrSeveral) || name != "" || !slices.Equal(as, want) {
-			t.Errorf("NameFor(%q) = %q, %q, %v", handle, name, as, err)
+			t.Errorf("nameFor(%q) = %q, %q, %v", handle, name, as, err)
 		}
 	}
 }

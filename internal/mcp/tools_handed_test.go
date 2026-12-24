@@ -36,7 +36,9 @@ func testWaiting(t *testing.T) *waiting.Store {
 	return s
 }
 
-func noName(context.Context, string) (string, []string, error) { return "", nil, nil }
+func noName(context.Context) (NameOf, error) {
+	return func(string) (string, []string, error) { return "", nil, nil }, nil
+}
 
 type fakeChats struct {
 	*fakeMessages
@@ -81,6 +83,7 @@ type handedRig struct {
 	people *fakeContacts
 	path   string // of the note of what Claude put into the contacts
 	nameEr error
+	reads  int             // of the contacts
 	twice  map[string]bool // held by several contacts
 	later  time.Duration   // how far the server's clock is ahead
 	h      http.Handler
@@ -101,11 +104,14 @@ func (r *handedRig) start(t *testing.T) {
 	t.Helper()
 	book := added.Open(r.path)
 	d := testDeps(r.audit, ContactTools(r.people, book), HandedTools(r.store, testOwnLink, r.mail, r.chats, r.sender,
-		func(_ context.Context, h string) (string, []string, error) {
-			if r.twice[h] {
-				return "", []string{h}, contacts.ErrSeveral
-			}
-			return r.names[h], []string{h}, r.nameEr
+		func(context.Context) (NameOf, error) {
+			r.reads++
+			return func(h string) (string, []string, error) {
+				if r.twice[h] {
+					return "", []string{h}, contacts.ErrSeveral
+				}
+				return r.names[h], []string{h}, nil
+			}, r.nameEr
 		}, book))
 	d.Now = func() time.Time { return time.Now().Add(r.later) }
 	r.h = newHandler(t, d)
@@ -613,4 +619,19 @@ func TestHandedQuestionSaysWhenSeveralContactsHoldANumber(t *testing.T) {
 	has(t, words, shared+" (in several of your contacts) (added to your contacts by Claude on ")
 	words, _ = r.ask(t, handedMessagesTool, m{"file_id": id, "chat": "iMessage;+;one"})
 	has(t, words, "2 people, 1 of them not in your contacts,")
+}
+
+func TestHandedQuestionReadsTheContactsOnceForAllItNames(t *testing.T) {
+	r := newHandedRig(t)
+	id := r.hand(t, "a.pdf", pdf, longAgo)
+	r.chats.chats["iMessage;+;chat1"] = messages.ChatInfo{Group: true, Participants: []string{"+15555550101", "+15555550102"}}
+	for tool, args := range map[string]m{
+		handedMailTool:     {"file_ids": []string{id}, "to": []string{"a@example.com", "b@example.com"}, "cc": []string{"c@example.com"}},
+		handedMessagesTool: {"file_id": id, "chat": "iMessage;+;chat1"},
+	} {
+		r.reads = 0
+		if r.ask(t, tool, args); r.reads != 1 {
+			t.Errorf("%s: the contacts were read %d times", tool, r.reads)
+		}
+	}
 }

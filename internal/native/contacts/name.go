@@ -9,23 +9,29 @@ import (
 // ErrSeveral means more than one contact has the number or address.
 var ErrSeveral = errors.New("more than one contact has it")
 
-// NameFor returns the name the person's address book gives the holder of handle,
-// an exact phone number or email address. It is empty when no contact has it, and
-// with ErrSeveral when more than one does. as is the number or address as those
-// who have it hold it, once for each form.
-func NameFor(ctx context.Context, handle string) (name string, as []string, err error) {
-	handle = strings.TrimSpace(handle)
-	var r struct {
-		Region string `json:"region"`
-		People []struct {
-			Name   string   `json:"name"`
-			Phones []string `json:"phones"`
-			Emails []string `json:"emails"`
-		} `json:"people"`
-	}
+// Names reads the person's address book once. What it returns gives the name the
+// book has for the holder of a handle, an exact phone number or email address. It
+// is empty when no contact has it, and with ErrSeveral when more than one does. as
+// is the number or address as those who have it hold it, once for each form.
+func Names(ctx context.Context) (func(handle string) (name string, as []string, err error), error) {
+	var r addressBook
 	if err := call(ctx, "all", map[string]any{}, &r); err != nil {
-		return "", nil, err
+		return nil, err
 	}
+	return r.nameFor, nil
+}
+
+type addressBook struct {
+	Region string `json:"region"`
+	People []struct {
+		Name   string   `json:"name"`
+		Phones []string `json:"phones"`
+		Emails []string `json:"emails"`
+	} `json:"people"`
+}
+
+func (r addressBook) nameFor(handle string) (name string, as []string, err error) {
+	handle = strings.TrimSpace(handle)
 	region := strings.ToUpper(r.Region)
 	isEmail := validEmail(handle)
 	number := international(handle, region)

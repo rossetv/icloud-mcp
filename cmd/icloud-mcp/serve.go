@@ -162,7 +162,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore, copies),
 			mcp.MessageTools(messageStore, sender, markers, stage, copies),
-			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.NameFor, contactsByClaude),
+			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.Names, contactsByClaude),
 		},
 	})
 	if err != nil {
