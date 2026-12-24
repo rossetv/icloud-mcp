@@ -810,6 +810,10 @@ func (d *Drive) Move(ctx context.Context, from, to string) (Written, error) {
 	// macOS keeps the added time over a rename in the same folder, which would pass a new name off as old.
 	// The move has happened, so a failure here is not the move's.
 	if err := d.stampAdded(dst.root, dst.rel); err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err // the path is the person's own
+		}
 		slog.Warn("drive: moved, but the added date could not be set", "error", err)
 	}
 	return Written{Path: dst.show(dst.rel), Size: int(sfi.Size())}, nil

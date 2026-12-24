@@ -1,9 +1,13 @@
 package drive
 
 import (
-	"errors"
+	"bytes"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -76,8 +80,17 @@ func TestOverwrittenContentCountsAsAddedNow(t *testing.T) {
 func TestMoveSucceedsWhenTheDateCannotBeSet(t *testing.T) {
 	e := newEnv(t, false)
 	write(t, filepath.Join(e.base, "a.txt"), "a")
-	e.d.stampAdded = func(*os.Root, string) error { return errors.New("refused") }
+	e.d.stampAdded = func(_ *os.Root, rel string) error {
+		return &fs.PathError{Op: "openat", Path: rel, Err: syscall.EPERM}
+	}
+	var logs bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
 	if w, err := e.d.Move(ctx, "a.txt", "b.txt"); err != nil || w.Path != "b.txt" {
 		t.Fatalf("%+v %v", w, err)
+	}
+	if out := logs.String(); !strings.Contains(out, "operation not permitted") || strings.Contains(out, "b.txt") {
+		t.Errorf("log %q", out)
 	}
 }
