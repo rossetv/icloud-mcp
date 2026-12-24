@@ -38,8 +38,9 @@ type Question[Out any] struct {
 type Asker[In, Out any] func(ctx context.Context, in In) (Question[Out], error)
 
 // Asking adds a destructive tool that puts a question to the person and acts
-// only on their yes. Its Out must be Audited. no, when not nil, runs once when
-// the person declines or closes a question of this server that is still open.
+// only on their yes. Its Out must be Audited. no, when not nil, runs when the
+// person declines or closes a question of this server, however late; a late
+// answer sent twice runs it twice.
 func Asking[In, Out any](ts *Toolset, t Tool, ask Asker[In, Out], no func(In)) {
 	if ts.asks == nil {
 		ts.asks = newAsks()
@@ -180,7 +181,7 @@ func consent[In, Out any](ctx context.Context, ts *Toolset, tool string, req *sd
 		return zero, used
 	}
 	if r, _ := answers[questionID].(*sdk.ElicitResult); r == nil || r.Action != "accept" {
-		if open && no != nil && r != nil && (r.Action == "decline" || r.Action == "cancel") {
+		if no != nil && r != nil && (r.Action == "decline" || r.Action == "cancel") {
 			no(in)
 		}
 		return zero, notYes

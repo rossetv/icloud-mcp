@@ -191,15 +191,12 @@ func TestAskAYesAfterANoIsRefused(t *testing.T) {
 	b.refused(t, b.send(t, asker, state, "accept"), used)
 }
 
-func TestAskRunsTheNoHookOnlyForANoToItsOwnOpenQuestion(t *testing.T) {
+func TestAskRunsTheNoHookOnlyForANoToItsOwnQuestion(t *testing.T) {
 	b := newAskBench(t)
 	forgedState := newAsks().seal(b.now.Add(answerFor), digest("send", b.words, []string{b.bound}))
 	b.send(t, asker, forgedState, "decline")
 	b.send(t, asker, b.ask(t), "")
 	b.send(t, asker, b.ask(t), "accept")
-	late := b.ask(t)
-	b.now = b.now.Add(answerFor)
-	b.send(t, asker, late, "decline")
 	if n := b.declined.Load(); n != 0 {
 		t.Fatalf("ran %d times without a no", n)
 	}
@@ -210,6 +207,13 @@ func TestAskRunsTheNoHookOnlyForANoToItsOwnOpenQuestion(t *testing.T) {
 		if n := b.declined.Load(); n != int32(i+1) {
 			t.Errorf("after %s twice: ran %d times", answer, n)
 		}
+	}
+	// A no that comes late is still a no.
+	late := b.ask(t)
+	b.now = b.now.Add(answerFor)
+	b.send(t, asker, late, "decline")
+	if n := b.declined.Load(); n != 3 {
+		t.Errorf("after a late no: ran %d times", n)
 	}
 }
 
