@@ -7,7 +7,7 @@ yourself, on a Mac that stays on, behind your own sign-in.
 
 ## What Claude can do
 
-![For each app, what Claude looks at, what it adds or moves, and what it asks you about first](docs/images/apps.svg)
+![For each app, what Claude looks at, what it adds or moves, and what it asks you about first. A handed-over file is sent only after iCloud MCP itself has asked and you said yes.](docs/images/apps.svg)
 
 Claude is told to ask before anything in the last column. To enforce it, require approval for those tools in the
 connector's settings in Claude. [What can be undone, and every tool](docs/tools.md).

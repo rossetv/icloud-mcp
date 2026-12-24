@@ -4,7 +4,7 @@
 
 ## What every request must pass
 
-![Seven checks in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log.](docs/images/checks.svg)
+![Seven checks for a request to /mcp, in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop, when it is set, has its own checks: host, no Origin, the drop secret, a one-time code, size and rate.](docs/images/checks.svg)
 
 The program does not trust the proxy to have signed you in. It checks the Cloudflare Access token itself: signature,
 issuer, expiry, audience and your email. A wrong sign-in or proxy secret waits a second for its answer, four at a time,
