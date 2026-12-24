@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -207,7 +207,8 @@ func put[In, Out any](ctx context.Context, ts *Toolset, tool string, ask Asker[I
 	if err != nil {
 		return err
 	}
-	if utf8.RuneCountInString(q.Words) > maxWords {
+	// As the apps that show it count: an emoji is two.
+	if len(utf16.Encode([]rune(q.Words))) > maxWords {
 		return tooLong
 	}
 	until := ts.deps.Now().Add(answerFor)

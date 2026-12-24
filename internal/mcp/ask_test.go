@@ -248,6 +248,11 @@ func TestAskRefusesAQuestionTooLongRatherThanCuttingIt(t *testing.T) {
 	b.ask(t)
 	b.words += "é"
 	b.refused(t, b.send(t, asker, "", ""), tooLong)
+	// Apps count an emoji as two.
+	b.words = strings.Repeat("\U0001F600", maxWords/2)
+	b.ask(t)
+	b.words += "é"
+	b.refused(t, b.send(t, asker, "", ""), tooLong)
 }
 
 func TestAskDoesNotAskWhenTheAuditLogFails(t *testing.T) {
