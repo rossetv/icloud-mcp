@@ -794,3 +794,18 @@ func TestEventKitSaysWhetherACalendarIsShared(t *testing.T) {
 		t.Errorf("a new calendar, shared with nobody: %s", got)
 	}
 }
+
+func TestNewAlarmsKeepAnEmailAndNameASoundThatWent(t *testing.T) {
+	d := newEvent(draft{full: true, foreign: true})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	e := d.change(t, EventPatch{EventPlan: EventPlan{Alarms: []int{120}}}, FutureEvents)
+	if slices.Sort(e.Alarms); !slices.Equal(e.Alarms, []float64{1.5, 120}) || !slices.Contains(e.Other, "an alarm that sends an email") {
+		t.Errorf("alarms %v, other %q", e.Alarms, e.Other)
+	}
+	if !strings.Contains(e.Also, "sends an email or opens a file stayed") || !strings.Contains(e.Also, "a sound of its own went: 20 minutes before") {
+		t.Errorf("also %q", e.Also)
+	}
+	if e = d.change(t, EventPatch{EventPlan: EventPlan{AlarmsAt: []time.Time{}}}, FutureEvents); strings.Contains(e.Also, "alarm") {
+		t.Errorf("no such alarm was touched: also %q", e.Also)
+	}
+}

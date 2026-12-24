@@ -1155,12 +1155,30 @@ static void applyPrivacy(EKEvent *e, NSDictionary *a) {
 	}
 }
 
+static NSString *spoken(NSDate *d, EKEvent *e) {
+	NSDateFormatter *f = [NSDateFormatter new];
+	f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+	f.timeZone = e.allDay || !e.timeZone ? NSTimeZone.localTimeZone : e.timeZone;
+	f.dateFormat = e.allDay ? @"yyyy-MM-dd" : @"yyyy-MM-dd HH:mm";
+	return [f stringFromDate:d];
+}
+
 // applyEventAlarms changes only the kind of alarm it is given.
 static void applyEventAlarms(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 	NSArray *before = [a[@"alarms"] isKindOfClass:NSArray.class] ? a[@"alarms"] : nil;
 	NSArray *at = [a[@"alarmsAt"] isKindOfClass:NSArray.class] ? a[@"alarmsAt"] : nil;
-	for (EKAlarm *x in [e.alarms copy])
-		if (!isPlace(x) && (x.absoluteDate ? at : before)) [e removeAlarm:x];
+	BOOL stayed = NO;
+	for (EKAlarm *x in [e.alarms copy]) {
+		if (isPlace(x) || !(x.absoluteDate ? at : before)) continue;
+		if (x.type == EKAlarmTypeEmail || x.type == EKAlarmTypeProcedure) {
+			stayed = YES;
+			continue;
+		}
+		if (!isPlain(x)) [also addObject:x.absoluteDate ? [NSString stringWithFormat:@"an alarm with a sound of its own went: at %@", spoken(x.absoluteDate, e)]
+			: [NSString stringWithFormat:@"an alarm with a sound of its own went: %g minutes before", x.relativeOffset ? -x.relativeOffset / 60 : 0]];
+		[e removeAlarm:x];
+	}
+	if (stayed) [also addObject:@"an alarm that sends an email or opens a file stayed, since it could not be put back; it is removed in the Calendar app"];
 	for (NSNumber *m in before) [e addAlarm:[EKAlarm alarmWithRelativeOffset:-60.0 * m.doubleValue]];
 	for (id t in at) {
 		NSDate *d = parseTime(str(t));
@@ -1274,14 +1292,6 @@ static void needFrom(Series *s, NSDictionary *a) {
 	for (EKEvent *x in s.found)
 		if (!next && x.startDate.timeIntervalSinceNow > 0) next = x.startDate;
 	fail([NSString stringWithFormat:@"since %@ %@", fmtTime(s.first, NO), fmtTime(next, NO)]);
-}
-
-static NSString *spoken(NSDate *d, EKEvent *e) {
-	NSDateFormatter *f = [NSDateFormatter new];
-	f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-	f.timeZone = e.allDay || !e.timeZone ? NSTimeZone.localTimeZone : e.timeZone;
-	f.dateFormat = e.allDay ? @"yyyy-MM-dd" : @"yyyy-MM-dd HH:mm";
-	return [f stringFromDate:d];
 }
 
 static EKEvent *occurrenceBefore(EKEvent *e, Series *s) {
