@@ -22,6 +22,7 @@ type draft struct {
 	// For a repeat, the other occurrences that the store would list, and whether those are all there can be.
 	others []other
 	sure   bool
+	first  time.Time // where the last call of create put it
 }
 
 type other struct {
@@ -77,18 +78,24 @@ func newEvent(d draft) draft {
 	return d
 }
 
-func (d draft) create(t *testing.T, p EventPlan) Event {
+func (d *draft) create(t *testing.T, p EventPlan) Event {
 	t.Helper()
 	e, err := d.CreateEvent(t.Context(), EventInput{Title: "Dentist", Notes: "bring the card", URL: "https://example.com/visit", EventPlan: p})
 	if err != nil {
 		t.Fatalf("create %+v: %v", p, err)
 	}
+	d.first = e.Start
 	return e
 }
 
+// change changes the event; a repeat from its first occurrence on when span is all.
 func (d draft) change(t *testing.T, p EventPatch, span Span) Event {
 	t.Helper()
-	e, err := d.UpdateEvent(t.Context(), "e", nil, p, span)
+	var first *time.Time
+	if span == FutureEvents {
+		first = &d.first
+	}
+	e, err := d.UpdateEvent(t.Context(), "e", first, p, span)
 	if err != nil {
 		t.Fatalf("update %+v: %v", p, err)
 	}
@@ -184,6 +191,7 @@ func TestChangingOneFieldOfAnEventLeavesTheRest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			d.first = want.Start
 			c.expect(&want)
 			if got, want := eventText(t, d.change(t, c.patch, FutureEvents)), eventText(t, want); got != want {
 				t.Errorf("got  %s\nwant %s", got, want)
@@ -305,7 +313,11 @@ func TestWhatACalendarDoesNotTakeIsRefusedInPlainWords(t *testing.T) {
 	} {
 		d := newEvent(c.d)
 		d.create(t, timed)
-		_, err := d.UpdateEvent(t.Context(), "e", nil, c.patch, c.span)
+		var from *time.Time
+		if c.span == FutureEvents {
+			from = &d.first
+		}
+		_, err := d.UpdateEvent(t.Context(), "e", from, c.patch, c.span)
 		if want := c.want; name == "a repeat for one" {
 			if !errors.Is(err, ErrNeedsOccurrence) {
 				t.Errorf("%s: err = %v", name, err)
@@ -327,7 +339,7 @@ func TestAnOldMacOSStillReadsAndChangesTheRest(t *testing.T) {
 }
 
 func TestOneOccurrenceKeepsWhatOnlyAWholeRepeatCanChange(t *testing.T) {
-	occ := day(3, 2, 18)
+	first, occ := day(3, 2, 18), day(3, 9, 18)
 	for name, c := range map[string]struct {
 		patch EventPatch
 		span  Span
@@ -339,13 +351,17 @@ func TestOneOccurrenceKeepsWhatOnlyAWholeRepeatCanChange(t *testing.T) {
 		"repeat of one":            {EventPatch{ClearRecurrence: true}, ThisEvent, &occ, false},
 		"repeat from one on":       {EventPatch{ClearRecurrence: true}, FutureEvents, &occ, true},
 		"calendar of one":          {EventPatch{CalendarID: ptr("c")}, ThisEvent, &occ, false},
+		"calendar from one on":     {EventPatch{CalendarID: ptr("c")}, FutureEvents, &occ, false},
+		"calendar of all":          {EventPatch{CalendarID: ptr("c")}, FutureEvents, nil, true},
+		"calendar from the first":  {EventPatch{CalendarID: ptr("c")}, FutureEvents, &first, true},
 		"privacy of one":           {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, ThisEvent, &occ, false},
 		"privacy from one on":      {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, &occ, false},
 		"privacy of all":           {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, nil, true},
+		"privacy from the first":   {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, &first, true},
 		"privacy beside the title": {EventPatch{Title: ptr("Doctor"), EventPlan: EventPlan{Privacy: "private"}}, ThisEvent, &occ, false},
 	} {
 		d := newEvent(draft{full: true})
-		d.create(t, EventPlan{Start: at(occ), Recurrence: daily()})
+		d.create(t, EventPlan{Start: at(first), Recurrence: daily()})
 		if _, err := d.UpdateEvent(t.Context(), "e", c.at, c.patch, c.span); (err == nil) != c.ok {
 			t.Errorf("%s: err = %v", name, err)
 		}
@@ -684,5 +700,70 @@ func TestGuestsOfOccurrencesChangedByHandAreCounted(t *testing.T) {
 	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
 	if e, err := d.AddFiles(t.Context(), "e", nil, FutureEvents, files, Guests{}); err != nil || strings.Contains(e.Also, "guests") {
 		t.Errorf("a repeat known to have none: also %q, %v", e.Also, err)
+	}
+}
+
+// With span all and no occurrence the first one ever is meant, and all since would go or move.
+func TestARepeatIsNotChangedFromItsBeginningWithoutAWord(t *testing.T) {
+	for name, p := range map[string]EventPatch{
+		"its end":      {ClearRecurrence: true},
+		"a new repeat": {EventPlan: EventPlan{Recurrence: daily()}},
+		"a new start":  {EventPlan: EventPlan{Start: "2026-06-01T18:00:00Z"}},
+		"a new end":    {EventPlan: EventPlan{End: "2026-06-01T18:00:00Z"}},
+		"all day":      {AllDay: ptr(true)},
+		"a new zone":   {TimeZone: ptr("Asia/Tokyo")},
+	} {
+		d := newEvent(draft{others: []other{{"2026-03-09T18:00:00Z", ""}, {"2126-03-16T18:00:00Z", ""}}})
+		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: &Recurrence{Frequency: "weekly"}})
+		_, err := d.UpdateEvent(t.Context(), "e", nil, p, FutureEvents)
+		var from FromWhen
+		if !errors.As(err, &from) || !from.First.Equal(day(3, 2, 18)) || !from.Next.Equal(time.Date(2126, 3, 16, 18, 0, 0, 0, time.UTC)) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	d := newEvent(draft{})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	if _, err := d.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("Doctor")}, FutureEvents); err != nil {
+		t.Errorf("a title drops nothing: %v", err)
+	}
+	d = newEvent(draft{})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+	if _, err := d.UpdateEvent(t.Context(), "e", nil, EventPatch{EventPlan: EventPlan{Recurrence: daily()}}, FutureEvents); err != nil {
+		t.Errorf("an event that did not repeat: %v", err)
+	}
+}
+
+func TestTheAnswerSaysWhatStaysOfARepeatAndWhatGoes(t *testing.T) {
+	past, later := other{"2026-02-23T18:00:00Z", ""}, []other{{"2026-03-09T18:00:00Z", ""}, {"2026-03-16T18:00:00Z", ""}}
+	for name, c := range map[string]struct {
+		others []other
+		sure   bool
+		patch  EventPatch
+		want   []string
+		never  string
+	}{
+		"its end":          {append(later, past), true, EventPatch{ClearRecurrence: true}, []string{"2026-02-23 18:00", "stay", "2026-03-09 18:00", "2026-03-16 18:00", "are gone"}, "without an end"},
+		"without a last":   {append(later, past), false, EventPatch{ClearRecurrence: true}, []string{"from 2026-03-09 18:00 on", "are gone"}, "2026-03-16"},
+		"from the first":   {later, true, EventPatch{ClearRecurrence: true}, []string{"none before"}, "2026-02-23"},
+		"a new repeat":     {append(later, past), true, EventPatch{EventPlan: EventPlan{Recurrence: daily()}}, []string{"2026-02-23 18:00", "stay", "from 2026-03-02 18:00 on", "new repeat"}, "2026-03-09"},
+		"moved":            {append(later, past), true, EventPatch{EventPlan: EventPlan{Start: "2026-03-02T19:00:00Z"}}, []string{"2026-02-23 18:00", "stay", "moved"}, "are gone"},
+		"only a new title": {append(later, past), true, EventPatch{Title: ptr("Doctor")}, nil, "stay"},
+	} {
+		d := newEvent(draft{others: c.others, sure: c.sure})
+		e, err := d.CreateEvent(t.Context(), EventInput{Title: "Class", TimeZone: "UTC", EventPlan: EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: &Recurrence{Frequency: "weekly"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e, err = d.UpdateEvent(t.Context(), "e", &e.Start, c.patch, FutureEvents); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(e.Also, w) {
+				t.Errorf("%s: no %q in %q", name, w, e.Also)
+			}
+		}
+		if strings.Contains(e.Also, c.never) {
+			t.Errorf("%s: %q in %q", name, c.never, e.Also)
+		}
 	}
 }

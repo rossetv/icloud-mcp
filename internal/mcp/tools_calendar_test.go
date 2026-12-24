@@ -418,3 +418,20 @@ func TestThePlaceOfAnEventComesWithItsAddress(t *testing.T) {
 		t.Errorf("an unclear place: %q, store reached %q", res.text(), f.gotID)
 	}
 }
+
+func TestAChangeToARepeatIsAskedFromWhichDateOn(t *testing.T) {
+	first, next := time.Date(2024, 1, 8, 18, 0, 0, 0, time.UTC), time.Date(2026, 12, 28, 18, 0, 0, 0, time.UTC)
+	for tool, args := range map[string]map[string]any{"calendar_update_event": {"id": "ev1", "span": "all", "clearRecurrence": true}, "calendar_delete_event": {"id": "ev1", "span": "all"}} {
+		res, entries := callWith(t, CalendarTools(&fakeCalendar{err: eventkit.FromWhen{First: first, Next: next}}, noPlaces, EventFiles{}), tool, args)
+		for _, want := range []string{"nothing was changed", "2024-01-08", "2026-12-28", "tell the owner", "whole history"} {
+			if !res.IsError || !strings.Contains(res.text(), want) || entries[0].Outcome != audit.OutcomeRefused {
+				t.Errorf("%s: no %q in %q, audit %+v", tool, want, res.text(), entries)
+			}
+		}
+	}
+	res, _ := callWith(t, CalendarTools(&fakeCalendar{returnedEv: eventkit.Event{ID: "ev1", Also: "later ones are gone"}}, noPlaces, EventFiles{}), "calendar_delete_event", map[string]any{"id": "ev1", "span": "all"})
+	var out eventDeletedOut
+	if decode(t, res, &out); out.Note != "later ones are gone" {
+		t.Errorf("note %q", out.Note)
+	}
+}

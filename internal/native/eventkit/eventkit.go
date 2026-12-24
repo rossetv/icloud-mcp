@@ -122,6 +122,12 @@ type Guests struct {
 
 func (g Guests) Error() string { return "the event has " + strconv.Itoa(g.Known) + " guests" }
 
+// FromWhen means that a change to a repeat did not say from which occurrence on. Without one the First ever
+// is meant, and every one since would go or move. Next is the first that is still to come, if any is known.
+type FromWhen struct{ First, Next time.Time }
+
+func (FromWhen) Error() string { return "this event repeats; say from which occurrence on" }
+
 // The conditions of the calendar store the tools report in plain words.
 var (
 	ErrNotFound   = errors.New("not found")
@@ -167,14 +173,23 @@ func bridgeError(msg string) error {
 		"this calendar does not take a travel time. To ring before leaving, give alarms that count from the start: the journey and the time before leaving, added up",
 		"this version of macOS does not let the program set the privacy; it is set in the Calendar app",
 		"this calendar does not take a private event",
-		"a repeat and its calendar are changed from an occurrence on, not for one alone: give span all",
-		"a repeating event has one privacy and one set of attachments for every occurrence, past ones too: leave occurrence out and give span all",
+		"a repeat is changed from an occurrence on, not for one alone: give span all",
+		"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, and as occurrence the first one or none",
 		"this version of macOS does not let the program change attachments; they are changed in the Calendar app",
 		"someone else organises this event, so only they can change its attachments", "this calendar does not take attachments",
 		"an event holds at most 20 attachments", "the attachments of an event may take 20 MB in all",
 		"macOS could not read the file, so nothing was attached", "the event has no such attachment; read it again",
 		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
+	}
+	if rest, ok := strings.CutPrefix(msg, "since "); ok {
+		first, next, _ := strings.Cut(rest, " ")
+		var from FromWhen
+		var err error
+		if from.First, err = time.Parse(time.RFC3339, first); err == nil {
+			from.Next, _ = time.Parse(time.RFC3339, next) // none is the zero time
+			return from
+		}
 	}
 	if rest, ok := strings.CutPrefix(msg, "guests "); ok {
 		n, unsure := strings.CutSuffix(rest, " unsure")

@@ -309,16 +309,6 @@ static void needOccurrence(EKEvent *e, NSDictionary *a) {
 		fail(@"this event repeats; say which occurrence");
 }
 
-// wholeOnly refuses a change that a repeating event holds once for all its occurrences, unless it reaches them all.
-static void wholeOnly(EKEvent *e, NSDictionary *a) {
-	if (!e.hasRecurrenceRules && !e.isDetached) return;
-	BOOL later = spanOf(a) == EKSpanFutureEvents;
-	if ((a[@"recurrence"] || a[@"clearRecurrence"] || a[@"calendarId"]) && !later)
-		fail(@"a repeat and its calendar are changed from an occurrence on, not for one alone: give span all");
-	if ((a[@"privacy"] || a[@"files"] || a[@"attachmentId"]) && !(later && !parseTime(str(a[@"occurrence"]))))
-		fail(@"a repeating event has one privacy and one set of attachments for every occurrence, past ones too: leave occurrence out and give span all");
-}
-
 static BOOL isInvited(EKEvent *e, NSString *email) {
 	for (EKParticipant *p in e.attendees)
 		if ([partEmail(p) caseInsensitiveCompare:email] == NSOrderedSame) return YES;
@@ -1255,6 +1245,75 @@ static void changeFiles(EKEvent *e, NSDictionary *a) {
 	}
 }
 
+// wholeOnly refuses a change that a repeating event holds once for all its occurrences, unless it reaches them all.
+static void wholeOnly(Series *s, NSDictionary *a) {
+	if (!s.first) return;
+	BOOL later = spanOf(a) == EKSpanFutureEvents;
+	NSDate *occ = parseTime(str(a[@"occurrence"]));
+	if ((a[@"recurrence"] || a[@"clearRecurrence"]) && !later) fail(@"a repeat is changed from an occurrence on, not for one alone: give span all");
+	if ((a[@"calendarId"] || a[@"privacy"] || a[@"files"] || a[@"attachmentId"]) && !(later && (!occ || fabs([occ timeIntervalSinceDate:s.first]) < 1)))
+		fail(@"a repeating event has one calendar, one privacy and one set of attachments for every occurrence, past ones too: give span all, and as occurrence the first one or none");
+}
+
+// cutsRepeat reports whether a change makes occurrences go or move, so that it matters from which one on.
+static BOOL cutsRepeat(NSDictionary *a) {
+	for (NSString *key in @[@"start", @"end", @"allDay", @"timeZone", @"recurrence", @"clearRecurrence", @"delete"])
+		if (a[key]) return YES;
+	return NO;
+}
+
+// needFrom refuses to cut a repeat when the call does not say where: EventKit would begin at the first occurrence ever.
+static void needFrom(Series *s, NSDictionary *a) {
+	if (!s.first || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a) || parseTime(str(a[@"occurrence"]))) return;
+	NSDate *next = nil;
+	for (EKEvent *x in s.found)
+		if (!next && x.startDate.timeIntervalSinceNow > 0) next = x.startDate;
+	fail([NSString stringWithFormat:@"since %@ %@", fmtTime(s.first, NO), fmtTime(next, NO)]);
+}
+
+static NSString *spoken(NSDate *d, EKEvent *e) {
+	NSDateFormatter *f = [NSDateFormatter new];
+	f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+	f.timeZone = e.allDay || !e.timeZone ? NSTimeZone.localTimeZone : e.timeZone;
+	f.dateFormat = e.allDay ? @"yyyy-MM-dd" : @"yyyy-MM-dd HH:mm";
+	return [f stringFromDate:d];
+}
+
+static EKEvent *occurrenceBefore(EKEvent *e, Series *s) {
+	EKEvent *before = nil;
+	for (EKEvent *x in s.found)
+		if ([x.startDate timeIntervalSinceDate:e.startDate] < -1) before = x;
+	return before;
+}
+
+// reachOf says what a change that cuts a repeat leaves as it was and what goes. Call it before the change, which moves e.
+static NSString *reachOf(EKEvent *e, NSDictionary *a, Series *s) {
+	if (!s.first || spanOf(a) != EKSpanFutureEvents || !cutsRepeat(a)) return nil;
+	EKEvent *before = occurrenceBefore(e, s), *next = nil;
+	for (EKEvent *x in s.found)
+		if (!next && [x.startDate timeIntervalSinceDate:e.startDate] > 1) next = x;
+	NSString *at = spoken(e.startDate, e), *last = s.sure ? [@" to " stringByAppendingString:spoken(s.found.lastObject.startDate, e)] : @"";
+	NSString *stay = before ? [NSString stringWithFormat:@"the occurrences before it, the last on %@, stay as they were", spoken(before.startDate, e)] : @"there were none before it";
+	NSString *later = next ? [NSString stringWithFormat:@"later ones, from %@ on%@, are gone", spoken(next.startDate, e), last] : @"there were no later ones";
+	if (a[@"delete"]) return [NSString stringWithFormat:@"the occurrence on %@ is gone; %@; %@", at, later, stay];
+	if (a[@"clearRecurrence"]) return [NSString stringWithFormat:@"the occurrence on %@ stays, now alone; %@; %@", at, later, stay];
+	if (a[@"recurrence"]) return [NSString stringWithFormat:@"from %@ on the new repeat is followed in place of the old one; %@", at, stay];
+	return [NSString stringWithFormat:@"the occurrence on %@ and later ones were changed, and moved if their time was; %@", at, stay];
+}
+
+// checkBefore makes sure that what was to stay of a repeat did.
+static void checkBefore(EKEvent *before, NSMutableArray *also) {
+	if (!before) return;
+	@try {
+		NSDate *from = [before.startDate dateByAddingTimeInterval:-1], *to = [before.startDate dateByAddingTimeInterval:1];
+		EKEventStore *fresh = [EKEventStore new];
+		for (EKEvent *x in [fresh eventsMatchingPredicate:[fresh predicateForEventsWithStartDate:from endDate:to calendars:nil]])
+			if (fabs([x.startDate timeIntervalSinceDate:before.startDate]) < 1 && [x.title isEqualToString:before.title]) return;
+	} @catch (NSException *ex) {
+	}
+	[also addObject:[NSString stringWithFormat:@"BUT the occurrence before it, on %@, was not found again: tell the owner, and look at the calendar", spoken(before.startDate, before)]];
+}
+
 // needGuests refuses to put a file before guests nobody was told about: the call has to say how many there are.
 // EventKit copies a file on a repeat to every occurrence that was changed by hand, so their guests count too.
 static void needGuests(Series *s, NSDictionary *a) {
@@ -1437,14 +1496,17 @@ static NSArray *draftSteps(NSDictionary *a) {
 		Series *series = draftSeries(e, full);
 		if (step[@"id"]) {
 			needOccurrence(e, step);
-			wholeOnly(e, step);
+			wholeOnly(series, step);
+			needFrom(series, step);
 			needGuests(series, step);
 		}
+		NSString *reach = step[@"id"] ? reachOf(e, step, series) : nil;
 		NSMutableArray *also = [NSMutableArray new];
 		NSArray *had = fileNames(e);
 		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
 		else also = applyEvent(e, step);
 		if (full[@"foreign"]) addForeignToEvent(e);
+		if (reach) [also addObject:reach];
 		tellRest(step, e, also);
 		tellGuests(step, e, series, also);
 		NSMutableDictionary *d = eventDict(e, YES);
@@ -1543,8 +1605,11 @@ static id run(NSString *op, NSDictionary *a) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		wholeOnly(e, a);
 		Series *series = seriesOf(e, a);
+		wholeOnly(series, a);
+		needFrom(series, a);
+		NSString *reach = reachOf(e, a, series);
+		EKEvent *before = reach ? occurrenceBefore(e, series) : nil;
 		__block NSMutableArray *also = nil;
 		changeAndSave(e, spanOf(a), ^{
 			if (str(a[@"calendarId"])) {
@@ -1555,6 +1620,8 @@ static id run(NSString *op, NSDictionary *a) {
 			}
 			also = applyEvent(e, a);
 		});
+		if (reach) [also addObject:reach];
+		checkBefore(before, also);
 		tellRest(a, e, also);
 		tellGuests(a, e, series, also);
 		return savedEvent(e, also);
@@ -1563,8 +1630,8 @@ static id run(NSString *op, NSDictionary *a) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		wholeOnly(e, a);
 		Series *series = seriesOf(e, a);
+		wholeOnly(series, a);
 		needGuests(series, a);
 		NSArray *had = fileNames(e);
 		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
@@ -1586,9 +1653,18 @@ static id run(NSString *op, NSDictionary *a) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		NSDictionary *d = eventDict(e, YES);
+		NSMutableDictionary *cut = [a mutableCopy], *d = eventDict(e, YES);
+		cut[@"delete"] = @YES;
+		Series *series = seriesOf(e, a);
+		needFrom(series, cut);
+		NSString *reach = reachOf(e, cut, series);
+		EKEvent *before = reach ? occurrenceBefore(e, series) : nil;
 		NSError *err = nil;
 		if (![store() removeEvent:e span:spanOf(a) commit:YES error:&err]) fail(saveFailure(err, @"could not delete the event"));
+		NSMutableArray *also = [NSMutableArray new];
+		if (reach) [also addObject:reach];
+		checkBefore(before, also);
+		d[@"also"] = also;
 		return d;
 	}
 	if ([op isEqualToString:@"reminders"]) {
