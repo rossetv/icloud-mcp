@@ -243,6 +243,29 @@ func TestHandedSendsNothingWhenWhatWasAskedAboutChanged(t *testing.T) {
 	})
 }
 
+func TestHandedSendsNothingWhenAMemberOfTheGroupChanged(t *testing.T) {
+	// The words read the same before and after: only who is in the group differs.
+	for name, group := range map[string]messages.ChatInfo{
+		"named":   {Group: true, Name: "Family", Participants: []string{"+15555550121", "+15555550122"}},
+		"unnamed": {Group: true, Participants: []string{"+15555550121", "+15555550122", "+15555550123", "+15555550124"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHandedRig(t)
+			const guid = "iMessage;+;chat1"
+			r.chats.chats[guid] = group
+			args := m{"file_id": r.hand(t, "a.pdf", pdf, longAgo), "chat": guid}
+			_, state := r.ask(t, handedMessagesTool, args)
+			group.Participants = slices.Clone(group.Participants)
+			group.Participants[len(group.Participants)-1] = "+15555550199"
+			r.chats.chats[guid] = group
+			if res := r.call(t, handedMessagesTool, args, state, "accept"); res.text() != string(changed) {
+				t.Errorf("result %q", res.text())
+			}
+			r.nothingSent(t)
+		})
+	}
+}
+
 func TestHandedFileIsSentOnceWhenTwoQuestionsAreBothAnsweredYes(t *testing.T) {
 	r := newHandedRig(t)
 	args := m{"file_id": r.hand(t, "a.pdf", pdf, longAgo), "to": "+15555550123"}

@@ -552,20 +552,21 @@ func (h *handedTools) known(ctx context.Context, handles []string) string {
 	return fmt.Sprintf(", %d of them not in your contacts", unknown)
 }
 
-// recipient works out who a send reaches: the way, and the words for who.
-func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, who string, err error) {
+// recipient works out who a send reaches: the way, the words for who, and for a
+// conversation everyone else in it, sorted, which the words need not name.
+func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, who string, members []string, err error) {
 	if err := to.Validate(); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if to.Handle != "" {
-		return "by iMessage", h.person(ctx, to.Handle), nil
+		return "by iMessage", h.person(ctx, to.Handle), nil, nil
 	}
 	c, err := h.chats.ChatByGUID(ctx, to.Chat)
 	if errors.Is(err, messages.ErrNoChat) {
-		return "", "", Problem("nothing was sent: no such conversation; list the conversations again")
+		return "", "", nil, Problem("nothing was sent: no such conversation; list the conversations again")
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	switch service, _, _ := strings.Cut(to.Chat, ";"); service {
 	case "iMessage":
@@ -575,16 +576,17 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	default:
 		way = "in Messages"
 	}
+	members = slices.Sorted(slices.Values(c.Participants))
 	switch {
 	case !c.Group && len(c.Participants) == 1:
-		return way, h.person(ctx, c.Participants[0]), nil
+		return way, h.person(ctx, c.Participants[0]), members, nil
 	case !c.Group:
-		return "", "", Problem("nothing was sent: it cannot be told who that conversation reaches; give the number or address in to")
+		return "", "", nil, Problem("nothing was sent: it cannot be told who that conversation reaches; give the number or address in to")
 	}
 	people := strconv.Itoa(len(c.Participants)+1) + " people"
 	if c.Name != "" {
 		// Anybody can give a group any name, so the question says how far the person knows it.
-		return way, "the group " + shown(c.Name) + ", " + people + h.known(ctx, c.Participants), nil
+		return way, "the group " + shown(c.Name) + ", " + people + h.known(ctx, c.Participants), members, nil
 	}
 	few := make([]string, 0, 3)
 	for _, p := range c.Participants[:min(len(c.Participants), 3)] {
@@ -594,7 +596,7 @@ func (h *handedTools) recipient(ctx context.Context, to messages.Target) (way, w
 	if more := len(c.Participants) - len(few); more > 0 {
 		who += fmt.Sprintf(" and %d more", more)
 	}
-	return way, who + " and you", nil
+	return way, who + " and you", members, nil
 }
 
 func (h *handedTools) askMessage(ctx context.Context, in handedMessageIn) (Question[handedMessageOut], error) {
@@ -607,13 +609,17 @@ func (h *handedTools) askMessage(ctx context.Context, in handedMessageIn) (Quest
 		return q, err
 	}
 	to := target(in.To, in.Chat)
-	way, who, err := h.recipient(ctx, to)
+	way, who, members, err := h.recipient(ctx, to)
 	if err != nil {
 		return q, err
 	}
 	q.Words = "iCloud: Send " + way + " to " + who + ", the file " + files[0].words + "? Submit sends it." + messageWords(in.Text)
 	q.Until = until
-	q.Bound = append([]string{way, "to", to.Handle, "chat", to.Chat, "text", in.Text}, bound(files)...)
+	q.Bound = []string{way, "to", to.Handle, "chat", to.Chat, "text", in.Text}
+	for _, p := range members {
+		q.Bound = append(q.Bound, "member", p)
+	}
+	q.Bound = append(q.Bound, bound(files)...)
 	q.Yes = func(ctx context.Context) (handedMessageOut, error) { return h.sendMessage(ctx, files, to, in.Text) }
 	return q, nil
 }

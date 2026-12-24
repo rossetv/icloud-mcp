@@ -21,7 +21,7 @@ The secret proves only that the caller knows it. You give it to your proxy, and 
 comes from and since when, and the question repeats that.
 
 Before such a file is sent, the question in the chat is written by this app from the file and recipient themselves, and
-the yes is tied to them, works once and is void after a restart. Its limits:
+the yes is tied to them (for a group, to exactly who is in it), works once and is void after a restart. Its limits:
 
 - The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
 - The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and
