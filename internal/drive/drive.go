@@ -375,7 +375,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 	sctx, cancel := d.scanContext(ctx)
 	defer cancel()
 	stop := errors.New("stop")
-	reached := cur
+	reached, shown := cur, ""
 	search := func(k int64, st target) error {
 		from := ""
 		if k == cur.At {
@@ -410,7 +410,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 					out.Entries = append(out.Entries, d.entry(st, rel, fi))
 				}
 			}
-			reached = paging.Position{At: k, ID: rel}
+			reached, shown = paging.Position{At: k, ID: rel}, st.show(rel)
 			return nil
 		})
 	}
@@ -438,7 +438,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 			if reached == cur {
 				return Found{}, sctx.Err() // a page whose cursor stands still would be followed for ever
 			}
-			out.Next, out.SearchedTo = reached.Cursor(), path.Join(starts[reached.At], reached.ID)
+			out.Next, out.SearchedTo = reached.Cursor(), shown
 			return out, nil
 		}
 		if err != nil {

@@ -256,6 +256,22 @@ type askedCtx struct {
 
 func (c askedCtx) Err() error { return c.err() }
 
+func TestSearchSaysHowFarItGotAsAPathOfTheDrive(t *testing.T) {
+	e := newEnv(t, true)
+	write(t, filepath.Join(e.base, "Work", "a", "plan"), "x")
+	write(t, filepath.Join(e.base, "Work", "b", "plan"), "x")
+	for _, folder := range []string{"Desktop", "Documents"} {
+		write(t, filepath.Join(e.home, folder, "a", "plan"), "x")
+		write(t, filepath.Join(e.home, folder, "b", "plan"), "x")
+	}
+	for under, want := range map[string]string{"Desktop": "Desktop/b", "Documents/a": "", "Documents": "Documents/b", "Work": "Work/b"} {
+		f, err := e.d.Search(ctx, "plan", under, 1, "")
+		if err != nil || f.SearchedTo != want {
+			t.Errorf("under %s: searched to %q, want %q, %v", under, f.SearchedTo, want, err)
+		}
+	}
+}
+
 func TestSearchRefusesACursorItDidNotGive(t *testing.T) {
 	e := newEnv(t, false)
 	for _, cursor := range []string{"?", paging.Position{At: 9, ID: "a"}.Cursor(), paging.Position{ID: "../a"}.Cursor()} {
