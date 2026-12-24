@@ -40,7 +40,7 @@ func (e env) cf(over map[string]string) string {
 		"limits":  `{}`,
 
 		"transcribe": `"http://127.0.0.1:8178/v1/audio/transcriptions"`,
-		"uploads":    `["https://budget.example.com/drop/","https://budget.example.com/drop#","https://b.example.com:8443/a/b.c#","https://192.0.2.1:8443/","https://a.example.com/x_1/~me/v1.2/"]`,
+		"uploads":    `["https://budget.example.com/drop#","https://b.example.com:8443/a/b.c#","https://192.0.2.1:8443/d#","https://a.example.com/x_1/~me/v1.2#"]`,
 		"routes":     `{}`,
 	}
 	for k, v := range over {
@@ -151,19 +151,19 @@ func TestLoadRefusals(t *testing.T) {
 func TestLoadRefusesAnUploadAddressThatIsNotPlainHTTPS(t *testing.T) {
 	e := newEnv(t)
 	for _, v := range []string{
-		"", "budget.example.com/drop/", "http://budget.example.com/drop/", "HTTPS://budget.example.com/drop/",
-		"https://budget.example.com", "https://budget.example.com/drop", "https:///drop/", "https://:443/drop/",
-		"https://budget.example.com:0/drop/", "https://budget.example.com:+443/drop/", "https://budget.example.com:/drop/", "https://me@budget.example.com/drop/", "https://me:pw@budget.example.com/drop/",
-		"https://budget.example.com/drop/?a=/", "https://budget.example.com/drop/#/", "https://budget.example.com/drop/?", "https://budget.example.com/drop/#",
-		"https://budget.example.com#", "https://budget.example.com/#", "https://budget.example.com/drop##", "https://budget.example.com/drop#x",
-		"https://budget.example.com/drop#/", "https://budget.example.com/drop?#", "https://budget.example.com/drop%23", "https://budget.example.com/a/..#",
-		"http://budget.example.com/drop#", "https://me@budget.example.com/drop#",
-		"https://budget.example.com/a/../drop/", "https://budget.example.com/./drop/", "https://budget.example.com//drop/",
-		"https://budget.example.com/%64rop/", `https://budget.example.com\drop/`, "https://budget.example.com/drop/ ", " https://budget.example.com/drop/",
-		"https://budget.example.com/drop/\n", "https://*.example.com/drop/",
+		"https://budget.example.com/drop/", "https://budget.example.com/drop", "https://budget.example.com/", "https://budget.example.com", "",
+		"budget.example.com/drop#", "http://budget.example.com/drop#", "HTTPS://budget.example.com/drop#",
+		"https://budget.example.com#", "https://budget.example.com/#", "https://budget.example.com/drop/#", "https:///drop#", "https://:443/drop#",
+		"https://budget.example.com:0/drop#", "https://budget.example.com:+443/drop#", "https://budget.example.com:/drop#",
+		"https://me@budget.example.com/drop#", "https://me:pw@budget.example.com/drop#", "https://*.example.com/drop#",
+		"https://budget.example.com/drop##", "https://budget.example.com/drop#x", "https://budget.example.com/drop#/",
+		"https://budget.example.com/drop?#", "https://budget.example.com/drop?a=1#", "https://budget.example.com/drop%23",
+		"https://budget.example.com/a/../drop#", "https://budget.example.com/./drop#", "https://budget.example.com/a/..#", "https://budget.example.com//drop#",
+		"https://budget.example.com/%64rop#", `https://budget.example.com\drop#`, "https://budget.example.com/drop #",
+		"https://budget.example.com/drop# ", " https://budget.example.com/drop#", "https://budget.example.com/drop#\n",
 	} {
-		_, err := e.load(t, e.cf(map[string]string{"uploads": fmt.Sprintf(`["https://archive.example.com/in/",%q]`, v)}))
-		if err == nil || !strings.Contains(err.Error(), "upload_links[1]") {
+		_, err := e.load(t, e.cf(map[string]string{"uploads": fmt.Sprintf(`["https://archive.example.com/in#",%q]`, v)}))
+		if err == nil || !strings.Contains(err.Error(), "upload_links[1]") || !strings.Contains(err.Error(), "such as https://budget.example.com/drop#") {
 			t.Errorf("%q: got %v", v, err)
 		}
 	}

@@ -60,10 +60,8 @@ func (*Unknown) Error() string { return "the app may have taken the file" }
 
 func (u *Unknown) Unwrap() error { return u.cause }
 
-// tokenHeader carries the token of a link that ends in # and the token.
-const tokenHeader = "X-Upload-Token"
-
-// Client posts files to links that start with one of its prefixes.
+// Client posts files to links that start with one of its prefixes, each an address
+// and a #. The token after it goes in a header and never in an address.
 type Client struct {
 	prefixes  []string
 	local     map[string]string // a prefix and the address on this Mac that stands in for it
@@ -115,11 +113,9 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	}
 	// An app on this Mac is asked as its public address would be.
 	public, _, _ := strings.Cut(strings.TrimPrefix(prefix, "https://"), "/")
-	address, inHeader := strings.CutSuffix(prefix, "#")
-	if stand, ok := c.local[prefix]; ok {
-		address, inHeader = stand, true
-	} else if !inHeader {
-		address += token
+	address, ok := c.local[prefix]
+	if !ok {
+		address = strings.TrimSuffix(prefix, "#")
 	}
 	var sent atomic.Bool
 	if len(file) == 0 {
@@ -132,9 +128,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	}
 	req.Host = public
 	req.Header.Set("Content-Type", "application/octet-stream")
-	if inHeader {
-		req.Header.Set(tokenHeader, token)
-	}
+	req.Header.Set("X-Upload-Token", token)
 	if len(file) > 0 {
 		// The transport asks for the body again to retry on another connection. Once
 		// any of it went out the app may have it, so there is no second one.

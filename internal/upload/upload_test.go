@@ -36,62 +36,40 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// kind is a way for a file to reach an app.
-type kind struct {
-	name   string
-	mark   string // what stands between /drop and the token in a link
-	header bool   // the token goes in the header and not in the address
-	local  bool   // the file goes to an address on this Mac instead
-}
-
-var (
-	inPath   = kind{name: "token in the path", mark: "/"}
-	inHeader = kind{name: "token in the header", mark: "#", header: true}
-	kinds    = []kind{inPath, inHeader,
-		{name: "token in the header, on this Mac", mark: "#", header: true, local: true},
-		{name: "token in the path, on this Mac", mark: "/", header: true, local: true}}
-)
-
-// app starts an app that takes uploads the way k says and returns a client that may
-// post there, with the prefix. It fails when a request comes in any other form.
-func app(t *testing.T, k kind, h2 bool, h http.HandlerFunc) (*Client, string) {
+// app starts an app that takes uploads at /drop, on the internet or on this Mac, and
+// returns a client that may post there, with the prefix. It fails when a request
+// comes in any other form than the one both have.
+func app(t *testing.T, local, h2 bool, h http.HandlerFunc) (*Client, string) {
 	t.Helper()
 	var public string
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		at, inPath := strings.CutPrefix(r.RequestURI, "/drop/")
 		values := r.Header.Values("X-Upload-Token")
-		switch {
-		case r.Method != http.MethodPost || r.Host != public:
-			t.Errorf("got a %s for %s, want a POST for %s", r.Method, r.Host, public)
-		case !k.header && (!inPath || !tokenRe.MatchString(at) || len(values) != 0):
-			t.Errorf("got %s with the header %q", r.RequestURI, values)
-		case k.header && (r.RequestURI != "/drop" || len(values) != 1 || !tokenRe.MatchString(values[0])):
-			t.Errorf("got %s with the header %q", r.RequestURI, values)
+		if r.Method != http.MethodPost || r.Host != public || r.RequestURI != "/drop" || len(values) != 1 || !tokenRe.MatchString(values[0]) {
+			t.Errorf("got %s %s for %s with the token header %q, want a POST for %s", r.Method, r.RequestURI, r.Host, values, public)
 		}
 		h(w, r)
 	}))
 	srv.EnableHTTP2 = h2
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	t.Cleanup(srv.Close)
-	if k.local {
+	if local {
 		srv.Start()
 		public = "budget.example.com"
-		prefix := "https://" + public + "/drop" + k.mark
-		return New([]string{"https://archive.example.com/in/", prefix}, map[string]string{prefix: srv.URL + "/drop"}), prefix
+		prefix := "https://" + public + "/drop#"
+		return New([]string{"https://archive.example.com/in#", prefix}, map[string]string{prefix: srv.URL + "/drop"}), prefix
 	}
 	srv.StartTLS()
 	public = strings.TrimPrefix(srv.URL, "https://")
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	prefix := srv.URL + "/drop" + k.mark
-	return NewWith([]string{"https://archive.example.com/in/", prefix}, nil, roots), prefix
+	prefix := srv.URL + "/drop#"
+	return NewWith([]string{"https://archive.example.com/in#", prefix}, nil, roots), prefix
 }
 
-// eachKind runs test for every way a file can reach an app.
-func eachKind(t *testing.T, test func(t *testing.T, k kind)) {
-	for _, k := range kinds {
-		t.Run(k.name, func(t *testing.T) { test(t, k) })
-	}
+// eachRoute runs test for an app on the internet and for one on this Mac.
+func eachRoute(t *testing.T, test func(t *testing.T, local bool)) {
+	t.Run("internet", func(t *testing.T) { test(t, false) })
+	t.Run("this Mac", func(t *testing.T) { test(t, true) })
 }
 
 // noToken fails when err, or any error it wraps, holds the token.
@@ -118,14 +96,14 @@ func noToken(t *testing.T, err error) {
 }
 
 func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		file := bytes.Repeat([]byte("%PDF-1.7"), 1<<17)
 		for name, h2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
 			t.Run(name, func(t *testing.T) {
-				if h2 && k.local {
+				if h2 && local {
 					t.Skip("HTTP/2 needs TLS")
 				}
-				c, prefix := app(t, k, h2, func(w http.ResponseWriter, r *http.Request) {
+				c, prefix := app(t, local, h2, func(w http.ResponseWriter, r *http.Request) {
 					if b, _ := io.ReadAll(r.Body); !bytes.Equal(b, file) {
 						t.Errorf("got %d bytes", len(b))
 					}
@@ -147,10 +125,10 @@ func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
 }
 
 func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		var status int
 		var body, wait string
-		c, prefix := app(t, k, false, func(w http.ResponseWriter, r *http.Request) {
+		c, prefix := app(t, local, false, func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			if status/100 == 3 {
 				w.Header().Set("Location", "/elsewhere/"+token)
@@ -203,18 +181,15 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 }
 
 func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		var asked atomic.Int32
-		c, prefix := app(t, k, false, func(w http.ResponseWriter, r *http.Request) {
+		c, prefix := app(t, local, false, func(w http.ResponseWriter, r *http.Request) {
 			asked.Add(1)
 			_, _ = io.Copy(io.Discard, r.Body)
 			_, _ = io.WriteString(w, `{}`)
 		})
-		host := strings.TrimSuffix(strings.TrimPrefix(prefix, "https://"), "/drop"+k.mark)
-		drop, other := "/drop"+k.mark, "#"
-		if k.mark == other {
-			other = "/"
-		}
+		const drop = "/drop#"
+		host := strings.TrimSuffix(strings.TrimPrefix(prefix, "https://"), drop)
 		for _, link := range []string{
 			"",
 			token,
@@ -248,10 +223,10 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 			strings.Replace(prefix, "https", "http", 1) + token,
 			strings.Replace(prefix, "https", "HTTPS", 1) + token,
 			strings.Replace(prefix, "https:", "", 1) + token,
-			strings.Replace(prefix, drop, "/DROP"+k.mark, 1) + token,
-			strings.Replace(prefix, drop, "/dropped"+k.mark, 1) + token,
-			strings.Replace(prefix, drop, "/x/../drop"+k.mark, 1) + token,
-			strings.Replace(prefix, drop, "//drop"+k.mark, 1) + token,
+			strings.Replace(prefix, drop, "/DROP#", 1) + token,
+			strings.Replace(prefix, drop, "/dropped#", 1) + token,
+			strings.Replace(prefix, drop, "/x/../drop#", 1) + token,
+			strings.Replace(prefix, drop, "//drop#", 1) + token,
 			strings.Replace(prefix, drop, "\\drop\\", 1) + token,
 			strings.Replace(prefix, drop, "/", 1) + token,
 			"https://" + host + "@evil.example" + drop + token,
@@ -259,7 +234,7 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 			"https://" + host + ".evil.example" + drop + token,
 			"https://127.0.0.1" + drop + token,
 			"https://evil.example" + drop + token,
-			"https://" + host + "/drop" + other + token,
+			"https://" + host + "/drop/" + token,
 			"https://" + host + "/drop" + token,
 			"https://" + host + "/drop##" + token,
 			"https://" + host + "/drop/#" + token,
@@ -270,10 +245,11 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 			"https://" + host + "/#" + token,
 			"https://" + host + "#" + token,
 			"https://evil.example/?" + prefix + token,
-			"https://ARCHIVE.example.com/in/" + token,
-			"https://archive.example.com./in/" + token,
-			"https://archive.example.com:443/in/" + token,
-			"https://archive.example.com/drop/" + token,
+			"https://ARCHIVE.example.com/in#" + token,
+			"https://archive.example.com./in#" + token,
+			"https://archive.example.com:443/in#" + token,
+			"https://archive.example.com/drop#" + token,
+			"https://archive.example.com/in/" + token,
 		} {
 			if _, err := c.Post(context.Background(), link, []byte("file")); !errors.Is(err, ErrLink) {
 				t.Errorf("%q: got %v", link, err)
@@ -294,13 +270,13 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 }
 
 func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		for name, h2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
 			t.Run(name, func(t *testing.T) {
-				if h2 && k.local {
+				if h2 && local {
 					t.Skip("HTTP/2 needs TLS")
 				}
-				c, prefix := app(t, k, h2, func(w http.ResponseWriter, r *http.Request) {
+				c, prefix := app(t, local, h2, func(w http.ResponseWriter, r *http.Request) {
 					if (r.ProtoMajor == 2) != h2 {
 						t.Errorf("spoke %s", r.Proto)
 					}
@@ -318,7 +294,7 @@ func TestARefusalBeforeTheWholeFileWasReadKeepsItsReason(t *testing.T) {
 }
 
 func TestAProxyFromTheEnvironmentIsNotUsed(t *testing.T) {
-	_, prefix := app(t, inPath, false, func(http.ResponseWriter, *http.Request) {})
+	_, prefix := app(t, false, false, func(http.ResponseWriter, *http.Request) {})
 	// Go never uses a proxy for 127.0.0.1, but does for this other name of the same Mac.
 	prefix = strings.Replace(prefix, "127.0.0.1", "0.0.0.0", 1)
 	_, _ = NewWith([]string{prefix}, nil, x509.NewCertPool()).Post(context.Background(), prefix+token, []byte("file"))
@@ -328,8 +304,8 @@ func TestAProxyFromTheEnvironmentIsNotUsed(t *testing.T) {
 }
 
 func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
-		c, prefix := app(t, k, false, func(_ http.ResponseWriter, r *http.Request) {
+	eachRoute(t, func(t *testing.T, local bool) {
+		c, prefix := app(t, local, false, func(_ http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			panic(http.ErrAbortHandler)
 		})
@@ -393,7 +369,7 @@ func h2App(t *testing.T, afterFile bool) (c *Client, prefix string, files *atomi
 	t.Cleanup(srv.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	prefix = srv.URL + "/drop/"
+	prefix = srv.URL + "/drop#"
 	return NewWith([]string{prefix}, nil, roots), prefix, files
 }
 
@@ -413,8 +389,8 @@ func TestAFileThatWentOutIsNeverSentAgainByItself(t *testing.T) {
 }
 
 func TestAnAnswerThatNetHTTPCannotReadDoesNotShowTheToken(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
-		c, prefix := app(t, k, false, func(w http.ResponseWriter, r *http.Request) {
+	eachRoute(t, func(t *testing.T, local bool) {
+		c, prefix := app(t, local, false, func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err != nil {
@@ -433,9 +409,9 @@ func TestAnAnswerThatNetHTTPCannotReadDoesNotShowTheToken(t *testing.T) {
 }
 
 func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		// The app hangs up when it has seen the headers, before it asks for the file.
-		c, prefix := app(t, k, false, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+		c, prefix := app(t, local, false, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 		if _, err := c.Post(context.Background(), prefix+token, []byte("file")); !errors.Is(err, ErrNotSent) {
 			t.Errorf("no byte went out: got %v", err)
 		}
@@ -448,10 +424,10 @@ func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
 }
 
 func TestAnAnswerBeforeTheFileWentOutIsNeverTaken(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		// The handler reads nothing, so the file is never asked for.
 		for body, status := range map[string]int{`<html>`: http.StatusServiceUnavailable, `{}`: http.StatusOK} {
-			c, prefix := app(t, k, false, func(w http.ResponseWriter, _ *http.Request) {
+			c, prefix := app(t, local, false, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, body)
 			})
@@ -483,11 +459,11 @@ func TestAFileForThisMacNeverGoesToTheInternetInstead(t *testing.T) {
 }
 
 func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {
-	eachKind(t, func(t *testing.T, k kind) {
+	eachRoute(t, func(t *testing.T, local bool) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		left := make(chan struct{})
-		c, prefix := app(t, k, false, func(_ http.ResponseWriter, r *http.Request) {
+		c, prefix := app(t, local, false, func(_ http.ResponseWriter, r *http.Request) {
 			defer close(left)
 			_, _ = io.Copy(io.Discard, r.Body)
 			cancel()
@@ -504,10 +480,10 @@ func TestASlowAppIsLeftWhenTheCallEnds(t *testing.T) {
 
 func TestNothingIsSentToAnAppThatIsAwayOrCannotProveItsName(t *testing.T) {
 	var asked atomic.Bool
-	_, prefix := app(t, inPath, false, func(http.ResponseWriter, *http.Request) { asked.Store(true) })
+	_, prefix := app(t, false, false, func(http.ResponseWriter, *http.Request) { asked.Store(true) })
 	gone := httptest.NewTLSServer(nil)
 	gone.Close()
-	for name, p := range map[string]string{"unknown certificate": prefix, "nobody there": gone.URL + "/drop/"} {
+	for name, p := range map[string]string{"unknown certificate": prefix, "nobody there": gone.URL + "/drop#"} {
 		_, err := NewWith([]string{p}, nil, x509.NewCertPool()).Post(context.Background(), p+token, []byte("file"))
 		if !errors.Is(err, ErrNotSent) {
 			t.Errorf("%s: got %v", name, err)

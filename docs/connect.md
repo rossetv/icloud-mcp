@@ -94,26 +94,25 @@ that service sends it on. A message that takes longer than `limits.call_timeout_
 ## Upload links
 
 Claude can file a mail attachment, such as a receipt, in another of your apps, if that app's connector gives out
-one-time upload links. Update iCloud MCP before you change these settings: an older version does not start with one it
-does not know. Then list where those links start, up to the token:
+one-time upload links such as `https://budget.example.com/drop#<token>`. List where those links start, up to the token:
 
 ```json
-"upload_links": ["https://budget.example.com/drop#", "https://archive.example.com/drop/"]
+"upload_links": ["https://budget.example.com/drop#", "https://archive.example.com/drop#"]
 ```
 
-| A link such as | gets the file at | with the token |
-|---|---|---|
-| `https://budget.example.com/drop#<token>` | `https://budget.example.com/drop` | in the header `X-Upload-Token`, never in the address |
-| `https://archive.example.com/drop/<token>` | the link itself | in the address |
+The file goes from this Mac straight to the app, never through Claude. Each address is `https`, with a path and a `#`
+after it, and must match the start of the link letter for letter; after it comes only a token of 20 to 128 letters,
+digits, `-` or `_`. List only addresses that are yours: Claude is not told to ask you before an upload.
 
-The file goes from this Mac straight to the app, never through Claude. Each address is `https`, ends in `#` or `/`, and
-must match the start of the link letter for letter; after it comes only a token of 20 to 128 letters, digits, `-` or
-`_`. List only addresses that are yours: Claude is not told to ask you before an upload.
+**Updating from 0.9.0 or before?** There an address ended in `/`, with the token in the path. That version does not
+start with the new settings, nor this one with the old, and an update that does not start is rolled back. So set
+`"upload_links": []`, update, then write `https://budget.example.com/drop#` for `https://budget.example.com/drop/`.
 
-The app gets one `POST` whose body is the file. It answers 200 or 201 and a JSON object of up to 8 KiB once it has taken
-the file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants
-Claude to wait. A 409 says that this file must not be sent again by any link. Three uploads run at once and others wait
-their turn, all within `limits.call_timeout_seconds`.
+The app gets one `POST` to the address before the `#`, with the token in the header `X-Upload-Token` and the file as the
+body. It answers 200 or 201 and a JSON object of up to 8 KiB once it has taken the file, or a 4xx or 5xx and
+`{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that
+this file must not be sent again by any link. Three uploads run at once and others wait their turn, all within
+`limits.call_timeout_seconds`.
 
 If the app, or a proxy in front of it, runs on this Mac, a file need not go out to the internet and back. Name its
 address here for one of the `upload_links`:
@@ -123,5 +122,5 @@ address here for one of the `upload_links`:
 ```
 
 Files for links that start with the first address then go to the second, a loopback address by number. The request is
-the same as from outside: the `Host` is `budget.example.com`, and the token is in `X-Upload-Token`, for links that end
-in `/<token>` too. If nothing answers there, nothing is sent: the file never takes the way out instead.
+the same as from outside, with `budget.example.com` as its `Host`. If nothing answers there, nothing is sent: the file
+never takes the way out instead.

@@ -27,7 +27,7 @@ const uploadToken = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
 
 // testUploads accepts links of apps that no test may reach.
 func testUploads() *upload.Client {
-	return upload.New([]string{"https://budget.example.com/drop#", "https://archive.example.com/in/"}, nil)
+	return upload.New([]string{"https://budget.example.com/drop#", "https://archive.example.com/in#"}, nil)
 }
 
 type uploadRig struct {
@@ -138,7 +138,7 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 		return func(w http.ResponseWriter, req *http.Request) {
 			_, _ = io.Copy(io.Discard, req.Body)
 			w.Header().Set("Retry-After", wait)
-			w.Header().Set("Location", "/drop/"+uploadToken)
+			w.Header().Set("Location", "/elsewhere/"+uploadToken)
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, body)
 		}
@@ -212,7 +212,7 @@ func TestTheLogTellsWhyAnUploadDidNotArrive(t *testing.T) {
 		"unknown certificate": {strange.URL, "CertificateVerificationError"},
 	} {
 		r := newUploadRig(t, nil)
-		prefix := tc.app + "/drop/"
+		prefix := tc.app + "/drop#"
 		r.deps.Tools = []Register{MailTools(r.store, r.app, r.markers, r.stage, upload.NewWith([]string{prefix}, nil, x509.NewCertPool()))}
 		r.h = newHandler(t, r.deps)
 		if res := r.upload(t, prefix+uploadToken); !strings.Contains(res.text(), "nothing was sent") {
