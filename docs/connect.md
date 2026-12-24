@@ -114,10 +114,11 @@ start with the new settings, nor this one with the old, and an update that does 
 The app gets one `POST` to the address before the `#`, with the token in the header `X-Upload-Token` and the file as the
 body. `X-Drop-Name` holds the file's name, percent-encoded; `X-Drop-Since`, when known, the date it came in; and
 `X-Drop-Place` `mail`, `drive` or `messages`. Once it has taken the file it answers 200 or 201 and a JSON object of up
-to 8 KiB that is not empty and has no `error`, such as `{"id": 7}`. If it has not, it answers a 4xx or 5xx and
+to 8 KiB that is not empty and has no `error`, such as `{"id": 7}`. If it has not, it answers a 4xx and
 `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that
-this file must not be sent again by any link. Three uploads run at once and others wait their turn, all within
-`limits.call_timeout_seconds`.
+this file must not be sent again by any link. A 5xx does not say that the file was not taken: once any of the file has
+gone, Claude is told that it is not known whether it arrived. Three uploads run at once and others wait their turn, all
+within `limits.call_timeout_seconds`.
 
 For an app that cannot take HEIC photos, or only small ones, set limits under its address, letter for letter as in
 `upload_links`:
