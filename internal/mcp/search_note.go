@@ -3,7 +3,7 @@ package mcp
 import "strings"
 
 // searchOn belongs in the description of a search that can stop before its end.
-const searchOn = "While a page has a next there is more to search, even if the page is empty: pass it back as cursor to go on. "
+const searchOn = "While a page has a next there is more to search, even if the page is empty: pass it back as cursor, with the same other arguments, to go on. "
 
 // searchNote says what a page of a search leaves open, so that it does not read as "no results".
 // soFar is where nothing was found yet, and unread what could not be searched.

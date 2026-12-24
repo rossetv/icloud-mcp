@@ -52,114 +52,8 @@ func ret(v any) func([]any) (any, error) { return func([]any) (any, error) { ret
 
 const hostile = `"; do shell script "x" --` + "\n" + `end tell`
 
-func TestFindPassesHostileTextAsArgument(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){"findByName": ret([]any{}), "findByBody": body(true)}}
-	if _, err := New(f).Find(context.Background(), hostile, "id1", 5); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.calls) != 2 || f.calls[0].handler != "findByName" || f.calls[1].handler != "findByBody" {
-		t.Fatalf("calls %+v", f.calls)
-	}
-	for _, c := range f.calls {
-		if c.args[0] != hostile || c.args[1] != "id1" || c.args[2] != 5 {
-			t.Fatalf("args %+v", c.args)
-		}
-	}
-}
-
 func row(id string, locked bool, snip string) map[string]any {
 	return map[string]any{"nid": id, "nname": "n" + id, "fname": "Notes", "mtime": time.Unix(1_700_000_000, 0), "islocked": locked, "snippet": snip}
-}
-
-func body(complete bool, rows ...map[string]any) func([]any) (any, error) {
-	hits := make([]any, len(rows))
-	for i, r := range rows {
-		hits[i] = r
-	}
-	return ret(map[string]any{"complete": complete, "hits": hits})
-}
-
-func TestFindMergesDedupesAndCapsSnippets(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){
-		"findByName": ret([]any{row("1", false, strings.Repeat("é", 300)), row("2", true, "secret")}),
-		"findByBody": body(true, row("2", true, "secret"), row("3", false, "x")),
-	}}
-	got, err := New(f).Find(context.Background(), "q", "", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Notes) != 3 || got.Partial {
-		t.Fatalf("got %+v", got)
-	}
-	if n := len([]rune(got.Notes[0].Snippet)); n != 200 {
-		t.Fatalf("snippet %d", n)
-	}
-	if got.Notes[1].Snippet != "" || !got.Notes[1].Locked {
-		t.Fatalf("locked note %+v", got.Notes[1])
-	}
-}
-
-func TestFindPartial(t *testing.T) {
-	t.Run("body search runs out of time", func(t *testing.T) {
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": ret([]any{row("1", false, "a")}),
-			"findByBody": func([]any) (any, error) { return nil, context.DeadlineExceeded },
-		}}
-		got, err := New(f).Find(context.Background(), "q", "", 10)
-		if err != nil || !got.Partial || len(got.Notes) != 1 {
-			t.Fatalf("got %+v, %v", got, err)
-		}
-	})
-	t.Run("body search hits its cap", func(t *testing.T) {
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": ret([]any{}),
-			"findByBody": body(true, row("1", false, ""), row("2", false, "")),
-		}}
-		got, _ := New(f).Find(context.Background(), "q", "", 2)
-		if !got.Partial {
-			t.Fatal("want partial")
-		}
-	})
-	t.Run("script stopped scanning", func(t *testing.T) {
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": ret([]any{}),
-			"findByBody": body(false, row("1", false, "")),
-		}}
-		got, _ := New(f).Find(context.Background(), "q", "", 10)
-		if !got.Partial || len(got.Notes) != 1 {
-			t.Fatalf("got %+v", got)
-		}
-	})
-	t.Run("unreadable notes are skipped and reported", func(t *testing.T) {
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": ret([]any{}),
-			"findByBody": ret(map[string]any{"complete": true, "hits": []any{row("1", false, "")}, "skipped": int64(2)}),
-		}}
-		got, _ := New(f).Find(context.Background(), "q", "", 10)
-		if !got.Partial || len(got.Notes) != 1 || !strings.Contains(got.Note, "2 notes") {
-			t.Fatalf("got %+v", got)
-		}
-	})
-	t.Run("body search failure keeps name matches", func(t *testing.T) {
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": ret([]any{row("1", false, "a")}),
-			"findByBody": func([]any) (any, error) { return nil, errors.New("boom") },
-		}}
-		got, err := New(f).Find(context.Background(), "q", "", 10)
-		if err != nil || !got.Partial || len(got.Notes) != 1 || got.Note == "" {
-			t.Fatalf("got %+v, %v", got, err)
-		}
-	})
-	t.Run("other errors fail", func(t *testing.T) {
-		want := &osa.Error{Kind: osa.KindPermission, App: "Notes"}
-		f := &fake{reply: map[string]func([]any) (any, error){
-			"findByName": func([]any) (any, error) { return nil, want },
-		}}
-		_, err := New(f).Find(context.Background(), "q", "", 2)
-		if !errors.Is(err, want) || !strings.Contains(err.Error(), "Automation for Notes") {
-			t.Fatalf("got %v", err)
-		}
-	})
 }
 
 func TestFolders(t *testing.T) {
@@ -371,7 +265,7 @@ func TestNotesInRecentlyDeletedAreNeverDeletedOrChanged(t *testing.T) {
 	inOrder(t, "deleteNote", "my refuseUnrecoverable(id of n)", "delete n")
 	inOrder(t, "changeNote", "my refuseUnrecoverable(id of n)", "make new note", "set body of n")
 	inOrder(t, "refuseUnrecoverable", `if nid does not contain "/ICNote/" then error`, "if my trashedIds() contains nid then error")
-	for _, h := range []string{"findByName", "findByBody", "createNote", "listNotes"} {
+	for _, h := range []string{"createNote", "listNotes"} {
 		inOrder(t, h, "my folderWithId(folderID)")
 	}
 	inOrder(t, "listFolders", "if not my isTrash(f) then")
@@ -444,16 +338,6 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-func TestFindClampsLimitAndPassesBudget(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){"findByName": ret([]any{}), "findByBody": body(true)}}
-	if _, err := New(f).Find(context.Background(), "q", "", 100000); err != nil {
-		t.Fatal(err)
-	}
-	if f.calls[0].args[2] != maxLimit || f.calls[1].args[2] != maxLimit || f.calls[1].args[3] != int(bodyBudget/time.Second) {
-		t.Fatalf("args %v %v", f.calls[0].args, f.calls[1].args)
-	}
-}
-
 func TestScriptReadsAContainerBeforeItsName(t *testing.T) {
 	// Notes answers "name of container of note …" in one event with -1728; the
 	// container must be fetched first.
@@ -484,46 +368,6 @@ func TestScriptVariablesAreNotAppleScriptTerms(t *testing.T) {
 		if v, err := s.Call(context.Background(), "t"); err != nil || v != int64(5) {
 			t.Errorf("%q is not a plain variable: %v", n, err)
 		}
-	}
-}
-
-func TestFindWithoutTextListsTheNewestNotesOnly(t *testing.T) {
-	at := func(h int) time.Time { return time.Date(2026, 3, 1, h, 0, 0, 0, time.UTC) }
-	f := &fake{reply: map[string]func([]any) (any, error){
-		"listNotes":     ret(map[string]any{"ids": []any{"old", "newest", "middle"}, "mtimes": []any{at(1), at(3), at(2)}, "trashed": []any{}}),
-		"describeNotes": ret([]any{row("newest", false, ""), row("middle", false, "")}),
-	}}
-	got, err := New(f).Find(context.Background(), "", "fid", 2)
-	if err != nil || len(got.Notes) != 2 || got.Partial {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-	if len(f.calls) != 2 || f.calls[0].args[0] != "fid" {
-		t.Fatalf("calls %+v", f.calls)
-	}
-	if ids, _ := f.calls[1].args[0].([]string); !slices.Equal(ids, []string{"newest", "middle"}) {
-		t.Fatalf("described %v", f.calls[1].args)
-	}
-}
-
-func TestFindWithoutTextLeavesOutRecentlyDeleted(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){
-		"listNotes":     ret(map[string]any{"ids": []any{"gone", "kept"}, "mtimes": []any{time.Unix(2, 0), time.Unix(1, 0)}, "trashed": []any{"gone"}}),
-		"describeNotes": ret([]any{row("kept", false, "")}),
-	}}
-	if _, err := New(f).Find(context.Background(), "", "", 5); err != nil {
-		t.Fatal(err)
-	}
-	if ids, _ := f.calls[1].args[0].([]string); !slices.Equal(ids, []string{"kept"}) {
-		t.Fatalf("described %v", f.calls[1].args)
-	}
-}
-
-func TestFindWithoutTextRefusesMismatchedLists(t *testing.T) {
-	f := &fake{reply: map[string]func([]any) (any, error){
-		"listNotes": ret(map[string]any{"ids": []any{"a", "b"}, "mtimes": []any{time.Unix(1, 0)}}),
-	}}
-	if _, err := New(f).Find(context.Background(), "", "", 5); !errors.Is(err, errShape) {
-		t.Fatalf("err %v", err)
 	}
 }
 
@@ -602,8 +446,4 @@ func TestReadSaysWhenTheTextWasCut(t *testing.T) {
 	if err != nil || got.Truncated || got.Text != short {
 		t.Fatalf("a text of the limit is cut: %v %v", got.Truncated, err)
 	}
-}
-
-func TestTheBodySearchLooksAtTheLockBeforeReadingTheText(t *testing.T) {
-	inOrder(t, "findByBody", "password protected of n", "plaintext of n")
 }

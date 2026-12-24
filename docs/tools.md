@@ -42,8 +42,8 @@ Reminder are set in the Reminders app: Claude cannot see or set them, but an ala
 Reminder does.
 
 **Notes** are not changed or trashed when shared, or when the account has no Recently Deleted. Nor are locked notes
-changed, or ones with attachments, checklists, tables or drawings. With very many notes, `notes_find` may stop early
-and say the result is partial.
+changed, or ones with attachments, checklists, tables or drawings. Notes answers slowly: with very many notes a search
+may stop before the oldest; it then says so, and Claude can go on from there. A locked note is found by its name only.
 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
 three. It saves files up to 10 MB.

@@ -2,17 +2,22 @@
 package notes
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/rossetv/icloud-mcp/internal/mime"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 //go:embed scripts/notes.applescript
@@ -31,9 +36,9 @@ var _ Runner = (*osa.Script)(nil)
 const (
 	defaultLimit = 20
 	snippetLen   = 200
-	bodyBudget   = 20 * time.Second
 	maxTextLen   = 200_000
 	maxLimit     = 100
+	searchBatch  = 100 // notes whose text one script call searches
 )
 
 var (
@@ -90,12 +95,14 @@ type Note struct {
 	Snippet          string
 }
 
-// Found is the result of Find; Partial means the body search did not finish.
+// Found is one page of the result of Find.
 type Found struct {
-	Notes   []Note
-	Partial bool
-	// Note says in plain words why the result is partial, when it is for a reason other than time or the cap.
-	Note string
+	Notes      []Note
+	Next       string    // empty once every note was searched
+	SearchedTo time.Time // the creation date the text search got back to, when it is not finished
+	Locked     int       // locked notes the text search had to pass over
+	Skipped    int       // notes whose text could not be read
+	Total      int       // without text: how many notes there are to list
 }
 
 type Content struct {
@@ -120,96 +127,220 @@ func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 	return out, nil
 }
 
-// Find matches note names first, then bodies within a time budget. Empty text
-// lists the most recently changed notes.
-func (c *Client) Find(ctx context.Context, text, folderID string, limit int) (Found, error) {
+// Find looks for text in note names first and then in the text of the other notes, each newest
+// first, until the page is full, nothing is left or its time is up. cursor is the Next of a
+// previous page, or empty. Empty text lists the most recently changed notes.
+func (c *Client) Find(ctx context.Context, text, folderID string, limit int, cursor string) (Found, error) {
 	if limit <= 0 {
 		limit = defaultLimit
 	}
 	limit = min(limit, maxLimit)
-	if text == "" {
-		return c.newest(ctx, folderID, limit)
-	}
-	rows, err := c.list(ctx, "findByName", text, folderID, limit)
+	all, err := c.listNotes(ctx, folderID)
 	if err != nil {
 		return Found{}, err
 	}
-	res := Found{Notes: toNotes(rows)}
-	if len(res.Notes) >= limit {
-		return res, nil
+	if text != "" {
+		return c.search(ctx, all, text, limit, cursor)
 	}
-	bctx, cancel := context.WithTimeout(ctx, bodyBudget+5*time.Second)
-	defer cancel()
-	m, err := c.get(bctx, "findByBody", text, folderID, limit, int(bodyBudget/time.Second))
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		res.Partial = true
-	case err != nil:
-		res.Partial = true
-		res.Note = "the search of note text failed, so only matches on note names are shown"
-	default:
-		seen := map[string]bool{}
-		for _, n := range res.Notes {
-			seen[n.ID] = true
-		}
-		hits, _ := m["hits"].([]any)
-		for _, e := range hits {
-			row, _ := e.(map[string]any)
-			n := toNote(row)
-			if !seen[n.ID] && len(res.Notes) < limit {
-				res.Notes = append(res.Notes, n)
-			}
-		}
-		res.Partial = !boolean(m, "complete") || len(hits) >= limit
-		if k := int(num(m, "skipped")); k > 0 {
-			res.Partial = true
-			res.Note = fmt.Sprintf("%d notes could not be read and were skipped", k)
-		}
-	}
-	return res, nil
+	slices.SortStableFunc(all, func(a, b listed) int { return b.Modified.Compare(a.Modified) })
+	ns, err := c.describe(ctx, all[:min(limit, len(all))])
+	return Found{Notes: ns, Total: len(all)}, err
 }
 
-// newest reads every note's id and date in one event each, which stays fast
-// over thousands of notes, then describes only the newest.
-func (c *Client) newest(ctx context.Context, folderID string, limit int) (Found, error) {
+// listed is what one event each reads of every note, which stays fast over thousands of notes.
+type listed struct {
+	Note
+	created time.Time
+}
+
+func (c *Client) listNotes(ctx context.Context, folderID string) ([]listed, error) {
 	m, err := c.get(ctx, "listNotes", folderID)
 	if err != nil {
-		return Found{}, err
+		return nil, err
 	}
-	ids, _ := m["ids"].([]any)
-	dates, _ := m["mtimes"].([]any)
-	if len(ids) != len(dates) {
-		return Found{}, fmt.Errorf("listNotes: %w", errShape)
+	column := func(k string) []any { l, _ := m[k].([]any); return l }
+	ids, names, created, changed, locked := column("ids"), column("nnames"), column("ctimes"), column("mtimes"), column("lockeds")
+	for _, l := range [][]any{names, created, changed, locked} {
+		if len(l) != len(ids) {
+			return nil, fmt.Errorf("listNotes: %w", errShape)
+		}
 	}
 	trashed := map[string]bool{}
 	for _, id := range strs(m, "trashed") {
 		trashed[id] = true
 	}
-	type dated struct {
-		id string
-		t  time.Time
-	}
-	all := make([]dated, 0, len(ids))
+	all := make([]listed, 0, len(ids))
 	for i := range ids {
-		id, _ := ids[i].(string)
-		t, _ := dates[i].(time.Time)
-		if !trashed[id] {
-			all = append(all, dated{id, t})
+		var n listed
+		n.ID, _ = ids[i].(string)
+		n.Name, _ = names[i].(string)
+		n.created, _ = created[i].(time.Time)
+		n.Modified, _ = changed[i].(time.Time)
+		n.Locked, _ = locked[i].(bool)
+		if !trashed[n.ID] {
+			all = append(all, n)
 		}
 	}
-	slices.SortStableFunc(all, func(a, b dated) int { return b.t.Compare(a.t) })
-	pick := make([]string, 0, min(limit, len(all)))
-	for _, d := range all[:min(limit, len(all))] {
-		pick = append(pick, d.id)
+	return all, nil
+}
+
+// describe adds the folder and the start of the text. A note that cannot be read keeps what the list said.
+func (c *Client) describe(ctx context.Context, picked []listed) ([]Note, error) {
+	if len(picked) == 0 {
+		return nil, nil
 	}
-	if len(pick) == 0 {
-		return Found{}, nil
+	ids := make([]string, len(picked))
+	for i, n := range picked {
+		ids[i] = n.ID
 	}
-	rows, err := c.list(ctx, "describeNotes", pick)
+	rows, err := c.list(ctx, "describeNotes", ids)
 	if err != nil {
-		return Found{}, err
+		return nil, err
 	}
-	return Found{Notes: toNotes(rows)}, nil
+	known := map[string]Note{}
+	for _, n := range toNotes(rows) {
+		known[n.ID] = n
+	}
+	out := make([]Note, len(picked))
+	for i, n := range picked {
+		out[i] = n.Note
+		if d, ok := known[n.ID]; ok {
+			out[i] = d
+		}
+	}
+	return out, nil
+}
+
+// A search goes through the names, then the texts; its cursor starts with which. It goes by the
+// date a note was made, not changed, so that an edit between two pages does not move a note.
+const (
+	inNames = "n"
+	inTexts = "t"
+)
+
+func (n listed) position(phase string) paging.Position {
+	return paging.Position{At: n.created.Unix(), ID: phase + n.ID}
+}
+
+// after keeps the notes that come after a position, newest first.
+func after(ns []listed, p paging.Position, phase string) []listed {
+	var out []listed
+	for _, n := range ns {
+		if q := n.position(phase); q.At < p.At || q.At == p.At && q.ID < p.ID {
+			out = append(out, n)
+		}
+	}
+	slices.SortFunc(out, func(a, b listed) int {
+		return cmp.Or(b.created.Compare(a.created), strings.Compare(b.ID, a.ID))
+	})
+	return out
+}
+
+func (c *Client) search(ctx context.Context, all []listed, text string, limit int, cursor string) (Found, error) {
+	at := paging.Position{At: math.MaxInt64, ID: inNames}
+	if cursor != "" {
+		var err error
+		if at, err = paging.Parse(cursor); err != nil {
+			return Found{}, err
+		}
+		if !strings.HasPrefix(at.ID, inNames) && !strings.HasPrefix(at.ID, inTexts) {
+			return Found{}, paging.ErrCursor
+		}
+	}
+	fold := func(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+	var named, rest []listed
+	for _, n := range all {
+		if strings.Contains(fold(n.Name), fold(text)) {
+			named = append(named, n)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	var res Found
+	if strings.HasPrefix(at.ID, inNames) {
+		named = after(named, at, inNames)
+		page := named[:min(limit, len(named))]
+		var err error
+		if res.Notes, err = c.describe(ctx, page); err != nil {
+			return Found{}, err
+		}
+		if len(page) < len(named) {
+			res.Next = page[limit-1].position(inNames).Cursor()
+			return res, nil
+		}
+		at = paging.Position{At: math.MaxInt64, ID: inTexts}
+	}
+	rest = after(rest, at, inTexts)
+
+	sctx, cancel := paging.ScanContext(ctx)
+	defer cancel()
+	end, _ := sctx.Deadline()
+	passed, found := 0, false
+	var err error
+	for passed < len(rest) && len(res.Notes) < limit && !found && sctx.Err() == nil {
+		batch := rest[passed:min(passed+searchBatch, len(rest))]
+		var hits []Note
+		var n, skipped int
+		n, hits, skipped, err = c.searchTexts(ctx, end, text, batch, limit-len(res.Notes))
+		found = len(hits) > 0
+		res.Notes = append(res.Notes, hits...)
+		res.Skipped += skipped
+		passed += n
+		if n < len(batch) {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return Found{}, ctx.Err()
+	}
+	for _, n := range rest[:passed] {
+		if n.Locked {
+			res.Locked++
+		}
+	}
+	if passed == len(rest) {
+		return res, nil
+	}
+	if passed > 0 {
+		at, res.SearchedTo = rest[passed-1].position(inTexts), rest[passed-1].created
+	} else if len(res.Notes) == 0 {
+		// Nothing was searched: a page whose cursor stands still would be followed for ever.
+		return Found{}, cmp.Or(err, error(context.DeadlineExceeded))
+	}
+	res.Next = at.Cursor()
+	return res, nil
+}
+
+// searchTexts looks for text in the notes of batch and says how many of them it went through.
+// It looks until end, and has a little longer to answer. A locked note has no text to read.
+func (c *Client) searchTexts(ctx context.Context, end time.Time, text string, batch []listed, limit int) (passed int, hits []Note, skipped int, err error) {
+	var ids []string
+	var at []int // where each of ids is in batch
+	for i, n := range batch {
+		if !n.Locked {
+			ids, at = append(ids, n.ID), append(at, i)
+		}
+	}
+	if len(ids) == 0 {
+		return len(batch), nil, 0, nil
+	}
+	left := max(0, time.Until(end))
+	ctx, cancel := context.WithTimeout(ctx, left+5*time.Second)
+	defer cancel()
+	m, err := c.get(ctx, "searchNotes", text, ids, limit, int(left/time.Second))
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	rows, _ := m["hits"].([]any)
+	for _, r := range rows {
+		row, _ := r.(map[string]any)
+		hits = append(hits, toNote(row))
+	}
+	passed = len(batch)
+	if n := int(num(m, "passed")); n < len(ids) {
+		passed = at[n]
+	}
+	return passed, hits, int(num(m, "skipped")), nil
 }
 
 func (c *Client) Read(ctx context.Context, id string) (Content, error) {
