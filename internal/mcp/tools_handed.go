@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
@@ -269,9 +268,9 @@ func (h *handedTools) person(ctx context.Context, handle string) string {
 }
 
 // seen refuses text holding characters a question would leave out, which the
-// person would send without seeing. The joiner inside emoji is let through.
+// person would send without seeing.
 func seen(what, s string) error {
-	if strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) && !unicode.IsSpace(r) && r != '\u200d' }) {
+	if waiting.Visible(s, -1) != s {
 		return Problem("nothing was sent: the " + what + " holds characters that cannot be seen; write it again without them")
 	}
 	return nil

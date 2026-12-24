@@ -11,10 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 // Question is what a call of an asking tool comes down to.
@@ -229,16 +230,7 @@ var plainQuotes = strings.NewReplacer("‘", "'", "’", "'", "‚", "'", "‛",
 // close, on one line, without control, direction or other unseen characters,
 // and cut after most characters.
 func quoted(s string, most int) string {
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case unicode.IsSpace(r):
-			return ' '
-		case !unicode.IsPrint(r):
-			return -1
-		}
-		return r
-	}, s)
-	s = plainQuotes.Replace(strings.Join(strings.Fields(s), " "))
+	s = plainQuotes.Replace(strings.Join(strings.Fields(waiting.Visible(s, -1)), " "))
 	if r := []rune(s); len(r) > most {
 		s = string(r[:most]) + "..."
 	}

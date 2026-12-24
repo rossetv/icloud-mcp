@@ -24,7 +24,8 @@ Before such a file is sent, the question in the chat is written by this app from
 the yes is tied to them, works once and is void after a restart. Its limits:
 
 - The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
-- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes.
+- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and
+  what cannot be seen in it is replaced with `_` when it arrives, so the name you read is the name sent.
 - Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
   read them before you say yes.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.

@@ -371,11 +371,19 @@ func TestAnUnknownSourceIsRefused(t *testing.T) {
 func TestANameIsMadeSafeBeforeItIsKept(t *testing.T) {
 	s := newStore(t)
 	for given, want := range map[string]string{
-		"../../x/y.pdf":                   "_.._x_y.pdf",
-		"a\nb\u202efdp.exe":               "a_b_fdp.exe",
-		"":                                "file.pdf",
-		" .. ":                            "file.pdf",
-		strings.Repeat("é", 200) + ".pdf": strings.Repeat("é", 125) + ".pdf",
+		"../../x/y.pdf":     "_.._x_y.pdf",
+		"a\nb\u202efdp.exe": "a_b_fdp.exe",
+		"":                  "file.pdf",
+		" .. ":              "file.pdf",
+		// Nothing unseen is kept: tag letters, a zero-width space, a soft hyphen, fillers, a blank.
+		"a\U000E0053\U000E0045\u200b\u00ad.pdf":               "a____.pdf",
+		"a\u3164\u115f\u1160\uffa0\u2800\U000E0100\ufe00.pdf": "a_______.pdf",
+		"a\u200d\u200d\ufe0f.pdf":                             "a\u200d__.pdf",
+		".\u200da.pdf":                                        "_a.pdf",
+		"a    b\u00a0\u202fc.pdf":                             "a b c.pdf",
+		// Emoji stay whole.
+		"\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525.pdf": "\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525.pdf",
+		strings.Repeat("é", 200) + ".pdf":                             strings.Repeat("é", 125) + ".pdf",
 	} {
 		if f := handOver(t, s, given, pdf); f.Name != want {
 			t.Errorf("%q kept as %q, want %q", given, f.Name, want)

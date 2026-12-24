@@ -288,6 +288,13 @@ func TestHandedMessageSendsTheFileThenTheTextAndStillAcceptsTheYesMinutesLater(t
 	}
 }
 
+func TestHandedQuestionShowsEmojiAsTheyAreSent(t *testing.T) {
+	r := newHandedRig(t)
+	text := "\U0001F3F3\ufe0f\u200d\U0001F308\nhome \U0001F468\u200d\U0001F469"
+	words, _ := r.ask(t, handedMessagesTool, m{"file_id": r.hand(t, "a.pdf", pdf, longAgo), "to": "+15555550123", "text": text})
+	has(t, words, "Message: ‘"+strings.ReplaceAll(text, "\n", " ")+"’")
+}
+
 func TestHandedQuestionNamesWhoAConversationReaches(t *testing.T) {
 	r := newHandedRig(t)
 	r.names["+15555550123"] = "Elena Marsh"
@@ -377,6 +384,9 @@ func TestHandedRefusesInWordsBeforeAsking(t *testing.T) {
 		{handedMailTool, "not a valid email address", mail(m{"bcc": []string{"a@example.com, b@example.com"}}), 0},
 		{handedMailTool, "not a valid email address", mail(m{"to": []string{"elena@ex\u0430mple.com"}}), 0},
 		{handedMailTool, "cannot be seen", mail(m{"body": "hi\U000E0041"}), 0},
+		{handedMailTool, "cannot be seen", mail(m{"body": "hi\U000E0100"}), 0},
+		{handedMailTool, "cannot be seen", mail(m{"subject": "hi\u3164"}), 0},
+		{handedMessagesTool, "cannot be seen", m{"file_id": here, "to": "+15555550123", "text": "hi\u200d\u200d\u200d"}, 0},
 		{handedMailTool, "one line", mail(m{"subject": "a\nb"}), 0},
 		{handedMailTool, "over 4,000 characters", mail(m{"body": strings.Repeat("x", maxWords)}), 0},
 		{handedMailTool, "from is not an address", mail(m{"from": "mallory@example.com"}), 0},

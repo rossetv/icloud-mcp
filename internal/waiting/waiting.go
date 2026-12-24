@@ -306,6 +306,36 @@ var endings = map[string]string{
 	"application/ogg": ".ogg", "application/zip": ".zip", "text/plain": ".txt",
 }
 
+// Visible gives s with stand in place of every character a reader cannot see, or without it when
+// stand is negative. Spaces and line breaks stay, and so do the joiner and the two selectors that
+// emoji are made of, one at a time.
+func Visible(s string, stand rune) string {
+	var seen, selected bool // what stands before: a visible character, or one with its selector
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			seen, selected = false, false
+		case !unseen(r):
+			seen, selected = true, false
+		case seen && (r == '\u200d' || r == '\ufe0e' || r == '\ufe0f'):
+			seen, selected = false, r != '\u200d'
+		case selected && r == '\u200d':
+			selected = false
+		default:
+			seen, selected = false, false
+			return stand
+		}
+		return r
+	}, s)
+}
+
+func unseen(r rune) bool {
+	// Printable as Go has it, yet blank or ignored on screen: the last two are the empty Braille
+	// cell and the empty note head.
+	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) ||
+		r == '\u2800' || r == '\U0001D159'
+}
+
 // cleanName gives the name the person is shown and the file is sent under.
 func cleanName(name, contentType string) string {
 	name = strings.Map(func(r rune) rune {
@@ -313,9 +343,13 @@ func cleanName(name, contentType string) string {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control, unicode.Zl, unicode.Zp) {
 			return '_'
 		}
+		if unicode.IsSpace(r) {
+			return ' '
+		}
 		return r
 	}, strings.ToValidUTF8(name, "_"))
-	name = strings.TrimSpace(name)
+	// A question shows a run of spaces as one.
+	name = strings.Join(strings.Fields(name), " ")
 	if strings.TrimLeft(name, ".") == "" {
 		ending := endings[contentType]
 		if ending == "" {
@@ -323,7 +357,8 @@ func cleanName(name, contentType string) string {
 		}
 		return "file" + ending
 	}
-	name = mailapp.SafeName(name)
+	// After SafeName, which can strip what a joiner followed.
+	name = Visible(mailapp.SafeName(name), '_')
 	if len(name) <= maxNameBytes {
 		return name
 	}
