@@ -319,6 +319,23 @@ func TestHandedQuestionShowsEmojiAsTheyAreSent(t *testing.T) {
 	has(t, words, "Message: ‘"+strings.ReplaceAll(text, "\n", " ")+"’")
 }
 
+func TestHandedSendsAnApostropheAsItWasWritten(t *testing.T) {
+	r := newHandedRig(t)
+	args := m{"file_id": r.hand(t, "a.pdf", pdf, longAgo), "to": "+15555550123", "text": "\u043f\u02bc\u044f\u0442\u044c"}
+	words, state := r.ask(t, handedMessagesTool, args)
+	has(t, words, "Message: ‘\u043f'\u044f\u0442\u044c’")
+	// The words would read the same, but it is not the text that was asked about.
+	other := m{"file_id": args["file_id"], "to": args["to"], "text": "\u043f\u2019\u044f\u0442\u044c"}
+	if res := r.call(t, handedMessagesTool, other, state, "accept"); res.text() != string(changed) {
+		t.Errorf("result %q", res.text())
+	}
+	_, state = r.ask(t, handedMessagesTool, args)
+	r.call(t, handedMessagesTool, args, state, "accept")
+	if want := "text \u043f\u02bc\u044f\u0442\u044c to +15555550123"; !slices.Contains(r.sender.sent, want) {
+		t.Errorf("sent %q", r.sender.sent)
+	}
+}
+
 func TestHandedSendsNoSpaceTheQuestionWouldFoldAway(t *testing.T) {
 	r := newHandedRig(t)
 	padded := " \tSee\u3000\t  this " + strings.Repeat("\n \t", 60) + "\r\nand\u2028that" + strings.Repeat("\t", 80) + "\n"

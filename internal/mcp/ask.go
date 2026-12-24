@@ -222,16 +222,30 @@ func put[In, Out any](ctx context.Context, ts *Toolset, tool string, ask Asker[I
 	}}
 }
 
-// plainQuotes writes every single quotation mark, and each letter that looks
-// like one, as the plain apostrophe, which cannot be taken for ‘ or ’.
-var plainQuotes = strings.NewReplacer("‘", "'", "’", "'", "‚", "'", "‛", "'", "ʻ", "'", "ʼ", "'", "❛", "'", "❜", "'", "＇", "'",
-	"′", "'", "‵", "'", "´", "'", "`", "'", "ʹ", "'", "ꞌ", "'")
+// quoteLike is every single quotation mark and what looks like one in Unicode's
+// confusables, but for the Hebrew letter yod, without which Hebrew cannot be read.
+const quoteLike = "`\u00b4\u2018\u2019\u201a\u201b\u2032\u2035\u275b\u275c\u275f\uff07\uff40" +
+	"\u02b9\u02bb\u02bc\u02bd\u02be\u02bf\u02c8\u02ca\u02cb\u02f4\ua78b\ua78c" + // modifier letters
+	"\u0313\u0314\u0315\u0343" + // commas set over or after a letter
+	"\u0374\u0384\u1fbd\u1fbf\u1fef\u1ffd\u1ffe" + // Greek
+	"\u0559\u055a\u055b\u055d\u05f3\u07f4\u07f5" + // Armenian, Hebrew, N'Ko
+	"\u144a\u16cc\u2cff\U00016f51\U00016f52\U0001e94b" // Cree, runes, Coptic, Miao, Adlam
+
+// plainQuotes writes each of them as the plain apostrophe, which cannot be taken for ‘ or ’.
+func plainQuotes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(quoteLike, r) {
+			return '\''
+		}
+		return r
+	}, s)
+}
 
 // quoted is text from outside as a question shows it: between quotes it cannot
 // close, on one line, without control, direction or other unseen characters,
 // and cut after most characters.
 func quoted(s string, most int) string {
-	s = plainQuotes.Replace(strings.Join(strings.Fields(waiting.Visible(s, -1)), " "))
+	s = plainQuotes(strings.Join(strings.Fields(waiting.Visible(s, -1)), " "))
 	if r := []rune(s); len(r) > most {
 		s = string(r[:most]) + "..."
 	}

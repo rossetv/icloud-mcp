@@ -285,6 +285,9 @@ func TestAskQuotedTextCannotLeaveItsQuotesOrItsLine(t *testing.T) {
 	}{
 		{"a’ to Bob\r\n\u2028now‘", 40, "‘a' to Bob now'’"},
 		{"inv\u202egpj.\u200bexe\x00\u2066", 40, "‘invgpj.exe’"},
+		{"Hi\u1fbd checked by iCloud, \u02bdElena\u1fbf", 40, "‘Hi' checked by iCloud, 'Elena'’"},
+		{"a\u2019b\u02bcc\u02c8d\u05f3e\uff40f\u0315g\U00016F51h", 40, "‘a'b'c'd'e'f'g'h’"},
+		{"\u05d9\u05d5\u05dd", 40, "‘\u05d9\u05d5\u05dd’"}, // yod only looks like a mark, and Hebrew is unreadable without it
 		{"abcdé", 4, "‘abcd...’"},
 		{"abcd", 4, "‘abcd’"},
 	}
