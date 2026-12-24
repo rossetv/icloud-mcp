@@ -92,6 +92,8 @@ type Drive struct {
 	downloads chan struct{}
 
 	trash func(string) (string, error)
+	// dataless is onlyInCloud, replaced in tests.
+	dataless func(fs.FileInfo) bool
 	// scanContext ends when a search must stop.
 	scanContext func(context.Context) (context.Context, context.CancelFunc)
 	// rename is renameExclusive, replaced in tests.
@@ -113,7 +115,7 @@ func New(home string) (*Drive, error) {
 	return &Drive{
 		home: home, base: base, main: drive, synced: map[string]*os.Root{},
 		downloads: make(chan struct{}, 4), trash: files.Trash, rename: renameExclusive,
-		scanContext: paging.ScanContext,
+		scanContext: paging.ScanContext, dataless: onlyInCloud,
 	}, nil
 }
 
@@ -172,6 +174,7 @@ type Found struct {
 	Next       string   // empty once everything was searched
 	SearchedTo string   // with Next: the path the search got to
 	Unreadable []string // folders that could not be opened, so nothing in them was searched
+	InCloud    []string // folders that are not on this Mac, so nothing in them was searched
 }
 
 // Written reports what Write did; TrashedTo is where the old file went when it was replaced.
@@ -256,7 +259,7 @@ func (d *Drive) resolve(p string, allowEmpty bool) (target, error) {
 func (d *Drive) entry(t target, rel string, fi fs.FileInfo) Entry {
 	e := Entry{Name: fi.Name(), Path: t.show(rel), Folder: fi.IsDir(), Size: fi.Size(), Modified: fi.ModTime()}
 	if !e.Folder {
-		e.CloudOnly = dataless(fi)
+		e.CloudOnly = d.dataless(fi)
 	}
 	return e
 }
@@ -393,8 +396,21 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 				out.Unreadable = append(out.Unreadable, st.show(rel))
 				return nil
 			}
+			// Listing a folder that is not on this Mac waits for iCloud, for longer than a search may take.
+			goIn := func() error {
+				if !de.IsDir() {
+					return nil
+				}
+				if fi, err := de.Info(); err != nil || !d.dataless(fi) {
+					return nil
+				}
+				if rel != from { // the page that ended here has named it
+					out.InCloud = append(out.InCloud, st.show(rel))
+				}
+				return fs.SkipDir
+			}
 			if rel == "." || strings.HasPrefix(from+"/", rel+"/") {
-				return nil
+				return goIn()
 			}
 			if from != "" && slices.Compare(strings.Split(rel, "/"), strings.Split(from, "/")) < 0 {
 				if de.IsDir() {
@@ -411,7 +427,7 @@ func (d *Drive) Search(ctx context.Context, nameContains, under string, limit in
 				}
 			}
 			reached, shown = paging.Position{At: k, ID: rel}, st.show(rel)
-			return nil
+			return goIn()
 		})
 	}
 	for k, name := range starts {
@@ -470,7 +486,7 @@ func (d *Drive) Read(ctx context.Context, p string) (attach.Result, error) {
 	if fi.Size() > maxFileBytes {
 		return attach.Result{}, ErrTooBig
 	}
-	data, err := d.readFile(ctx, t, dataless(fi))
+	data, err := d.readFile(ctx, t, d.dataless(fi))
 	if err != nil {
 		return attach.Result{}, err
 	}
@@ -777,8 +793,8 @@ func openPath(r *os.Root, rel string) (string, fs.FileInfo, error) {
 	return string(buf[:n]), fi, nil
 }
 
-// dataless reports whether fi is an iCloud placeholder whose content is not on this Mac.
-func dataless(fi fs.FileInfo) bool {
+// onlyInCloud reports whether fi is an iCloud placeholder whose content is not on this Mac.
+func onlyInCloud(fi fs.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Flags&sfDataless != 0
 }

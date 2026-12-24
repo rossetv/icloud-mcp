@@ -47,7 +47,8 @@ changed, or ones with attachments, checklists, tables or drawings. Notes answers
 may stop before the oldest; it then says so, and Claude can go on from there. A locked note is found by its name only.
 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
-three. It saves files up to 10 MB. A search looks at names, not inside files, and says which folders it could not open.
+three. It saves files up to 10 MB. A search looks at names, not inside files, and says which folders it could not open or
+are not downloaded to this Mac.
 
 **Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice message comes with
 Apple's transcript where macOS made one. Claude can get the words of the others too, if you

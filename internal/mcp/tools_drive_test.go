@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,7 +141,11 @@ func TestDriveSearchSaysWhatWasNotSearched(t *testing.T) {
 	if out := find(drive.Found{}, "c"); !strings.Contains(out.Note, "earlier pages") {
 		t.Errorf("empty last page: %q", out.Note)
 	}
-	if out := find(drive.Found{Unreadable: make([]string, 30)}, ""); len(out.Unreadable) != maxUnreadable || !strings.Contains(out.Note, "30 folders could not be opened") {
+	if out := find(drive.Found{InCloud: []string{"Old"}, Unreadable: []string{"Work"}}, ""); !slices.Equal(out.InCloud, []string{"Old"}) ||
+		!strings.Contains(out.Note, "1 folders are not downloaded") || !strings.Contains(out.Note, "1 folders could not be opened") {
+		t.Errorf("not on this Mac: %+v", out)
+	}
+	if out := find(drive.Found{Unreadable: make([]string, 30)}, ""); len(out.Unreadable) != maxNamed || !strings.Contains(out.Note, "30 folders could not be opened") {
 		t.Errorf("unreadable: %+v", out)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -269,6 +270,42 @@ func TestSearchSaysHowFarItGotAsAPathOfTheDrive(t *testing.T) {
 		if err != nil || f.SearchedTo != want {
 			t.Errorf("under %s: searched to %q, want %q, %v", under, f.SearchedTo, want, err)
 		}
+	}
+}
+
+func TestSearchDoesNotGoIntoFoldersThatAreNotOnThisMac(t *testing.T) {
+	e := newEnv(t, false)
+	for _, p := range []string{"a/plan", "plans/plan", "plans/x/plan", "z/plan"} {
+		write(t, filepath.Join(e.base, filepath.FromSlash(p)), "x")
+	}
+	e.d.dataless = func(fi fs.FileInfo) bool { return fi.Name() == "plans" }
+	opened := filepath.Join(e.base, "plans")
+	if err := os.Chmod(opened, 0); err != nil { // opening it would show as unreadable
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(opened, 0o755) })
+	for limit := 1; limit < 5; limit++ {
+		var got, inCloud []string
+		cursor := ""
+		for range 10 {
+			f, err := e.d.Search(ctx, "plan", "", limit, cursor)
+			if err != nil || len(f.Unreadable) != 0 {
+				t.Fatalf("limit %d: unreadable %q, %v", limit, f.Unreadable, err)
+			}
+			for _, x := range f.Entries {
+				got = append(got, x.Path)
+			}
+			inCloud = append(inCloud, f.InCloud...)
+			if cursor = f.Next; cursor == "" {
+				break
+			}
+		}
+		if !slices.Equal(got, []string{"a/plan", "plans", "z/plan"}) || !slices.Equal(inCloud, []string{"plans"}) {
+			t.Errorf("limit %d: got %q, not on this Mac %q", limit, got, inCloud)
+		}
+	}
+	if f, err := e.d.Search(ctx, "x", "plans", 0, ""); err != nil || !slices.Equal(f.InCloud, []string{"plans"}) {
+		t.Errorf("under it: %+v, %v", f, err)
 	}
 }
 

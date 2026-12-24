@@ -28,8 +28,8 @@ type DriveStore interface {
 // maxUploadBytes caps the content Claude hands over to write or send.
 const maxUploadBytes = 10 << 20
 
-// maxUnreadable is the most unreadable folders drive_search names; it counts them all.
-const maxUnreadable = 20
+// maxNamed is the most folders of a kind that drive_search names as not searched; it counts them all.
+const maxNamed = 20
 
 type driveEntry struct {
 	Name      string    `json:"name"`
@@ -74,6 +74,7 @@ type driveSearchOut struct {
 	Next       string       `json:"next,omitempty" jsonschema:"set while there is more to search: pass it back as cursor"`
 	SearchedTo string       `json:"searched_to,omitempty" jsonschema:"with next: the path the search got to"`
 	Unreadable []string     `json:"unreadable,omitempty" jsonschema:"folders that could not be opened, so nothing in them was searched"`
+	InCloud    []string     `json:"not_downloaded,omitempty" jsonschema:"folders that are not on this Mac, so nothing in them was searched"`
 	Note       string       `json:"note,omitempty"`
 }
 
@@ -202,12 +203,16 @@ func DriveTools(d DriveStore) Register {
 			if err != nil {
 				return driveSearchOut{}, err
 			}
-			unread := ""
-			if n := len(f.Unreadable); n > 0 {
-				unread = fmt.Sprintf("%d folders could not be opened, so what is in them was not searched: tell the owner; drive_list may say why", n)
+			var unread []string
+			if n := len(f.InCloud); n > 0 {
+				unread = append(unread, fmt.Sprintf("%d folders are not downloaded to this Mac, so what is in them was not searched: list one with drive_list, or tell the owner", n))
 			}
-			return driveSearchOut{Entries: toDriveEntries(f.Entries), Next: f.Next, SearchedTo: f.SearchedTo, Unreadable: f.Unreadable[:min(len(f.Unreadable), maxUnreadable)],
-				Note: searchNote(len(f.Entries), in.Cursor, f.Next, "up to the path in searched_to", unread)}, nil
+			if n := len(f.Unreadable); n > 0 {
+				unread = append(unread, fmt.Sprintf("%d folders could not be opened, so what is in them was not searched: tell the owner; drive_list may say why", n))
+			}
+			return driveSearchOut{Entries: toDriveEntries(f.Entries), Next: f.Next, SearchedTo: f.SearchedTo,
+				Unreadable: f.Unreadable[:min(len(f.Unreadable), maxNamed)], InCloud: f.InCloud[:min(len(f.InCloud), maxNamed)],
+				Note: searchNote(len(f.Entries), in.Cursor, f.Next, "up to the path in searched_to", strings.Join(unread, "; "))}, nil
 		})
 
 		Read(ts, Tool{
