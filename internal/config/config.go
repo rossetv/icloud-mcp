@@ -42,12 +42,33 @@ type Config struct {
 	TranscribeURL     string            `json:"transcribe_url"`
 	UploadLinks       []string          `json:"upload_links"`
 	UploadLocalRoutes map[string]string `json:"upload_local_routes"`
+	UploadJPEG        map[string]JPEG   `json:"upload_jpeg"`
+	DropSecretFile    string            `json:"drop_secret_file"`
 	Limits            Limits            `json:"-"`
 	RawLimits         limitsFile        `json:"limits"`
 
 	// GatewaySecret is empty when no gateway secret file is configured.
 	GatewaySecret Secret `json:"-"`
+	// DropSecret is empty when no drop secret file is configured.
+	DropSecret Secret `json:"-"`
 }
+
+// JPEG says that an app gets a HEIC photo as a JPEG, and how large it may be. A
+// limit of 0 is none.
+type JPEG struct {
+	MaxSide  int `json:"max_side"`
+	MaxBytes int `json:"max_bytes"`
+}
+
+// JPEGFor returns the limits for the app at prefix, one of UploadLinks. It is
+// false for an app that takes a HEIC photo as it is.
+func (c Config) JPEGFor(prefix string) (JPEG, bool) {
+	j, ok := c.UploadJPEG[prefix]
+	return j, ok
+}
+
+// OwnDropLink is what a link to this app's own /drop starts with.
+func (c Config) OwnDropLink() string { return "https://" + c.PublicHost + "/drop#" }
 
 // Auth selects exactly one way of proving who is calling.
 type Auth struct {
@@ -136,6 +157,17 @@ func load(path string, fc fileCheck) (Config, error) {
 		}
 		cfg.GatewaySecret = s
 	}
+	if cfg.DropSecretFile != "" && filepath.IsAbs(cfg.DropSecretFile) {
+		s, err := fc.readSecretIn(cfg.DropSecretFile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("drop_secret_file: %w", err))
+		}
+		// Each secret opens one door only.
+		if s.IsSet() && s == cfg.GatewaySecret {
+			errs = append(errs, errors.New("drop_secret_file: must not hold the same secret as gateway_secret_file"))
+		}
+		cfg.DropSecret = s
+	}
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
@@ -168,6 +200,10 @@ func (c *Config) validate() []error {
 		bad("gateway_secret_file: must be an absolute path")
 	}
 
+	if c.DropSecretFile != "" && !filepath.IsAbs(c.DropSecretFile) {
+		bad("drop_secret_file: must be an absolute path")
+	}
+
 	if c.TranscribeURL != "" {
 		if err := checkTranscribeURL(c.TranscribeURL); err != nil {
 			bad("transcribe_url: %v", err)
@@ -177,6 +213,18 @@ func (c *Config) validate() []error {
 	for i, v := range c.UploadLinks {
 		if !validUploadPrefix(v) {
 			bad("upload_links[%d]: must be https://HOST/PATH# and nothing more; one that ended in / now ends in # instead, such as https://budget.example.com/drop#", i)
+		}
+		if sameLink(v, c.OwnDropLink()) {
+			bad("upload_links[%d]: is this app's own address; a file for this app does not leave it, so take it out of the list", i)
+		}
+	}
+
+	for prefix, j := range c.UploadJPEG {
+		if !slices.Contains(c.UploadLinks, prefix) {
+			bad("upload_jpeg: each name must be one of upload_links, letter for letter")
+		}
+		if j.MaxSide < 0 || j.MaxBytes < 0 {
+			bad("upload_jpeg: max_side and max_bytes must be 0 or more")
 		}
 	}
 
@@ -309,6 +357,13 @@ func validUploadPrefix(v string) bool {
 	rest, mark := strings.CutSuffix(rest, "#")
 	host, path, _ := strings.Cut(rest, "/")
 	return https && mark && checkHostPort(host) == nil && uploadPathRe.MatchString(path)
+}
+
+// sameLink reports whether two upload addresses lead to the same place: a host
+// name is the same in any case, and with or without the port https has anyway.
+func sameLink(a, b string) bool {
+	plain := func(v string) string { return strings.Replace(strings.ToLower(v), ":443/", "/", 1) }
+	return plain(a) == plain(b)
 }
 
 // validLocalAddress allows only a plain address on this Mac, by number so that no

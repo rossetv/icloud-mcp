@@ -14,6 +14,8 @@
   "audit_log": "/Library/Logs/icloud-mcp/audit.log",
   "upload_links": [],
   "upload_local_routes": {},
+  "upload_jpeg": {},
+  "drop_secret_file": "",
   "limits": {
     "max_request_bytes": 41943040,
     "max_response_bytes": 8388608,

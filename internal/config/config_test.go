@@ -42,12 +42,14 @@ func (e env) cf(over map[string]string) string {
 		"transcribe": `"http://127.0.0.1:8178/v1/audio/transcriptions"`,
 		"uploads":    `["https://budget.example.com/drop#","https://b.example.com:8443/a/b.c#","https://192.0.2.1:8443/d#","https://a.example.com/x_1/~me/v1.2#"]`,
 		"routes":     `{}`,
+		"jpeg":       `{}`,
+		"drop":       `""`,
 	}
 	for k, v := range over {
 		m[k] = v
 	}
-	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s,"upload_local_routes":%s}`,
-		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"], m["routes"])
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s,"upload_local_routes":%s,"upload_jpeg":%s,"drop_secret_file":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"], m["routes"], m["jpeg"], m["drop"])
 }
 
 func (e env) load(t *testing.T, body string) (Config, error) {
@@ -133,6 +135,7 @@ func TestLoadRefusals(t *testing.T) {
 		{"transcribe url without port", map[string]string{"transcribe": `"http://127.0.0.1/x"`}, "transcribe_url"},
 		{"transcribe url without path", map[string]string{"transcribe": `"http://127.0.0.1:8178"`}, "transcribe_url"},
 		{"gateway file relative", map[string]string{"gateway": `"gw"`}, "gateway_secret_file"},
+		{"drop file relative", map[string]string{"drop": `"drop"`}, "drop_secret_file"},
 		{"limit zero", map[string]string{"limits": `{"requests_per_minute":0}`}, "requests_per_minute"},
 		{"limit negative", map[string]string{"limits": `{"call_timeout_seconds":-1}`}, "call_timeout_seconds"},
 		{"limit too big", map[string]string{"limits": `{"max_request_bytes":99999999999}`}, "max_request_bytes"},
@@ -345,5 +348,73 @@ func TestRealHomeIsAbsolute(t *testing.T) {
 	}
 	if !filepath.IsAbs(h) || h == "/nonexistent/container" {
 		t.Fatalf("home %q", h)
+	}
+}
+
+func TestLoadTakesADropSecretOfItsOwn(t *testing.T) {
+	e := newEnv(t)
+	file := filepath.Join(e.dir, "drop")
+	load := func(secret string) (Config, error) {
+		if err := os.WriteFile(file, []byte(secret+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return e.load(t, e.cf(map[string]string{"drop": fmt.Sprintf("%q", file)}))
+	}
+	const own = "drop-secret-0123456789abcdef0123456789"
+	if cfg, err := load(own); err != nil || cfg.DropSecret.Reveal() != own {
+		t.Errorf("got %v", err)
+	}
+	for name, secret := range map[string]string{"the gateway's": secretB, "short": "short"} {
+		if _, err := load(secret); err == nil || !strings.Contains(err.Error(), "drop_secret_file") || strings.Contains(err.Error(), secret+"\n") || strings.Contains(err.Error(), secretB) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "drop")
+	if err := os.WriteFile(outside, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.load(t, e.cf(map[string]string{"drop": fmt.Sprintf("%q", outside)})); err == nil || !strings.Contains(err.Error(), "must be inside") {
+		t.Errorf("outside the secret folder: %v", err)
+	}
+}
+
+func TestLoadTakesJPEGLimitsOnlyForAListedAddress(t *testing.T) {
+	e := newEnv(t)
+	const budget, other = "https://budget.example.com/drop#", "https://192.0.2.1:8443/d#"
+	cfg, err := e.load(t, e.cf(map[string]string{"jpeg": `{"` + budget + `":{"max_side":3200,"max_bytes":3145728},"` + other + `":{}}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prefix, want := range map[string]JPEG{budget: {3200, 3145728}, other: {}} {
+		if j, ok := cfg.JPEGFor(prefix); !ok || j != want {
+			t.Errorf("%s: got %v, %v", prefix, j, ok)
+		}
+	}
+	if _, ok := cfg.JPEGFor("https://a.example.com/x_1/~me/v1.2#"); ok {
+		t.Error("an app that was not named gets a JPEG")
+	}
+	for name, jpeg := range map[string]string{
+		"not listed":    `{"https://other.example.com/drop#":{}}`,
+		"negative side": `{"` + budget + `":{"max_side":-1}}`,
+		"negative size": `{"` + budget + `":{"max_bytes":-1}}`,
+		"unknown key":   `{"` + budget + `":{"quality":90}}`,
+	} {
+		if _, err := e.load(t, e.cf(map[string]string{"jpeg": jpeg})); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+func TestLoadRefusesThisAppsOwnDropLinkAmongTheUploadLinks(t *testing.T) {
+	e := newEnv(t)
+	for _, v := range []string{"https://icloud.example.com/drop#", "https://ICloud.example.com/drop#", "https://icloud.example.com:443/drop#"} {
+		_, err := e.load(t, e.cf(map[string]string{"uploads": `["` + v + `"]`}))
+		if err == nil || !strings.Contains(err.Error(), "own address") {
+			t.Errorf("%s: got %v", v, err)
+		}
+	}
+	cfg, err := e.load(t, e.cf(map[string]string{"uploads": `["https://icloud.example.com:8443/drop#"]`}))
+	if err != nil || cfg.OwnDropLink() != "https://icloud.example.com/drop#" {
+		t.Errorf("another port: %v", err)
 	}
 }
