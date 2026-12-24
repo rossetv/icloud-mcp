@@ -241,7 +241,7 @@ func TestRemindersFilterSortAndLimit(t *testing.T) {
 	if err != nil || len(all) != 3 || all[0].ID != "3" || all[1].ID != "1" || all[2].ID != "2" {
 		t.Fatalf("order = %+v, %v", all, err)
 	}
-	if !all[0].DueAllDay || all[2].CompletionDate == nil {
+	if !all[0].Due.AllDay() || all[2].CompletionDate == nil {
 		t.Errorf("decode = %+v", all)
 	}
 	rent, _, _ := s.FindReminders(ctx, nil, "RENT", nil, nil, nil, 0)
@@ -276,14 +276,13 @@ func TestReminderInputIsChecked(t *testing.T) {
 	if len(f.ops) != 0 {
 		t.Errorf("bridge ran %v", f.ops)
 	}
-	due := time.Date(2026, 3, 5, 0, 0, 0, 0, time.Local)
-	if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", Due: &due, DueAllDay: true}); err != nil {
+	if _, err := s.CreateReminder(t.Context(), ReminderInput{Title: "x", ReminderPlan: ReminderPlan{Due: "2026-03-05"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.args["createReminder"]["due"]; got != "2026-03-05" {
 		t.Errorf("due = %v", got)
 	}
-	if _, err := s.CompleteReminder(t.Context(), "r", false); err != nil {
+	if _, err := s.CompleteReminder(t.Context(), "r", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := f.args["updateReminder"]["completed"]; !ok || got != false {
@@ -369,7 +368,7 @@ func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
 		"reminder lists": func() error { _, err := s.ReminderLists(ctx); return err },
 		"create rem":     func() error { _, err := s.CreateReminder(ctx, ReminderInput{Title: "x"}); return err },
 		"update rem":     func() error { _, err := s.UpdateReminder(ctx, "r", ReminderPatch{Title: ptr("y")}); return err },
-		"complete rem":   func() error { _, err := s.CompleteReminder(ctx, "r", true); return err },
+		"complete rem":   func() error { _, err := s.CompleteReminder(ctx, "r", true, nil); return err },
 		"delete rem":     func() error { _, err := s.DeleteReminder(ctx, "r"); return err },
 	}
 	for name, op := range ops {
@@ -418,6 +417,7 @@ func TestBridgeReasonsAreInvalidRequests(t *testing.T) {
 		"this event does not take new attendees", "everyone given is already invited",
 		"everyone given is already invited to this occurrence; for later ones, start from the next occurrence",
 		"someone else organises this event, so only they can invite people",
+		"an alarm comes earlier than the repeat allows", "the account of this list does not take a place",
 	} {
 		_, s := newFake(map[string]string{"updateEvent": `{"error":"` + reason + `"}`})
 		_, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{Title: ptr("x")}, ThisEvent)

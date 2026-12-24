@@ -25,6 +25,11 @@ type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
+// Choice is a refusal that lists what to choose from, so it is not cut short.
+type Choice string
+
+func (c Choice) Error() string { return string(c) }
+
 // permissionError is any error that names a macOS permission the owner must grant.
 type permissionError interface {
 	MissingPermission() string
@@ -61,10 +66,13 @@ func problemOf(err error) (Problem, bool) {
 			return Problem(k.text), true
 		}
 	}
+	var ch Choice
 	var ev eventkit.Invalid
 	var cv contacts.Invalid
 	var oe *osa.Error
 	switch {
+	case errors.As(err, &ch):
+		return Problem(ch), true
 	case errors.As(err, &ev):
 		return Problem(ev), true
 	case errors.As(err, &cv):
@@ -81,6 +89,10 @@ func problemOf(err error) (Problem, bool) {
 // for the purpose reaches Claude, never an error's own. A change that failed
 // or timed out may still have happened, so it is not simply retried.
 func message(err error, changes bool) string {
+	var ch Choice
+	if errors.As(err, &ch) {
+		return string(ch)
+	}
 	if p, ok := problemOf(err); ok {
 		return clip(string(p))
 	}
