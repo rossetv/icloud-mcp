@@ -87,7 +87,7 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (mailUploadedOu
 	if err != nil {
 		return mailUploadedOut{}, errors.Join(Problem("nothing was sent: "+message(err, false)+"; if you cannot put that right, skip this file and report it"), err)
 	}
-	answer, err := m.uploads.Post(ctx, in.Link, data)
+	taken, err := m.uploads.Post(ctx, in.Link, data)
 	var no *upload.Refused
 	var unknown *upload.Unknown
 	switch {
@@ -101,7 +101,7 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (mailUploadedOu
 	case err != nil:
 		return mailUploadedOut{}, err
 	}
-	return mailUploadedOut{Taken: true, Status: http.StatusOK, Name: name, Size: len(data), Answer: answer, id: in.ID}, nil
+	return mailUploadedOut{Taken: true, Status: taken.Status, Name: name, Size: len(data), Answer: taken.Answer, id: in.ID}, nil
 }
 
 // uploadUnknown says how to find out what became of a file.

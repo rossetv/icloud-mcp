@@ -87,11 +87,12 @@ func TestPostSendsTheBytesAndNothingAboutThePerson(t *testing.T) {
 						t.Errorf("sent the header %s", name)
 					}
 				}
+				w.WriteHeader(http.StatusCreated)
 				_, _ = io.WriteString(w, "{\"id\": 7,\n \"name\": \"receipt\"}")
 			})
-			answer, err := c.Post(context.Background(), prefix+token, file)
-			if err != nil || answer != `{"id":7,"name":"receipt"}` {
-				t.Errorf("got %q, %v", answer, err)
+			taken, err := c.Post(context.Background(), prefix+token, file)
+			if want := (Taken{http.StatusCreated, `{"id":7,"name":"receipt"}`}); err != nil || taken != want {
+				t.Errorf("got %+v, %v", taken, err)
 			}
 		})
 	}
@@ -140,17 +141,18 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 		{200, `["taken"]`, "", nil, &Unknown{}},
 		{200, big, "", nil, &Unknown{}},
 		{200, `{}` + strings.Repeat(" ", maxAnswer), "", nil, &Unknown{}},
-		{201, `{}`, "", nil, &Unknown{}},
+		{201, `<html>`, "", nil, &Unknown{}},
+		{202, `{}`, "", nil, &Unknown{}},
 	} {
 		status, body, wait = tc.status, tc.body, tc.wait
-		answer, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		taken, err := c.Post(context.Background(), prefix+token, []byte("file"))
 		noToken(t, err)
 		var refused *Refused
 		var unknown *Unknown
 		errors.As(err, &refused)
 		errors.As(err, &unknown)
-		if answer != "" || !reflect.DeepEqual(refused, tc.refused) || !reflect.DeepEqual(unknown, tc.unknown) {
-			t.Errorf("%d %.20s: got %q, %#v, %#v, want %#v, %#v", tc.status, tc.body, answer, refused, unknown, tc.refused, tc.unknown)
+		if taken != (Taken{}) || !reflect.DeepEqual(refused, tc.refused) || !reflect.DeepEqual(unknown, tc.unknown) {
+			t.Errorf("%d %.20s: got %+v, %#v, %#v, want %#v, %#v", tc.status, tc.body, taken, refused, unknown, tc.refused, tc.unknown)
 		}
 	}
 	if followed.Load() {

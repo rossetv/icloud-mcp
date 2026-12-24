@@ -102,6 +102,7 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 		if b, _ := io.ReadAll(req.Body); string(b) != "hello" {
 			t.Errorf("sent %q", b)
 		}
+		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, `{"id": 12345678901234567890}`)
 	})
 	res := r.upload(t, r.prefix+uploadToken)
@@ -109,7 +110,7 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 	if err := json.Unmarshal(res.StructuredContent, &out); err != nil || res.IsError {
 		t.Fatalf("%v: %s", err, res.text())
 	}
-	if want := (mailUploadedOut{Taken: true, Status: 200, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
+	if want := (mailUploadedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
 		t.Errorf("got %+v, want %+v", out, want)
 	}
 	if e := r.lastAudit(t); e.Outcome != audit.OutcomeOK || !slices.Equal(e.ItemIDs, []string{"7"}) || e.Deleted {

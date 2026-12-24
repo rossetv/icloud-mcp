@@ -35,6 +35,12 @@ var (
 
 var errGoneOut = errors.New("the file is not sent twice")
 
+// Taken is an app's answer that it has the file.
+type Taken struct {
+	Status int
+	Answer string // the app's own JSON object
+}
+
 // Refused is an app's answer that it did not take the file.
 type Refused struct {
 	Status int
@@ -93,13 +99,13 @@ func (c *Client) token(link string) (string, bool) {
 	return "", false
 }
 
-// Post sends file to link and returns the app's JSON answer once it has taken
-// it. Any error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none
-// of them holds the link, which is a secret.
-func (c *Client) Post(ctx context.Context, link string, file []byte) (string, error) {
+// Post sends file to link and returns the app's answer once it has taken it. Any
+// error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none of them holds
+// the link, which is a secret.
+func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, error) {
 	token, ok := c.token(link)
 	if !ok {
-		return "", ErrLink
+		return Taken{}, ErrLink
 	}
 	var sent atomic.Bool
 	if len(file) == 0 {
@@ -108,7 +114,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, nil)
 	if err != nil {
-		return "", ErrNotSent
+		return Taken{}, ErrNotSent
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if len(file) > 0 {
@@ -132,9 +138,9 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 			err = nil // such as an answer that is not HTTP and repeats the link
 		}
 		if sent.Load() {
-			return "", &Unknown{cause: err}
+			return Taken{}, &Unknown{cause: err}
 		}
-		return "", errors.Join(ErrNotSent, err)
+		return Taken{}, errors.Join(ErrNotSent, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -143,10 +149,10 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	if err != nil || len(data) > maxAnswer || json.Unmarshal(data, &fields) != nil {
 		fields = nil
 	}
-	if res.StatusCode == http.StatusOK && fields != nil && sent.Load() {
+	if (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && fields != nil && sent.Load() {
 		var answer bytes.Buffer
 		_ = json.Compact(&answer, data) // it has just been parsed
-		return hide(answer.String(), token), nil
+		return Taken{Status: res.StatusCode, Answer: hide(answer.String(), token)}, nil
 	}
 	var reason string
 	_ = json.Unmarshal(fields["error"], &reason) // no reason is one of the answers
@@ -157,11 +163,11 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (string, er
 	// A bare 5xx may come from a proxy that gave up on an app still at work.
 	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
 		if !sent.Load() {
-			return "", ErrNotSent
+			return Taken{}, ErrNotSent
 		}
-		return "", &Unknown{Wait: wait}
+		return Taken{}, &Unknown{Wait: wait}
 	}
-	return "", &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
+	return Taken{}, &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
 }
 
 // content is a file on its way out. It notes when the first of it is asked for,
