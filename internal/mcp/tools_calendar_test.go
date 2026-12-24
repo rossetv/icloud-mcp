@@ -138,6 +138,14 @@ func TestFindEventsDefaultsToTheNextThirtyDaysAndPages(t *testing.T) {
 	}
 }
 
+func TestFindEventsHasAPlaceToStop(t *testing.T) {
+	for _, tool := range listTools(t, CalendarTools(&fakeCalendar{})) {
+		if tool.Name == "calendar_find_events" && !strings.Contains(tool.Description, "up to 3 years each way, then say which years were searched") {
+			t.Errorf("the description would have Claude look for ever: %q", tool.Description)
+		}
+	}
+}
+
 func TestFindEventsSaysWhichTimesItSearched(t *testing.T) {
 	find := func(f *fakeCalendar, args map[string]any) (out findEventsOut) {
 		res, _ := callWith(t, CalendarTools(f), "calendar_find_events", args)
@@ -145,7 +153,7 @@ func TestFindEventsSaysWhichTimesItSearched(t *testing.T) {
 		return out
 	}
 	out := find(&fakeCalendar{}, map[string]any{"text": "dentist"})
-	for _, want := range []string{"2026-01-02T12:00:00Z to 2026-02-01T12:00:00Z", "were not searched", "give from and to"} {
+	for _, want := range []string{"2026-01-02T12:00:00Z to 2026-02-01T12:00:00Z", "were not searched", "give from and to", "3 years each way", "say which years"} {
 		if !strings.Contains(out.Note, want) {
 			t.Errorf("nothing found: the note %q lacks %q", out.Note, want)
 		}
