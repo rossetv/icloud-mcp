@@ -46,10 +46,10 @@ func (f *fakeMessages) Chats(_ context.Context, limit int, cursor string) (messa
 	return messages.ChatPage{Chats: []messages.Chat{{ID: 7, GUID: "iMessage;-;+15555550123", Name: "+15555550123", Unread: 2}}, Next: "50"}, f.err
 }
 
-func (f *fakeMessages) Messages(_ context.Context, chatID int64, before *time.Time, limit int) (messages.MessagePage, error) {
+func (f *fakeMessages) Messages(_ context.Context, chatID int64, before *time.Time, limit int, cursor string) (messages.MessagePage, error) {
 	f.calls = append(f.calls, "messages")
-	f.chatID, f.before, f.limit = chatID, before, limit
-	return messages.MessagePage{More: true, Messages: []messages.Message{{
+	f.chatID, f.before, f.limit, f.cursor = chatID, before, limit, cursor
+	return messages.MessagePage{Next: "older", Messages: []messages.Message{{
 		ID: 1, ChatID: chatID, From: "me", Text: "hi", Status: messages.StatusFailed,
 		Attachments: []messages.Attachment{{ID: 9, Name: "a.png", MIME: "image/png", Size: 4, Available: true}},
 	}, {ID: 2, ChatID: chatID, Voice: true, Transcript: "see you at eight"}}}, f.err
@@ -209,14 +209,14 @@ func TestSendToolsAskForConfirmationExactlyOnce(t *testing.T) {
 
 func TestMessagesReadMapsArgumentsAndShowsAttachments(t *testing.T) {
 	rig := newMessagesRig(t)
-	r := rig.call("messages_read", map[string]any{"chat_id": 7, "before": "2026-01-02T03:04:05Z", "limit": 3})
+	r := rig.call("messages_read", map[string]any{"chat_id": 7, "before": "2026-01-02T03:04:05Z", "limit": 3, "cursor": "c"})
 	if r.IsError {
 		t.Fatal(r.text())
 	}
-	if rig.store.chatID != 7 || rig.store.limit != 3 || rig.store.before == nil || rig.store.before.Year() != 2026 {
+	if rig.store.chatID != 7 || rig.store.limit != 3 || rig.store.cursor != "c" || rig.store.before == nil || rig.store.before.Year() != 2026 {
 		t.Errorf("store got %d %d %v", rig.store.chatID, rig.store.limit, rig.store.before)
 	}
-	for _, want := range []string{`"more":true`, `"name":"a.png"`, `"available":true`, `"voice_message":true`, `"transcript":"see you at eight"`} {
+	for _, want := range []string{`"next":"older"`, `"name":"a.png"`, `"available":true`, `"voice_message":true`, `"transcript":"see you at eight"`} {
 		if !strings.Contains(string(r.StructuredContent), want) {
 			t.Errorf("result lacks %s: %s", want, r.StructuredContent)
 		}

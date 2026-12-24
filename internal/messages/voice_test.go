@@ -46,7 +46,7 @@ func TestVoiceMessagesCarryApplesTranscript(t *testing.T) {
 	ctx := context.Background()
 	for _, want := range []string{"See you at eight", strings.Repeat("Увидимся в восемь. ", 40) + "Да"} {
 		s := voiceStore(t, want)
-		p, err := s.Messages(ctx, 1, nil, 10)
+		p, err := s.Messages(ctx, 1, nil, 10, "")
 		if err != nil || len(p.Messages) != 4 {
 			t.Fatalf("%v %+v", err, p)
 		}

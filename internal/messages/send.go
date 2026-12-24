@@ -124,7 +124,7 @@ func (s *Store) Outgoing(ctx context.Context, to Target, since time.Time) (Messa
 	if to.Chat == "" {
 		pattern = "%;-;" + likeEscaper.Replace(to.Handle)
 	}
-	rows, err := s.db.Query(ctx, outgoingSQL, s.fromTime(since), to.Chat, to.Chat, pattern, pattern)
+	rows, err := s.db.Query(ctx, outgoingSQL, s.fromTime(since.Truncate(time.Second)), to.Chat, to.Chat, pattern, pattern)
 	if err != nil {
 		return Message{}, false, err
 	}

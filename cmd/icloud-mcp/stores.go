@@ -126,9 +126,9 @@ func (m lazyMessages) Chats(ctx context.Context, limit int, cursor string) (mess
 	return use(m.lazy, func(s *messages.Store) (messages.ChatPage, error) { return s.Chats(ctx, limit, cursor) })
 }
 
-func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.Time, limit int) (messages.MessagePage, error) {
+func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.Time, limit int, cursor string) (messages.MessagePage, error) {
 	return use(m.lazy, func(s *messages.Store) (messages.MessagePage, error) {
-		return s.Messages(ctx, chatID, before, limit)
+		return s.Messages(ctx, chatID, before, limit, cursor)
 	})
 }
 

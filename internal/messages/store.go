@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
+	"github.com/rossetv/icloud-mcp/internal/paging"
 )
 
 const (
@@ -81,8 +82,30 @@ func (s *Store) toTime(v int64) time.Time {
 // fromTime converts t to database ticks, clamping dates too far out to
 // represent so the multiplication cannot overflow into a wrong date.
 func (s *Store) fromTime(t time.Time) int64 {
-	lim := math.MaxInt64 / s.unit
-	return max(-lim, min(lim, t.Unix()-appleBase)) * s.unit
+	lim := math.MaxInt64/s.unit - 1
+	return max(-lim, min(lim, t.Unix()-appleBase))*s.unit + int64(t.Nanosecond())*s.unit/1_000_000_000
+}
+
+// position is a message's place in a list, newest first.
+type position struct{ ticks, id int64 }
+
+func (p position) cursor() string {
+	return paging.Position{At: p.ticks, ID: strconv.FormatInt(p.id, 10)}.Cursor()
+}
+
+func parseCursor(c string) (position, error) {
+	if c == "" {
+		return position{ticks: math.MaxInt64}, nil
+	}
+	p, err := paging.Parse(c)
+	if err != nil {
+		return position{}, err
+	}
+	id, err := strconv.ParseInt(p.ID, 10, 64)
+	if err != nil {
+		return position{}, paging.ErrCursor
+	}
+	return position{ticks: p.At, id: id}, nil
 }
 
 func clamp(limit int) int {
@@ -196,6 +219,8 @@ type Message struct {
 	HasAttachments bool
 	Attachments    []Attachment
 	Status         string // for a message from me: one of the Status values; empty otherwise
+
+	pos position
 }
 
 // The states of a message sent from this Mac, as Messages records them.
@@ -218,10 +243,10 @@ func statusOf(sent, delivered, code int64) string {
 	return StatusPending
 }
 
-// MessagePage is a page of messages, newest first. More says an older page exists.
+// MessagePage is a page of messages, newest first; Next is empty on the last page.
 type MessagePage struct {
 	Messages []Message
-	More     bool
+	Next     string
 }
 
 const msgSelect = `SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody, COALESCE(h.id,''),
@@ -229,15 +254,23 @@ const msgSelect = `SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBod
  COALESCE(m.is_sent,0), COALESCE(m.is_delivered,0), COALESCE(m.error,0), COALESCE(m.is_audio_message,0)
 FROM message m LEFT JOIN handle h ON h.ROWID=m.handle_id WHERE COALESCE(m.associated_message_type,0)=0 AND m.item_type=0 `
 
+// olderThan goes on from a position, newest first.
+const olderThan = `AND (m.date, m.ROWID) < (?, ?) ORDER BY m.date DESC, m.ROWID DESC `
+
 // Messages returns up to limit messages of a chat older than before (or the newest when nil).
-func (s *Store) Messages(ctx context.Context, chatID int64, before *time.Time, limit int) (MessagePage, error) {
+// cursor is the Next of a previous page, or empty.
+func (s *Store) Messages(ctx context.Context, chatID int64, before *time.Time, limit int, cursor string) (MessagePage, error) {
 	limit = clamp(limit)
+	cur, err := parseCursor(cursor)
+	if err != nil {
+		return MessagePage{}, err
+	}
 	var b any
 	if before != nil {
 		b = s.fromTime(*before)
 	}
 	rows, err := s.db.Query(ctx, msgSelect+`AND EXISTS(SELECT 1 FROM chat_message_join j WHERE j.message_id=m.ROWID AND j.chat_id=?)
- AND (? IS NULL OR m.date < ?) ORDER BY m.date DESC, m.ROWID DESC LIMIT ?`, chatID, b, b, limit+1)
+ AND (? IS NULL OR m.date < ?) `+olderThan+`LIMIT ?`, chatID, b, b, cur.ticks, cur.id, limit+1)
 	if err != nil {
 		return MessagePage{}, err
 	}
@@ -247,39 +280,46 @@ func (s *Store) Messages(ctx context.Context, chatID int64, before *time.Time, l
 	}
 	page := MessagePage{Messages: msgs}
 	if len(msgs) > limit {
-		page.Messages, page.More = msgs[:limit], true
+		page.Messages, page.Next = msgs[:limit], msgs[limit-1].pos.cursor()
 	}
 	return page, s.fillAttachments(ctx, page.Messages)
 }
 
-// scanMessages reads and closes rows, returning what it read even when iteration failed.
+// scanMessages reads and closes rows.
 func (s *Store) scanMessages(rows *sqlite.Rows) (msgs []Message, err error) {
 	defer rows.Close()
 	for rows.Next() {
-		var m Message
-		var date, fromMe, hasAtt, sent, delivered, code, voice int64
-		var text sqlite.NullString
-		var body []byte
-		if err := rows.Scan(&m.ID, &date, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID, &sent, &delivered, &code, &voice); err != nil {
+		m, err := s.scanMessage(rows)
+		if err != nil {
 			return nil, err
-		}
-		m.Date, m.HasAttachments = s.toTime(date), hasAtt != 0
-		if fromMe != 0 {
-			m.From, m.Status = "me", statusOf(sent, delivered, code)
-		}
-		m.Text = text.String
-		if !text.Valid || m.Text == "" {
-			if t, ok := decodeAttributedBody(body); ok {
-				m.Text = t
-			}
-		}
-		m.Text = strings.TrimSpace(strings.ReplaceAll(m.Text, "\uFFFC", ""))
-		if m.Voice = voice != 0; m.Voice {
-			m.Transcript = voiceTranscript(body)
 		}
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+func (s *Store) scanMessage(rows *sqlite.Rows) (Message, error) {
+	var m Message
+	var fromMe, hasAtt, sent, delivered, code, voice int64
+	var text sqlite.NullString
+	var body []byte
+	if err := rows.Scan(&m.ID, &m.pos.ticks, &fromMe, &text, &body, &m.From, &hasAtt, &m.ChatID, &sent, &delivered, &code, &voice); err != nil {
+		return Message{}, err
+	}
+	m.pos.id = m.ID
+	m.Date, m.HasAttachments = s.toTime(m.pos.ticks), hasAtt != 0
+	if fromMe != 0 {
+		m.From, m.Status = "me", statusOf(sent, delivered, code)
+	}
+	m.Text = text.String
+	if m.Text == "" {
+		m.Text, _ = decodeAttributedBody(body)
+	}
+	m.Text = strings.TrimSpace(strings.ReplaceAll(m.Text, "\uFFFC", ""))
+	if m.Voice = voice != 0; m.Voice {
+		m.Transcript = voiceTranscript(body)
+	}
+	return m, nil
 }
 
 // fillAttachments loads the attachments of every message that has some in one query.
