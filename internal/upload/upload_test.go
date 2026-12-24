@@ -162,9 +162,13 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 			{200, `null`, "", nil, &Unknown{}},
 			{200, `["taken"]`, "", nil, &Unknown{}},
 			{200, big, "", nil, &Unknown{}},
-			{200, `{}` + strings.Repeat(" ", maxAnswer), "", nil, &Unknown{}},
+			{200, `{"id":7}` + strings.Repeat(" ", maxAnswer), "", nil, &Unknown{}},
 			{201, `<html>`, "", nil, &Unknown{}},
-			{202, `{}`, "", nil, &Unknown{}},
+			{200, `{}`, "", nil, &Unknown{}},
+			{201, ` { } `, "", nil, &Unknown{}},
+			{200, `{"error":"Not taken."}`, "", nil, &Unknown{}},
+			{201, `{"id":7,"error":null}`, "", nil, &Unknown{}},
+			{202, `{"id":7}`, "", nil, &Unknown{}},
 		} {
 			status, body, wait = tc.status, tc.body, tc.wait
 			taken, err := c.Post(context.Background(), prefix+token, []byte("file"))
@@ -186,7 +190,7 @@ func TestOnlyAListedAddressWithATokenIsAccepted(t *testing.T) {
 		c, prefix := app(t, local, false, func(w http.ResponseWriter, r *http.Request) {
 			asked.Add(1)
 			_, _ = io.Copy(io.Discard, r.Body)
-			_, _ = io.WriteString(w, `{}`)
+			_, _ = io.WriteString(w, `{"id":7}`)
 		})
 		const drop = "/drop#"
 		host := strings.TrimSuffix(strings.TrimPrefix(prefix, "https://"), drop)
@@ -358,7 +362,7 @@ func h2App(t *testing.T, afterFile bool) (c *Client, prefix string, files *atomi
 					continue
 				}
 				_ = f.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: []byte("\x88"), EndHeaders: true}) // status 200
-				_ = f.WriteData(id, true, []byte("{}"))
+				_ = f.WriteData(id, true, []byte(`{"id":7}`))
 			}
 		}
 	}
@@ -426,7 +430,7 @@ func TestAFileHasGoneOutOnceAByteOfItCould(t *testing.T) {
 func TestAnAnswerBeforeTheFileWentOutIsNeverTaken(t *testing.T) {
 	eachRoute(t, func(t *testing.T, local bool) {
 		// The handler reads nothing, so the file is never asked for.
-		for body, status := range map[string]int{`<html>`: http.StatusServiceUnavailable, `{}`: http.StatusOK} {
+		for body, status := range map[string]int{`<html>`: http.StatusServiceUnavailable, `{"id":7}`: http.StatusOK} {
 			c, prefix := app(t, local, false, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, body)
@@ -443,7 +447,7 @@ func TestAFileForThisMacNeverGoesToTheInternetInstead(t *testing.T) {
 	public := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Store(true)
 		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = io.WriteString(w, "{}")
+		_, _ = io.WriteString(w, `{"id":7}`)
 	}))
 	defer public.Close()
 	roots := x509.NewCertPool()

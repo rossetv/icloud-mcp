@@ -161,7 +161,8 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	if err != nil || len(data) > maxAnswer || json.Unmarshal(data, &fields) != nil {
 		fields = nil
 	}
-	if (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && fields != nil && sent.Load() {
+	_, failed := fields["error"]
+	if (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && len(fields) > 0 && !failed && sent.Load() {
 		var answer bytes.Buffer
 		_ = json.Compact(&answer, data) // it has just been parsed
 		return Taken{Status: res.StatusCode, Answer: hide(answer.String(), token)}, nil

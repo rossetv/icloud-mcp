@@ -264,7 +264,7 @@ func TestThreeUploadsRunAtOnceAndTheOthersWaitTheirTurn(t *testing.T) {
 		}
 		three.Wait() // the first three are answered only once all of them are here
 		held.Add(-1)
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"id":7}`)
 	})
 	r.store.partial = func(int64, int) ([]byte, string, error) {
 		now := held.Add(1)
@@ -289,7 +289,7 @@ func TestThreeUploadsRunAtOnceAndTheOthersWaitTheirTurn(t *testing.T) {
 func TestAnUploadWhoseTurnDoesNotComeIsNotSent(t *testing.T) {
 	r := newUploadRig(t, func(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.Copy(io.Discard, req.Body)
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"id":7}`)
 	})
 	var reading, calls sync.WaitGroup
 	reading.Add(3)

@@ -109,10 +109,10 @@ start with the new settings, nor this one with the old, and an update that does 
 `"upload_links": []`, update, then write `https://budget.example.com/drop#` for `https://budget.example.com/drop/`.
 
 The app gets one `POST` to the address before the `#`, with the token in the header `X-Upload-Token` and the file as the
-body. It answers 200 or 201 and a JSON object of up to 8 KiB once it has taken the file, or a 4xx or 5xx and
-`{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that
-this file must not be sent again by any link. Three uploads run at once and others wait their turn, all within
-`limits.call_timeout_seconds`.
+body. Once it has taken the file it answers 200 or 201 and a JSON object of up to 8 KiB that is not empty and has no
+`error`, such as `{"id": 7}`. If it has not, it answers a 4xx or 5xx and `{"error": "what to do next"}`, with
+`Retry-After` in seconds, up to 300, if it wants Claude to wait. A 409 says that this file must not be sent again by any
+link. Three uploads run at once and others wait their turn, all within `limits.call_timeout_seconds`.
 
 If the app, or a proxy in front of it, runs on this Mac, a file need not go out to the internet and back. Name its
 address here for one of the `upload_links`:
@@ -123,4 +123,6 @@ address here for one of the `upload_links`:
 
 Files for links that start with the first address then go to the second, a loopback address by number. The request is
 the same as from outside, with `budget.example.com` as its `Host`. If nothing answers there, nothing is sent: the file
-never takes the way out instead.
+never takes the way out instead. The app or proxy there must listen on 127.0.0.1 itself, or on the number you name, and
+not on all addresses: beside one that listens on `0.0.0.0`, another program of yours can take that port and get the
+file.
