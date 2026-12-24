@@ -79,7 +79,7 @@ func TestReminderToolsCarryTheirHints(t *testing.T) {
 
 // Every session pays for the whole tool list, so a tool must not take more of it than it needs.
 func TestTheCalendarAndReminderToolsStaySmall(t *testing.T) {
-	for _, tool := range listTools(t, ReminderTools(&fakeReminders{}, noPlaces), CalendarTools(&fakeCalendar{}, noPlaces)) {
+	for _, tool := range listTools(t, ReminderTools(&fakeReminders{}, noPlaces), CalendarTools(&fakeCalendar{}, noPlaces, EventFiles{})) {
 		b, err := json.Marshal(tool)
 		if err != nil {
 			t.Fatal(err)

@@ -194,11 +194,11 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 		"contacts write": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
 			"contact_delete", map[string]any{"id": "c1"}, true},
 		"calendar read": {func(_ *testing.T, err error) Register {
-			return CalendarTools(&fakeCalendar{err: err}, noPlaces)
+			return CalendarTools(&fakeCalendar{err: err}, noPlaces, EventFiles{})
 		},
 			"calendar_list_calendars", map[string]any{}, false},
 		"calendar write": {func(_ *testing.T, err error) Register {
-			return CalendarTools(&fakeCalendar{err: err}, noPlaces)
+			return CalendarTools(&fakeCalendar{err: err}, noPlaces, EventFiles{})
 		},
 			"calendar_delete_event", map[string]any{"id": "e1"}, true},
 		"reminders read": {func(_ *testing.T, err error) Register { return ReminderTools(&fakeReminders{err: err}, noPlaces) },
