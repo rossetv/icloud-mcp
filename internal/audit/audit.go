@@ -24,6 +24,7 @@ const (
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"
 	OutcomeError   = "error"
+	OutcomeAsked   = "asked" // a question was put to the person; nothing was done
 )
 
 // Entry is what is recorded. It has no field for subjects, addresses, names or text.
