@@ -61,6 +61,8 @@ var (
 	ErrCross      = errors.New("moving between Desktop, Documents and the rest of iCloud Drive isn't supported")
 	ErrDownload   = errors.New("still downloading from iCloud; try again shortly")
 	ErrNotFile    = errors.New("not a regular file")
+	// ErrNotFetched means a file or folder is only in iCloud and macOS did not fetch it.
+	ErrNotFetched = errors.New("only in iCloud and could not be fetched now; try again in a minute, or open it once on the Mac")
 	ErrChanged    = errors.New("the path changed while in use; try again")
 	ErrBadCursor  = errors.New("bad cursor")
 	// ErrNoTrash means the old file could not be moved to the Trash, so a replacement changed nothing.
@@ -547,7 +549,15 @@ func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, err
 		return nil, ErrDownload
 	}
 	ch := make(chan res, 1)
-	go func() { defer func() { <-d.downloads }(); b, err := load(); ch <- res{b, err} }()
+	go func() {
+		defer func() { <-d.downloads }()
+		var b []byte
+		err := mayFetch()
+		if err == nil {
+			b, err = load()
+		}
+		ch <- res{b, fetchErr(err)}
+	}()
 	select {
 	case r := <-ch:
 		return r.b, r.err
@@ -898,8 +908,20 @@ func unavailable(err error) string {
 	return "could not be opened"
 }
 
+// fetchErr words what macOS itself reports about a file that had to be fetched,
+// such as when the Mac is offline.
+func fetchErr(err error) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) && !errors.Is(err, ErrNotFetched) {
+		return fmt.Errorf("%w: %w", ErrNotFetched, err)
+	}
+	return err
+}
+
 func mapErr(err error) error {
 	switch {
+	case errors.Is(err, syscall.EDEADLK):
+		return fmt.Errorf("%w: %w", ErrNotFetched, err)
 	case errors.Is(err, fs.ErrNotExist):
 		return ErrNotFound
 	case errors.Is(err, syscall.ENOTDIR):
