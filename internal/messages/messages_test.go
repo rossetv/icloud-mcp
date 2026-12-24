@@ -431,6 +431,28 @@ func TestNewSinceMovesMarkerOnlyPastWhatItReturned(t *testing.T) {
 	}
 }
 
+func TestNewSinceRemembersAFirstCallThatFoundNothing(t *testing.T) {
+	home := newHome(t, 1_000_000_000, "", msg{id: 1, chat: 1, handle: 1, text: "ancient", at: base.Add(-48 * time.Hour)})
+	s := open(t, home)
+	mk, err := marker.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if ms, _, err := s.NewSince(ctx, mk, 5); err != nil || len(ms) != 0 {
+		t.Fatalf("%v %+v", err, ms)
+	}
+	add := exec.Command("/usr/bin/sqlite3", filepath.Join(home, "Library", "Messages", "chat.db"),
+		fmt.Sprintf("insert into message(ROWID,text,handle_id,date,is_from_me) values (2,'soon after',1,%d,0)", ticks(base.Add(2*time.Hour), 1_000_000_000)))
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	s.now = func() time.Time { return base.Add(7 * 24 * time.Hour) }
+	if ms, _, err := s.NewSince(ctx, mk, 5); err != nil || !slices.Equal(ids(ms), []int64{2}) {
+		t.Errorf("a week later: %v %v", err, ids(ms))
+	}
+}
+
 func TestSendValidatesBeforeTouchingMessages(t *testing.T) {
 	ctx := context.Background()
 	file := filepath.Join(t.TempDir(), "f.txt")
