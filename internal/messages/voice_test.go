@@ -59,7 +59,7 @@ func TestVoiceMessagesCarryApplesTranscript(t *testing.T) {
 				t.Errorf("%+v", m)
 			}
 		}
-		r, err := s.Search(ctx, strings.ToUpper(want[:12]), nil, nil, nil, 10)
+		r, err := s.Search(ctx, Query{Text: strings.ToUpper(want[:12])})
 		if err != nil || len(r.Messages) != 1 || r.Messages[0].ID != 1 {
 			t.Errorf("search: %v %+v", err, r.Messages)
 		}
@@ -80,7 +80,7 @@ func TestSearchFindsTheTranscriptOfAVoiceMessageWithText(t *testing.T) {
 		s := open(t, newHome(t, 1_000_000_000,
 			"create trigger voice after insert on message begin update message set is_audio_message=1 where ROWID=new.ROWID; end;",
 			msg{id: 1, chat: 1, handle: 1, text: text, body: voiceBlob("See you at eight"), at: base}))
-		r, err := s.Search(context.Background(), "eight", nil, nil, nil, 10)
+		r, err := s.Search(context.Background(), Query{Text: "eight", Limit: 10})
 		if err != nil || len(r.Messages) != 1 || r.Messages[0].Transcript != "See you at eight" {
 			t.Errorf("%q: %v %+v", text, err, r.Messages)
 		}

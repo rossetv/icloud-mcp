@@ -217,7 +217,7 @@ func TestMessagesOfOneSecondAreAllPaged(t *testing.T) {
 	if p, err := s.Messages(ctx, 1, &last, 10, ""); err != nil || !slices.Equal(ids(p.Messages), []int64{3, 2, 1}) {
 		t.Errorf("before the last: %v %v", err, ids(p.Messages))
 	}
-	if r, err := s.Search(ctx, "c", nil, &last, nil, 0); err != nil || len(r.Messages) != 0 {
+	if r, err := s.Search(ctx, Query{Text: "c", Since: &last}); err != nil || len(r.Messages) != 0 {
 		t.Errorf("since the last: %v %v", err, ids(r.Messages))
 	}
 }
@@ -244,39 +244,27 @@ func TestDatesInSecondsAndNanoseconds(t *testing.T) {
 func TestSearchEscapesLikeAndDecodesBodies(t *testing.T) {
 	s := std(t)
 	ctx := context.Background()
-	r, err := s.Search(ctx, "100%_", nil, nil, nil, 10)
+	r, err := s.Search(ctx, Query{Text: "100%_", Limit: 10})
 	if err != nil || len(r.Messages) != 1 || r.Messages[0].ID != 3 {
 		t.Fatalf("%v %+v", err, r)
 	}
-	if r, _ = s.Search(ctx, `\`, nil, nil, nil, 10); len(r.Messages) != 1 {
+	if r, _ = s.Search(ctx, Query{Text: `\`, Limit: 10}); len(r.Messages) != 1 {
 		t.Fatalf("backslash: %+v", r)
 	}
-	r, _ = s.Search(ctx, "needle", nil, nil, nil, 10)
-	if len(r.Messages) != 1 || r.Messages[0].ID != 4 || r.Partial {
+	r, _ = s.Search(ctx, Query{Text: "needle", Limit: 10})
+	if len(r.Messages) != 1 || r.Messages[0].ID != 4 || r.Next != "" {
 		t.Fatalf("%+v", r)
 	}
 	one := int64(1)
-	if r, _ = s.Search(ctx, "needle", &one, nil, nil, 10); len(r.Messages) != 0 {
+	if r, _ = s.Search(ctx, Query{Text: "needle", ChatID: &one, Limit: 10}); len(r.Messages) != 0 {
 		t.Fatalf("chat filter ignored: %+v", r)
 	}
 	since := base.Add(4 * time.Minute)
-	if r, _ = s.Search(ctx, "done", nil, &since, nil, 10); len(r.Messages) != 1 || r.Messages[0].ID != 5 {
+	if r, _ = s.Search(ctx, Query{Text: "done", Since: &since, Limit: 10}); len(r.Messages) != 1 || r.Messages[0].ID != 5 {
 		t.Fatalf("since: %+v", r)
 	}
-	if _, err := s.Search(ctx, " ", nil, nil, nil, 10); err == nil {
+	if _, err := s.Search(ctx, Query{Text: " ", Limit: 10}); err == nil {
 		t.Fatal("empty search accepted")
-	}
-}
-
-func TestSearchMarksPartialWhenBodyScanIsCapped(t *testing.T) {
-	var ms []msg
-	for i := 1; i <= maxBlobScan+1; i++ {
-		ms = append(ms, msg{id: i, chat: 1, handle: 1, body: blob("abc"), at: base.Add(time.Duration(i) * time.Second)})
-	}
-	s := open(t, newHome(t, 1_000_000_000, "", ms...))
-	r, err := s.Search(context.Background(), "abc", nil, nil, nil, 1000)
-	if err != nil || !r.Partial || len(r.Messages) != maxLimit {
-		t.Fatalf("%v partial=%v n=%d", err, r.Partial, len(r.Messages))
 	}
 }
 
@@ -620,10 +608,10 @@ func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
 		if p, _ := s.Messages(ctx, 1, &year1, 5, ""); len(p.Messages) != 0 {
 			t.Errorf("unit %d: before year 1 kept a message", unit)
 		}
-		if r, err := s.Search(ctx, "needle", nil, &year1, nil, 5); err != nil || len(r.Messages) != 1 {
+		if r, err := s.Search(ctx, Query{Text: "needle", Since: &year1, Limit: 5}); err != nil || len(r.Messages) != 1 {
 			t.Errorf("unit %d: since year 1: %v %+v", unit, err, r)
 		}
-		if r, _ := s.Search(ctx, "needle", nil, &year9999, nil, 5); len(r.Messages) != 0 {
+		if r, _ := s.Search(ctx, Query{Text: "needle", Since: &year9999, Limit: 5}); len(r.Messages) != 0 {
 			t.Errorf("unit %d: since year 9999 kept a message", unit)
 		}
 	}
@@ -631,7 +619,7 @@ func TestFarDatesFilterInsteadOfOverflowing(t *testing.T) {
 
 func TestSearchFindsBodiesOfMessagesWithEmptyText(t *testing.T) {
 	s := open(t, newHome(t, 1_000_000_000, "", msg{id: 1, chat: 1, handle: 1, blankText: true, body: blob("Hello Needle"), at: base}))
-	r, err := s.Search(context.Background(), "needle", nil, nil, nil, 10)
+	r, err := s.Search(context.Background(), Query{Text: "needle", Limit: 10})
 	if err != nil || len(r.Messages) != 1 || r.Messages[0].Text != "Hello Needle" {
 		t.Fatalf("%v %+v", err, r)
 	}

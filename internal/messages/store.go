@@ -33,6 +33,9 @@ type Store struct {
 	unit int64 // database ticks per second
 	now  func() time.Time
 
+	// scanContext ends when a search must stop.
+	scanContext func(context.Context) (context.Context, context.CancelFunc)
+
 	// Transcribe turns a voice message Apple did not transcribe into text. Nil when no service is set.
 	Transcribe func(ctx context.Context, audio []byte) (string, error)
 
@@ -45,7 +48,7 @@ func Open(home string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, home: home, unit: 1_000_000_000, now: time.Now}
+	s := &Store{db: db, home: home, unit: 1_000_000_000, now: time.Now, scanContext: paging.ScanContext}
 	var max int64
 	rows, err := db.Query(context.Background(), `SELECT COALESCE(MAX(date),0) FROM message`)
 	if err == nil {
@@ -220,7 +223,8 @@ type Message struct {
 	Attachments    []Attachment
 	Status         string // for a message from me: one of the Status values; empty otherwise
 
-	pos position
+	pos          position
+	unsearchable bool // it has words that cannot be read: a voice message with no transcript, or an odd body
 }
 
 // The states of a message sent from this Mac, as Messages records them.
@@ -313,11 +317,13 @@ func (s *Store) scanMessage(rows *sqlite.Rows) (Message, error) {
 	}
 	m.Text = text.String
 	if m.Text == "" {
-		m.Text, _ = decodeAttributedBody(body)
+		t, ok := decodeAttributedBody(body)
+		m.Text, m.unsearchable = t, !ok && len(body) > 0
 	}
 	m.Text = strings.TrimSpace(strings.ReplaceAll(m.Text, "\uFFFC", ""))
 	if m.Voice = voice != 0; m.Voice {
 		m.Transcript = voiceTranscript(body)
+		m.unsearchable = m.Transcript == ""
 	}
 	return m, nil
 }

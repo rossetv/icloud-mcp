@@ -132,10 +132,8 @@ func (m lazyMessages) Messages(ctx context.Context, chatID int64, before *time.T
 	})
 }
 
-func (m lazyMessages) Search(ctx context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error) {
-	return use(m.lazy, func(s *messages.Store) (messages.SearchResult, error) {
-		return s.Search(ctx, text, chatID, since, before, limit)
-	})
+func (m lazyMessages) Search(ctx context.Context, q messages.Query) (messages.SearchPage, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.SearchPage, error) { return s.Search(ctx, q) })
 }
 
 func (m lazyMessages) NewSince(ctx context.Context, markers *marker.Store, limit int) ([]messages.Message, bool, error) {

@@ -34,7 +34,8 @@ type fakeMessages struct {
 	calls   []string
 	chatID  int64
 	before  *time.Time
-	since   *time.Time
+	query   messages.Query
+	page    messages.SearchPage
 	limit   int
 	cursor  string
 	markers *marker.Store
@@ -55,13 +56,10 @@ func (f *fakeMessages) Messages(_ context.Context, chatID int64, before *time.Ti
 	}, {ID: 2, ChatID: chatID, Voice: true, Transcript: "see you at eight"}}}, f.err
 }
 
-func (f *fakeMessages) Search(_ context.Context, text string, chatID *int64, since, before *time.Time, limit int) (messages.SearchResult, error) {
+func (f *fakeMessages) Search(_ context.Context, q messages.Query) (messages.SearchPage, error) {
 	f.calls = append(f.calls, "search")
-	f.since, f.before = since, before
-	if chatID != nil {
-		f.chatID = *chatID
-	}
-	return messages.SearchResult{Partial: true}, f.err
+	f.query = q
+	return f.page, f.err
 }
 
 func (f *fakeMessages) NewSince(_ context.Context, markers *marker.Store, limit int) ([]messages.Message, bool, error) {
@@ -232,9 +230,46 @@ func TestMessagesListAndSearch(t *testing.T) {
 	if r = rig.call("messages_search", map[string]any{"text": " "}); !r.IsError {
 		t.Error("blank search accepted")
 	}
-	r = rig.call("messages_search", map[string]any{"text": "lunch", "chat_id": 7, "since": "2026-01-01T00:00:00Z"})
-	if r.IsError || rig.store.chatID != 7 || rig.store.since == nil || !strings.Contains(string(r.StructuredContent), "cut short") {
-		t.Fatalf("search %+v", r)
+	r = rig.call("messages_search", map[string]any{"text": "lunch", "chat_id": 7, "since": "2026-01-01T00:00:00Z", "limit": 9, "cursor": "c"})
+	if q := rig.store.query; r.IsError || q.Text != "lunch" || *q.ChatID != 7 || q.Since == nil || q.Limit != 9 || q.Cursor != "c" {
+		t.Fatalf("search %+v for %+v", r, q)
+	}
+}
+
+func TestMessagesSearchSaysWhatWasNotSearched(t *testing.T) {
+	rig := newMessagesRig(t)
+	note := func(cursor string, p messages.SearchPage) string {
+		rig.store.page = p
+		var out struct{ Next, Note string }
+		decode(t, rig.call("messages_search", map[string]any{"text": "lunch", "cursor": cursor}), &out)
+		if out.Next != p.Next {
+			t.Errorf("next %q, want %q", out.Next, p.Next)
+		}
+		return out.Note
+	}
+	some := []messages.Message{{ID: 1}}
+	for _, c := range []struct {
+		name, cursor string
+		page         messages.SearchPage
+		want         []string
+	}{
+		{"finished", "", messages.SearchPage{}, nil},
+		{"finished with a match", "c", messages.SearchPage{Messages: some}, nil},
+		{"out of time", "", messages.SearchPage{Next: "n", SearchedTo: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}, []string{"not finished", "nothing was found yet", "2026-01-02", "pass next"}},
+		{"page full", "", messages.SearchPage{Next: "n", Messages: some}, []string{"not finished", "pass next"}},
+		{"empty last page", "c", messages.SearchPage{}, []string{"nothing more", "earlier pages"}},
+		{"words it cannot read", "", messages.SearchPage{Unsearched: 3}, []string{"3 messages", "may still be in them"}},
+		{"both", "c", messages.SearchPage{Unsearched: 3}, []string{"earlier pages. Also, 3 messages"}},
+	} {
+		got := note(c.cursor, c.page)
+		if len(c.want) == 0 && got != "" {
+			t.Errorf("%s: the note is %q", c.name, got)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: the note %q lacks %q", c.name, got, w)
+			}
+		}
 	}
 }
 

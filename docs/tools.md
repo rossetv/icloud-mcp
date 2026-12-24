@@ -51,4 +51,5 @@ three. It saves files up to 10 MB.
 **Messages** sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice message comes with
 Apple's transcript where macOS made one. Claude can get the words of the others too, if you
 [set up a transcription service](connect.md#voice-messages). Messages deletes a voice message soon after you play it,
-unless you press Keep; without a transcript its words are then gone.
+unless you press Keep; without a transcript its words are then gone. A search reads every message, newest first, and
+says so when it has to stop early; it also says how many voice messages have no transcript to search.
