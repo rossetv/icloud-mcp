@@ -5,10 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-const errCursor = Problem("invalid cursor: one goes on only with the tool that gave it and with the same other arguments; call again without a cursor to start from the beginning")
+const errCursor = Problem("invalid cursor: one goes on only with the tool that gave it and with the same other arguments, written the same way; call again without a cursor to start from the beginning")
 
 // cursorKey ties a cursor to what gave it: the tool, and a hash of the call's arguments but for
 // cursor and limit. With another search a store would go on in the wrong place, and find nothing.
@@ -25,6 +26,13 @@ func cursorOf(tool string, in any) cursorKey {
 	}
 	delete(args, "cursor")
 	delete(args, "limit")
+	for name, v := range args {
+		var ids []string // the lists are of ids, whose order says nothing
+		if json.Unmarshal(v, &ids) == nil && len(ids) > 1 {
+			slices.Sort(ids)
+			args[name], _ = json.Marshal(ids)
+		}
+	}
 	b, _ = json.Marshal(args) // in the order of its keys
 	return cursorKey(fmt.Sprintf("%s:%.6x:", tool, sha256.Sum256(b)))
 }

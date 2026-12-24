@@ -104,6 +104,20 @@ func TestLaterPagesOfTheCalendarKeepTheRangeOfTheFirst(t *testing.T) {
 	}
 }
 
+func TestTheOrderOfIdsDoesNotMatterToACursor(t *testing.T) {
+	h := newHandler(t, testDeps(&fakeAudit{}, CalendarTools(&fakeCalendar{next: "n"}), ReminderTools(&fakeReminders{next: "n"}, noPlaces)))
+	for tool, list := range map[string]string{"calendar_find_events": "calendarIds", "reminder_find": "listIds"} {
+		var out struct{ Next string }
+		decode(t, callTool(t, h, tool, map[string]any{list: []string{"b", "a"}}), &out)
+		if r := callTool(t, h, tool, map[string]any{list: []string{"a", "b"}, "cursor": out.Next}); r.IsError {
+			t.Errorf("%s: the same ids in another order: %q", tool, r.text())
+		}
+		if r := callTool(t, h, tool, map[string]any{list: []string{"a", "c"}, "cursor": out.Next}); !r.IsError || !strings.Contains(r.text(), "with the same other arguments, written the same way") {
+			t.Errorf("%s: other ids: %q", tool, r.text())
+		}
+	}
+}
+
 func TestTheCalendarTakesBackTheRangeItGave(t *testing.T) {
 	f := &fakeCalendar{next: "n", events: []eventkit.Event{{ID: "a"}}}
 	at := time.Date(2026, 1, 2, 12, 0, 0, 5_000_000, time.UTC)
