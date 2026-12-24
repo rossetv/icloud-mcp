@@ -148,6 +148,14 @@ func (m lazyMessages) Attachment(ctx context.Context, id int64) (attach.Result, 
 	return use(m.lazy, func(s *messages.Store) (attach.Result, error) { return s.Attachment(ctx, id) })
 }
 
+func (m lazyMessages) File(ctx context.Context, id int64) (messages.File, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.File, error) { return s.File(ctx, id) })
+}
+
+func (m lazyMessages) ChatByGUID(ctx context.Context, guid string) (messages.ChatInfo, error) {
+	return use(m.lazy, func(s *messages.Store) (messages.ChatInfo, error) { return s.ChatByGUID(ctx, guid) })
+}
+
 func (m lazyMessages) Outgoing(ctx context.Context, to messages.Target, since time.Time) (messages.Message, bool, error) {
 	s, err := m.get()
 	if err != nil {
@@ -176,6 +184,14 @@ func (d lazyDrive) File(ctx context.Context, p string) (data []byte, name string
 		return nil, "", err
 	}
 	return s.File(ctx, p)
+}
+
+func (d lazyDrive) FileSince(ctx context.Context, p string) (data []byte, name string, since time.Time, err error) {
+	s, err := d.get()
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	return s.FileSince(ctx, p)
 }
 
 func (d lazyDrive) Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {

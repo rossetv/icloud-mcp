@@ -54,7 +54,7 @@ func Stage(base, name string, data []byte) (path string, cleanup func(), err err
 		return "", nil, err
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
-	path = filepath.Join(dir, safeName(name))
+	path = filepath.Join(dir, SafeName(name))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		cleanup()
 		return "", nil, err
@@ -62,7 +62,8 @@ func Stage(base, name string, data []byte) (path string, cleanup func(), err err
 	return path, cleanup, nil
 }
 
-func safeName(name string) string {
+// SafeName makes name fit to be a file's name: no separators, control characters or leading dots, never empty.
+func SafeName(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' || r == ':' || r < 0x20 || r == 0x7f {
 			return '_'

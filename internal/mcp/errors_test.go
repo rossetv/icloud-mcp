@@ -93,6 +93,7 @@ var sentinelWords = map[string]map[error]string{
 		messages.ErrNoFile:       "could not prepare the file",
 		messages.ErrOutside:      "attachment is outside the Messages attachments folder",
 		messages.ErrNoAttachment: "no such attachment",
+		messages.ErrNotOnMac:     "that attachment is not on this Mac; open the conversation in Messages to download it",
 		messages.ErrCursor:       "invalid cursor; list again from the start",
 		messages.ErrNotFile:      "attachment is not a regular file",
 		messages.ErrEmptySearch:  "text is required",
@@ -175,23 +176,23 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 		"notes read": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) }, "notes_list_folders", map[string]any{}, false},
 		"notes write": {func(_ *testing.T, err error) Register { return NoteTools(&fakeNotes{err: err}) },
 			"notes_move_to_trash", map[string]any{"id": "n1"}, true},
-		"drive read": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
+		"drive read": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}, nil) },
 			"drive_list", map[string]any{}, false},
-		"drive write": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}) },
+		"drive write": {func(_ *testing.T, err error) Register { return DriveTools(&fakeDrive{err: err}, nil) },
 			"drive_move_to_trash", map[string]any{"path": "a.txt"}, true},
 		"messages read": {func(t *testing.T, err error) Register {
 			r := newMessagesRig(t)
 			r.store.err = err
-			return MessageTools(r.store, r.sender, r.markers, r.stage.stage)
+			return MessageTools(r.store, r.sender, r.markers, r.stage.stage, nil)
 		}, "messages_list_chats", map[string]any{}, false},
 		"messages write": {func(t *testing.T, err error) Register {
 			r := newMessagesRig(t)
 			r.sender.err = err
-			return MessageTools(r.store, r.sender, r.markers, r.stage.stage)
+			return MessageTools(r.store, r.sender, r.markers, r.stage.stage, nil)
 		}, "messages_send_text", map[string]any{"to": "+15555550123", "text": "hi"}, true},
-		"contacts read": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+		"contacts read": {func(t *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}, testBook(t)) },
 			"contact_read", map[string]any{"id": "c1"}, false},
-		"contacts write": {func(_ *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}) },
+		"contacts write": {func(t *testing.T, err error) Register { return ContactTools(&fakeContacts{err: err}, testBook(t)) },
 			"contact_delete", map[string]any{"id": "c1"}, true},
 		"calendar read": {func(_ *testing.T, err error) Register {
 			return CalendarTools(&fakeCalendar{err: err}, noPlaces, EventFiles{})
@@ -208,12 +209,12 @@ func TestNoErrorTextReachesClaudeUnlessKnownToBePlain(t *testing.T) {
 		"mail read": {func(t *testing.T, err error) Register {
 			r := newMailRig(t)
 			r.store.err = err
-			return MailTools(r.store, r.app, r.markers, r.stage, testUploads())
+			return MailTools(r.store, r.app, r.markers, r.stage, testCopies())
 		}, "mail_list_mailboxes", map[string]any{}, false},
 		"mail write": {func(t *testing.T, err error) Register {
 			r := newMailRig(t)
 			r.app.err = err
-			return MailTools(r.store, r.app, r.markers, r.stage, testUploads())
+			return MailTools(r.store, r.app, r.markers, r.stage, testCopies())
 		}, "mail_mark_read", map[string]any{"id": 1, "read": true}, true},
 	}
 	for tname, tl := range tools {

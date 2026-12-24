@@ -12,18 +12,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/readlimit"
 )
 
 const (
 	maxAnswer  = 8 << 10
 	maxHeaders = 64 << 10
+	maxName    = 255 // bytes, before percent-encoding
+	maxEnding  = 32  // a longer one is no file ending worth keeping
 )
 
 var (
@@ -41,7 +47,8 @@ type Taken struct {
 	Answer string // the app's own JSON object
 }
 
-// Refused is an app's answer that it did not take the file.
+// Refused is an app's answer that it did not take the file. With a 5xx none of the
+// file had gone out.
 type Refused struct {
 	Status int
 	Reason string // the app's own words, empty when it gave none
@@ -52,19 +59,28 @@ func (*Refused) Error() string { return "the app did not take the file" }
 
 // Unknown means the file went out and it is not known whether the app took it.
 type Unknown struct {
-	Wait  int // seconds the app asked to wait, 0 when it did not say
-	cause error
+	Reason string // the words that came back, empty when there were none
+	Wait   int    // seconds the app asked to wait, 0 when it did not say
+	cause  error
 }
 
 func (*Unknown) Error() string { return "the app may have taken the file" }
 
 func (u *Unknown) Unwrap() error { return u.cause }
 
+// About is what goes along with a file. A field left empty is not sent.
+type About struct {
+	Name  string    // the file's name
+	Since time.Time // when the file came into this app
+	Place string    // where it was here: mail, drive or messages
+}
+
 // Client posts files to links that start with one of its prefixes, each an address
 // and a #. The token after it goes in a header and never in an address.
 type Client struct {
 	prefixes  []string
 	local     map[string]string // a prefix and the address on this Mac that stands in for it
+	secret    config.Secret     // proves to an app on this Mac that the file comes from this one
 	transport *http.Transport   // used without an http.Client, which would add redirects
 }
 
@@ -86,6 +102,20 @@ func NewWith(prefixes []string, local map[string]string, roots *x509.CertPool) *
 	}}
 }
 
+// WithDropSecret makes c send secret with every file that goes to an address in
+// local, and with no other. It returns c.
+func (c *Client) WithDropSecret(secret config.Secret) *Client {
+	c.secret = secret
+	return c
+}
+
+// Prefix returns the listed address that link starts with, when link is one Post
+// would take.
+func (c *Client) Prefix(link string) (string, bool) {
+	prefix, _, ok := c.split(link)
+	return prefix, ok
+}
+
 // Prefixes returns the addresses a link may start with.
 func (c *Client) Prefixes() []string { return c.prefixes }
 
@@ -103,18 +133,23 @@ func (c *Client) split(link string) (prefix, token string, ok bool) {
 	return "", "", false
 }
 
-// Post sends file to link and returns the app's answer once it has taken it. Any
-// error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none of them holds
-// the link, which is a secret.
+// Post is PostFile with nothing about the file.
 func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, error) {
+	return c.PostFile(ctx, link, file, About{})
+}
+
+// PostFile sends file to link and returns the app's answer once it has taken it. Any
+// error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none of them holds
+// the link, which is a secret, or the drop secret.
+func (c *Client) PostFile(ctx context.Context, link string, file []byte, about About) (Taken, error) {
 	prefix, token, ok := c.split(link)
 	if !ok {
 		return Taken{}, ErrLink
 	}
 	// An app on this Mac is asked as its public address would be.
 	public, _, _ := strings.Cut(strings.TrimPrefix(prefix, "https://"), "/")
-	address, ok := c.local[prefix]
-	if !ok {
+	address, local := c.local[prefix]
+	if !local {
 		address = strings.TrimSuffix(prefix, "#")
 	}
 	var sent atomic.Bool
@@ -129,6 +164,19 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	req.Host = public
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Upload-Token", token)
+	if about.Name != "" {
+		req.Header.Set("X-Drop-Name", url.PathEscape(cutName(about.Name)))
+	}
+	if !about.Since.IsZero() {
+		req.Header.Set("X-Drop-Since", about.Since.UTC().Format(time.RFC3339))
+	}
+	if about.Place != "" {
+		req.Header.Set("X-Drop-Place", about.Place)
+	}
+	// Only an address on this Mac is told the secret.
+	if local && c.secret.IsSet() {
+		req.Header.Set("X-Drop-Secret", c.secret.Reveal())
+	}
 	if len(file) > 0 {
 		// The transport asks for the body again to retry on another connection. Once
 		// any of it went out the app may have it, so there is no second one.
@@ -146,7 +194,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	}
 	res, err := c.transport.RoundTrip(req)
 	if err != nil {
-		if strings.Contains(err.Error(), token) {
+		if c.hide(err.Error(), token) != err.Error() {
 			err = nil // such as an answer that is not HTTP and repeats the link
 		}
 		if sent.Load() {
@@ -165,7 +213,7 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	if (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) && len(fields) > 0 && !failed && sent.Load() {
 		var answer bytes.Buffer
 		_ = json.Compact(&answer, data) // it has just been parsed
-		return Taken{Status: res.StatusCode, Answer: hide(answer.String(), token)}, nil
+		return Taken{Status: res.StatusCode, Answer: c.hide(answer.String(), token)}, nil
 	}
 	var reason string
 	_ = json.Unmarshal(fields["error"], &reason) // no reason is one of the answers
@@ -173,14 +221,15 @@ func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, err
 	if err != nil || wait < 0 {
 		wait = 0
 	}
-	// A bare 5xx may come from a proxy that gave up on an app still at work.
-	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
-		if !sent.Load() {
-			return Taken{}, ErrNotSent
-		}
-		return Taken{}, &Unknown{Wait: wait}
+	reason = c.hide(reason, token)
+	// A 5xx, whatever its words, may come from a proxy in front of an app that has the file.
+	if sent.Load() && (res.StatusCode/100 == 2 || res.StatusCode >= 500) {
+		return Taken{}, &Unknown{Reason: reason, Wait: wait}
 	}
-	return Taken{}, &Refused{Status: res.StatusCode, Reason: hide(reason, token), Wait: wait}
+	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
+		return Taken{}, ErrNotSent
+	}
+	return Taken{}, &Refused{Status: res.StatusCode, Reason: reason, Wait: wait}
 }
 
 // content is a file on its way out. It notes when the first of it is asked for,
@@ -195,4 +244,29 @@ func (c *content) Read(p []byte) (int, error) {
 	return c.file.Read(p)
 }
 
-func hide(s, token string) string { return strings.ReplaceAll(s, token, "[token]") }
+// hide takes the link's token and the drop secret out of what an app said.
+func (c *Client) hide(s, token string) string {
+	s = strings.ReplaceAll(s, token, "[token]")
+	if c.secret.IsSet() {
+		s = strings.ReplaceAll(s, c.secret.Reveal(), "[secret]")
+	}
+	return s
+}
+
+// cutName shortens name to maxName bytes between two characters, keeping its
+// ending.
+func cutName(name string) string {
+	name = strings.ToValidUTF8(name, "_")
+	if len(name) <= maxName {
+		return name
+	}
+	ending := path.Ext(name)
+	if len(ending) > maxEnding {
+		ending = ""
+	}
+	n := maxName - len(ending)
+	for !utf8.RuneStart(name[n]) {
+		n--
+	}
+	return name[:n] + ending
+}

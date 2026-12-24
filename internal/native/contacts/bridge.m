@@ -153,6 +153,21 @@ static NSDictionary *opSearch(NSDictionary *r) {
     return @{@"contacts": out};
 }
 
+// Every contact's name, numbers and addresses, and the country national numbers are written for.
+static NSDictionary *opAll(void) {
+    CNContactFetchRequest *req = [[CNContactFetchRequest alloc] initWithKeysToFetch:summaryKeys()];
+    NSMutableArray *out = [NSMutableArray array];
+    NSError *err = nil;
+    BOOL ok = [store() enumerateContactsWithFetchRequest:req error:&err usingBlock:^(CNContact *c, BOOL *stop) {
+        NSMutableArray *phones = [NSMutableArray array], *emails = [NSMutableArray array];
+        for (CNLabeledValue<CNPhoneNumber *> *v in c.phoneNumbers) [phones addObject:str(v.value.stringValue)];
+        for (CNLabeledValue<NSString *> *v in c.emailAddresses) [emails addObject:str(v.value)];
+        [out addObject:@{@"name": displayName(c), @"phones": phones, @"emails": emails}];
+    }];
+    if (!ok) return failFrom(err);
+    return @{@"region": str([CNContactsUserDefaults sharedDefaults].countryCode), @"people": out};
+}
+
 static NSDictionary *opGet(NSDictionary *r) {
     NSError *err = nil;
     CNContact *c = fetch(r[@"id"], fullKeys(), &err);
@@ -227,6 +242,7 @@ char *cn_call(const char *op, const char *req) {
             if (![r isKindOfClass:[NSDictionary class]]) reply = fail(@"bad request");
             else if ([name isEqualToString:@"search"]) reply = opSearch(r);
             else if ([name isEqualToString:@"get"]) reply = opGet(r);
+            else if ([name isEqualToString:@"all"]) reply = opAll();
             else if ([name isEqualToString:@"create"]) reply = opCreate(r);
             else if ([name isEqualToString:@"update"]) reply = opUpdate(r);
             else if ([name isEqualToString:@"delete"]) reply = opDelete(r);

@@ -17,7 +17,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/config"
 	"golang.org/x/net/http2"
 )
 
@@ -147,7 +149,7 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 		}{
 			{410, `{"error":"This link was used. Ask for a new one."}`, "", &Refused{410, "This link was used. Ask for a new one.", 0}, nil},
 			{404, `{"error":"no link ` + token + `"}`, "", &Refused{404, "no link [token]", 0}, nil},
-			{503, `{"error":"Busy."}`, "30", &Refused{503, "Busy.", 30}, nil},
+			{503, `{"error":"Busy ` + token + `"}`, "30", nil, &Unknown{Wait: 30, Reason: "Busy [token]"}},
 			{429, ``, "-5", &Refused{429, "", 0}, nil},
 			{429, ``, "99999999999999999999", &Refused{429, "", 0}, nil},
 			{413, `<html>`, "", &Refused{413, "", 0}, nil},
@@ -166,7 +168,7 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 			{201, `<html>`, "", nil, &Unknown{}},
 			{200, `{}`, "", nil, &Unknown{}},
 			{201, ` { } `, "", nil, &Unknown{}},
-			{200, `{"error":"Not taken."}`, "", nil, &Unknown{}},
+			{200, `{"error":"Not taken."}`, "", nil, &Unknown{Reason: "Not taken."}},
 			{201, `{"id":7,"error":null}`, "", nil, &Unknown{}},
 			{202, `{"id":7}`, "", nil, &Unknown{}},
 		} {
@@ -496,5 +498,79 @@ func TestNothingIsSentToAnAppThatIsAwayOrCannotProveItsName(t *testing.T) {
 	}
 	if asked.Load() {
 		t.Error("a request went to an app with an unknown certificate")
+	}
+}
+
+const dropSecret = "drop-secret-0123456789abcdef0123456789"
+
+func TestWhatGoesAlongWithAFileArrivesAsHeaders(t *testing.T) {
+	var got http.Header
+	c, prefix := app(t, true, false, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"id":7}`)
+	})
+	long := strings.Repeat("\u00e9", 200) // 400 bytes
+	noon := time.Date(2025, 3, 3, 13, 0, 0, 0, time.FixedZone("", 3600))
+	for _, tc := range []struct {
+		about              About
+		name, since, place string
+	}{
+		{About{}, "", "", ""},
+		{About{"Guarantee 50% 2024.pdf", noon, "drive"}, "Guarantee%2050%25%202024.pdf", "2025-03-03T12:00:00Z", "drive"},
+		{About{Name: "a\r\nX-Drop-From: b/c"}, "a%0D%0AX-Drop-From:%20b%2Fc", "", ""},
+		// 255 bytes at most, cut between characters, with the ending kept.
+		{About{Name: long + ".pdf"}, strings.Repeat("%C3%A9", 125) + ".pdf", "", ""},
+		{About{Name: "a." + long}, "a." + strings.Repeat("%C3%A9", 126), "", ""},
+	} {
+		if _, err := c.PostFile(context.Background(), prefix+token, []byte("file"), tc.about); err != nil {
+			t.Fatal(err)
+		}
+		if name, since, place := got.Get("X-Drop-Name"), got.Get("X-Drop-Since"), got.Get("X-Drop-Place"); name != tc.name || since != tc.since || place != tc.place {
+			t.Errorf("%.20q: got %q, %q, %q", tc.about.Name, name, since, place)
+		}
+	}
+}
+
+func TestTheDropSecretGoesOnlyToAnAddressOnThisMac(t *testing.T) {
+	eachRoute(t, func(t *testing.T, local bool) {
+		var got []string
+		c, prefix := app(t, local, false, func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Values("X-Drop-Secret")
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"not `+dropSecret+`"}`)
+		})
+		c.WithDropSecret(config.NewSecret(dropSecret))
+		_, err := c.Post(context.Background(), prefix+token, []byte("file"))
+		var want []string
+		if local {
+			want = []string{dropSecret}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the app got %d secrets, want %d", len(got), len(want))
+		}
+		var r *Refused
+		if !errors.As(err, &r) || strings.Contains(r.Reason, dropSecret) {
+			t.Errorf("got %#v", err)
+		}
+	})
+}
+
+func TestALinkBelongsOnlyToTheAddressItStartsWith(t *testing.T) {
+	listed := []string{
+		"https://a.example.com/drop#", "https://a.example.com/drop/more#", "https://a.example.com/drop2#",
+		"https://a.example.com:8443/drop#", "https://a.example.com.example.net/drop#",
+	}
+	c := New(listed, nil)
+	for _, want := range listed {
+		if got, ok := c.Prefix(want + token); !ok || got != want {
+			t.Errorf("%s: got %q", want, got)
+		}
+	}
+	for _, link := range []string{"https://a.example.com/drop/" + token, "https://a.example.com/drop#more#" + token, "https://a.example.com/dro#" + token} {
+		if got, ok := c.Prefix(link); ok {
+			t.Errorf("%s: taken for %q", link, got)
+		}
 	}
 }

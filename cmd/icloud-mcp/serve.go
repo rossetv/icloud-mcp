@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/access"
+	"github.com/rossetv/icloud-mcp/internal/added"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/drive"
@@ -21,6 +22,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/marker"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/places"
@@ -28,6 +30,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/server"
 	"github.com/rossetv/icloud-mcp/internal/transcribe"
 	"github.com/rossetv/icloud-mcp/internal/upload"
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 const (
@@ -86,10 +89,12 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	}
 	defer func() { _ = auditLog.Close() }()
 
-	markers, err := marker.Open(filepath.Join(dataHome, "Library", "Application Support", "icloud-mcp", "markers"))
+	data := filepath.Join(dataHome, "Library", "Application Support", "icloud-mcp")
+	markers, err := marker.Open(filepath.Join(data, "markers"))
 	if err != nil {
 		return fmt.Errorf("markers: %w", err)
 	}
+	contactsByClaude := added.Open(filepath.Join(data, "contacts-by-claude.json"))
 
 	mailScript, err := mailapp.Compile()
 	if err != nil {
@@ -121,6 +126,27 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 
 	stage := func(name string, data []byte) (string, func(), error) { return mailapp.Stage(stageDir, name, data) }
 
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ln.Close() }()
+	// Only now is it certain that no other copy of the program is using its files there.
+	if err := mailapp.ClearStale(stageDir); err != nil {
+		log.Warn("old temporary files could not be removed")
+	}
+	// Without the drop secret this app takes no file, and handed stays nil.
+	var handed *waiting.Store
+	if cfg.DropSecret.IsSet() {
+		if handed, err = waiting.New(stageDir); err != nil {
+			return err
+		}
+		go handed.Run(ctx)
+	}
+	uploads := upload.New(cfg.UploadLinks, cfg.UploadLocalRoutes).WithDropSecret(cfg.DropSecret)
+	copies := mcp.NewCopies(uploads, cfg.JPEGFor, cfg.OwnDropLink(), handed)
+	mailer := mailapp.New(mailScript)
+
 	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
 	handler, err := mcp.New(mcp.Deps{
 		Version:         version,
@@ -129,13 +155,14 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		CallTimeout:     timeout,
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
-			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, upload.New(cfg.UploadLinks, cfg.UploadLocalRoutes)),
+			mcp.MailTools(mailStore, mailer, markers, stageDir, copies),
 			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Stage: stage}),
 			mcp.ReminderTools(events, places.Find),
-			mcp.ContactTools(mcp.NativeContacts{}),
+			mcp.ContactTools(mcp.NativeContacts{}, contactsByClaude),
 			mcp.NoteTools(notes.New(notesScript)),
-			mcp.DriveTools(driveStore),
-			mcp.MessageTools(messageStore, sender, markers, stage),
+			mcp.DriveTools(driveStore, copies),
+			mcp.MessageTools(messageStore, sender, markers, stage, copies),
+			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.NameFor, contactsByClaude),
 		},
 	})
 	if err != nil {
@@ -164,19 +191,14 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			return err
 		}
 	}
+	if handed != nil {
+		opts.DropSecret, opts.Drop = []byte(cfg.DropSecret.Reveal()), handed
+	}
 	front, err := server.New(opts, handler)
 	if err != nil {
 		return err
 	}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
-	// Only now is it certain that no other copy of the program is using its files there.
-	if err := mailapp.ClearStale(stageDir); err != nil {
-		log.Warn("old temporary files could not be removed")
-	}
 	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, log)
 	srv := httpServer(front, timeout, log)
 	go askUndecided(ctx, p, log)

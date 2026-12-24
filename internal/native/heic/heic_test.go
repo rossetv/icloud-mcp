@@ -1,0 +1,161 @@
+package heic
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/jpeg"
+	"os"
+	"testing"
+)
+
+// The fixture is 64x48 in Display P3 with orientation 6, a made-up camera and a
+// made-up GPS position. Upright, its corners are sRGB red, green, blue and white.
+func fixture(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/corners.heic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func convert(t *testing.T, maxSide, maxBytes int) ([]byte, image.Image) {
+	t.Helper()
+	out, err := ToJPEG(context.Background(), fixture(t), maxSide, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, img
+}
+
+func TestPhotoComesOutUprightInSRGB(t *testing.T) {
+	_, img := convert(t, 0, 0)
+	if img.Bounds().Dx() != 48 || img.Bounds().Dy() != 64 {
+		t.Fatalf("size %v, want 48x64", img.Bounds())
+	}
+	for _, c := range []struct {
+		x, y    int
+		r, g, b int
+	}{{6, 6, 255, 0, 0}, {41, 6, 0, 255, 0}, {6, 57, 0, 0, 255}, {41, 57, 255, 255, 255}} {
+		r, g, b, _ := img.At(c.x, c.y).RGBA()
+		got := [3]int{int(r >> 8), int(g >> 8), int(b >> 8)}
+		for i, want := range [3]int{c.r, c.g, c.b} {
+			// Unconverted P3 values are off by 20 and more.
+			if d := got[i] - want; d < -12 || d > 12 {
+				t.Errorf("corner at %d,%d is %v, want %d,%d,%d", c.x, c.y, got, c.r, c.g, c.b)
+				break
+			}
+		}
+	}
+}
+
+func TestMetadataStaysBehind(t *testing.T) {
+	if !bytes.Contains(fixture(t), []byte("MadeUpCam")) {
+		t.Fatal("the fixture has no metadata to lose")
+	}
+	out, _ := convert(t, 0, 0)
+	// 0x8825 points at the GPS block, 0x0112 is the orientation, in either byte order.
+	for _, bad := range []string{"MadeUpCam", "\x88\x25\x00\x04", "\x25\x88\x04\x00", "\x01\x12\x00\x03", "\x12\x01\x03\x00", "ns.adobe.com/xap"} {
+		if bytes.Contains(out, []byte(bad)) {
+			t.Errorf("output holds %q", bad)
+		}
+	}
+}
+
+func TestMaxSideBoundsTheLongerSide(t *testing.T) {
+	_, img := convert(t, 32, 0)
+	if img.Bounds().Dx() != 24 || img.Bounds().Dy() != 32 {
+		t.Fatalf("size %v, want 24x32", img.Bounds())
+	}
+}
+
+func TestMaxBytesIsKept(t *testing.T) {
+	full, _ := convert(t, 0, 0)
+	limit := len(full) * 2 / 5
+	out, img := convert(t, 0, limit)
+	if len(out) > limit {
+		t.Fatalf("%d bytes, over %d", len(out), limit)
+	}
+	if img.Bounds().Dy() >= 64 {
+		t.Errorf("size %v: the limit was meant to need a smaller picture", img.Bounds())
+	}
+	if _, err := ToJPEG(context.Background(), fixture(t), 0, 100); !errors.Is(err, errBytes) {
+		t.Errorf("impossible limit: %v", err)
+	}
+}
+
+func TestWhatCannotBeReadIsRefused(t *testing.T) {
+	data := fixture(t)
+	jpg, _ := convert(t, 0, 0)
+	huge := bytes.Clone(data)
+	// Every ispe box states a size; make each claim 20000x20000.
+	for i := 0; i+16 <= len(huge); i++ {
+		if string(huge[i:i+4]) == "ispe" {
+			binary.BigEndian.PutUint32(huge[i+8:], 20000)
+			binary.BigEndian.PutUint32(huge[i+12:], 20000)
+		}
+	}
+	for name, c := range map[string]struct {
+		data []byte
+		want error
+	}{
+		"cut short":       {data[:len(data)/3], errRead},
+		"only the header": {data[:32], errRead},
+		"empty":           {nil, errRead},
+		"not a HEIC":      {jpg, errRead},
+		"too many pixels": {huge, errPixels},
+	} {
+		if out, err := ToJPEG(context.Background(), c.data, 0, 0); !errors.Is(err, c.want) || out != nil {
+			t.Errorf("%s: %d bytes, %v; want %v", name, len(out), err, c.want)
+		}
+	}
+}
+
+func TestACancelledCallerDoesNotWaitForItsTurn(t *testing.T) {
+	slot <- struct{}{}
+	defer func() { <-slot }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ToJPEG(ctx, fixture(t), 0, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestHEICIsToldByItsContent(t *testing.T) {
+	jpg, _ := convert(t, 0, 0)
+	for name, c := range map[string]struct {
+		data string
+		want bool
+	}{
+		"photo":            {string(fixture(t)), true},
+		"HEIF":             {"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00mif1heic", true},
+		"AVIF behind mif1": {"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00mif1avif", false},
+		"MP4":              {"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", false},
+		"JPEG":             {string(jpg), false},
+		"short":            {"ftyp", false},
+	} {
+		if got := Is([]byte(c.data)); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestJPEGName(t *testing.T) {
+	for name, want := range map[string]string{
+		"IMG_1.HEIC":      "IMG_1.jpg",
+		"scan.heif":       "scan.jpg",
+		"photo 24.12":     "photo 24.12.jpg",
+		"really-heic.jpg": "really-heic.jpg",
+	} {
+		if got := JPEGName(name); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+}
