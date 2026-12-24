@@ -60,6 +60,9 @@ func (*Unknown) Error() string { return "the app may have taken the file" }
 
 func (u *Unknown) Unwrap() error { return u.cause }
 
+// tokenHeader carries the token of a link that ends in # and the token.
+const tokenHeader = "X-Upload-Token"
+
 // Client posts files to links that start with one of its prefixes.
 type Client struct {
 	prefixes  []string
@@ -88,35 +91,43 @@ func (c *Client) Prefixes() []string { return c.prefixes }
 
 var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,128}$`)
 
-// token returns what follows a listed prefix in link. It compares the link as it
-// was given: a parsed one could name another place than its text shows.
-func (c *Client) token(link string) (string, bool) {
+// split finds the listed prefix that link starts with and the token after it. It
+// compares the link as it was given: a parsed one could name another place than
+// its text shows.
+func (c *Client) split(link string) (prefix, token string, ok bool) {
 	for _, p := range c.prefixes {
 		if t, ok := strings.CutPrefix(link, p); ok && tokenRe.MatchString(t) {
-			return t, true
+			return p, t, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // Post sends file to link and returns the app's answer once it has taken it. Any
 // error is ErrLink, ErrNotSent, a *Refused or an *Unknown, and none of them holds
 // the link, which is a secret.
 func (c *Client) Post(ctx context.Context, link string, file []byte) (Taken, error) {
-	token, ok := c.token(link)
+	prefix, token, ok := c.split(link)
 	if !ok {
 		return Taken{}, ErrLink
+	}
+	address, inHeader := strings.CutSuffix(prefix, "#")
+	if !inHeader {
+		address += token
 	}
 	var sent atomic.Bool
 	if len(file) == 0 {
 		// The headers are all there is to send.
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, link, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, nil)
 	if err != nil {
 		return Taken{}, ErrNotSent
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if inHeader {
+		req.Header.Set(tokenHeader, token)
+	}
 	if len(file) > 0 {
 		// The transport asks for the body again to retry on another connection. Once
 		// any of it went out the app may have it, so there is no second one.

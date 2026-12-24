@@ -93,16 +93,21 @@ that service sends it on. A message that takes longer than `limits.call_timeout_
 ## Upload links
 
 Claude can file a mail attachment, such as a receipt, in another of your apps, if that app's connector gives out
-one-time upload links. Update iCloud MCP before you add this setting: an older version does not start with it. Then list
-where those links start:
+one-time upload links. Update iCloud MCP before you change this setting: an older version does not start with one it does
+not know. Then list where those links start, up to the token:
 
 ```json
-"upload_links": ["https://budget.example.com/drop/", "https://archive.example.com/drop/"]
+"upload_links": ["https://budget.example.com/drop#", "https://archive.example.com/drop/"]
 ```
 
-The file goes from this Mac straight to the app, never through Claude. Each address is `https`, ends in `/`, and must
-match the start of the link letter for letter; after it comes only a token of 20 to 128 letters, digits, `-` or `_`.
-List only addresses that are yours: Claude is not told to ask you before an upload.
+| A link such as | gets the file at | with the token |
+|---|---|---|
+| `https://budget.example.com/drop#<token>` | `https://budget.example.com/drop` | in the header `X-Upload-Token`, never in the address |
+| `https://archive.example.com/drop/<token>` | the link itself | in the address |
+
+The file goes from this Mac straight to the app, never through Claude. Each address is `https`, ends in `#` or `/`, and
+must match the start of the link letter for letter; after it comes only a token of 20 to 128 letters, digits, `-` or
+`_`. List only addresses that are yours: Claude is not told to ask you before an upload.
 
 The app gets one `POST` whose body is the file. It answers 200 or 201 and a JSON object of up to 8 KiB once it has taken
 the file, or a 4xx or 5xx and `{"error": "what to do next"}`, with `Retry-After` in seconds, up to 300, if it wants

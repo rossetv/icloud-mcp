@@ -27,7 +27,7 @@ const uploadToken = "abcdefghijklmnopqrstuvwxyz-0123456789_ABCDE"
 
 // testUploads accepts links of apps that no test may reach.
 func testUploads() *upload.Client {
-	return upload.New([]string{"https://budget.example.com/drop/", "https://archive.example.com/in/"})
+	return upload.New([]string{"https://budget.example.com/drop#", "https://archive.example.com/in/"})
 }
 
 type uploadRig struct {

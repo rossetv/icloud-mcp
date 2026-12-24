@@ -174,7 +174,7 @@ func (c *Config) validate() []error {
 
 	for i, v := range c.UploadLinks {
 		if !validUploadPrefix(v) {
-			bad("upload_links[%d]: must be https://HOST/PATH/ and nothing more", i)
+			bad("upload_links[%d]: must be https://HOST/PATH/ or https://HOST/PATH# and nothing more", i)
 		}
 	}
 
@@ -287,11 +287,11 @@ func checkTranscribeURL(v string) error {
 }
 
 // uploadPathRe has no empty or dot segment and nothing that needs escaping, so an
-// address means the same as text and as a URL.
-var uploadPathRe = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*$`)
+// address means the same as text and as a URL. It ends where the token starts.
+var uploadPathRe = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*([A-Za-z0-9_~-][A-Za-z0-9._~-]*#)?$`)
 
-// validUploadPrefix allows only a plain https address of a folder. A link is
-// compared with it as text, so nothing in it may be read in two ways.
+// validUploadPrefix allows only a plain https address, of a folder or with a mark
+// after it. A link is compared with it as text, so nothing in it may be read in two ways.
 func validUploadPrefix(v string) bool {
 	rest, https := strings.CutPrefix(v, "https://")
 	host, path, slash := strings.Cut(rest, "/")
