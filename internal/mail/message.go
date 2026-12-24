@@ -435,6 +435,9 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 	} else {
 		floor = s.now()
 		since = floor.Add(-newSinceAge).Unix()
+		if pos.ID, err = s.NewestID(ctx); err != nil {
+			return Page{}, err
+		}
 	}
 	items, err := s.list(ctx, newSinceSQL, idList(ids), after, since, limit+1, idList(skipped), keepUnread)
 	if err != nil {
@@ -471,6 +474,14 @@ func (s *Store) NewSince(ctx context.Context, markers *marker.Store, limit int) 
 			}
 		}
 		if err := markers.Set(markerName, next); err != nil {
+			return Page{}, err
+		}
+	} else if !ok {
+		// Remembered too, or the next call would again look back only 24 hours.
+		if err := ctx.Err(); err != nil {
+			return Page{}, err
+		}
+		if err := markers.Set(markerName, marker.Position{ID: pos.ID, Time: floor}); err != nil {
 			return Page{}, err
 		}
 	}
