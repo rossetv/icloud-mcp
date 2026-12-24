@@ -1,6 +1,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import <EventKit/EventKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include "bridge.h"
 
 static const NSTimeInterval kFetchTimeout = 30;
@@ -13,6 +14,44 @@ static const NSTimeInterval kFetchTimeout = 30;
 - (BOOL)allowsAttendeesModifications;
 - (NSString *)emailAddress;
 @end
+
+// The same goes for travel time, privacy and attachments, and for these also check the types with takes().
+@protocol EventExtras
+- (double)travelTime; // seconds
+- (void)setTravelTime:(double)seconds;
+- (BOOL)allowsTravelTimeModifications;
+- (NSInteger)privacyLevel;
+- (void)setPrivacyLevel:(NSInteger)level;
+- (BOOL)allowsPrivacyLevelModifications;
+- (NSArray *)attachments;
+- (void)addAttachment:(id)attachment;
+- (void)removeAttachment:(id)attachment;
+- (BOOL)supportsAddingAttachments;
+@end
+
+@protocol AttachmentExtras
+- (id)initWithFilepath:(NSURL *)file; // copies the file into a temporary folder of its own; a string raises
+- (NSURL *)URLForPendingFileCopy;     // that copy
+- (NSString *)UUID;
+- (NSString *)fileName;
+- (NSString *)contentType;
+- (NSNumber *)fileSize;
+- (NSURL *)URL; // on the calendar's server
+@end
+
+// fits reports whether a method has these types, the first being what it returns.
+static BOOL fits(NSMethodSignature *m, const char *types) {
+	if (!m || m.numberOfArguments != strlen(types) + 1) return NO;
+	for (NSUInteger i = 0; i < strlen(types); i++) {
+		char is = i ? [m getArgumentTypeAtIndex:i + 1][0] : m.methodReturnType[0];
+		if ((is == 'c' ? 'B' : is) != types[i]) return NO; // a BOOL is a char on Intel
+	}
+	return YES;
+}
+
+static BOOL takes(id o, SEL method, const char *types) {
+	return [o respondsToSelector:method] && fits([o methodSignatureForSelector:method], types);
+}
 
 static EKEventStore *store(void) {
 	static EKEventStore *s;
@@ -149,11 +188,19 @@ static NSString *freqName(EKRecurrenceFrequency f) {
 	return @"";
 }
 
-static NSMutableDictionary *ruleDict(EKRecurrenceRule *rule) {
-	NSMutableDictionary *r = [@{@"frequency": freqName(rule.frequency), @"interval": @(rule.interval)} mutableCopy];
-	if (rule.recurrenceEnd.occurrenceCount > 0) r[@"count"] = @(rule.recurrenceEnd.occurrenceCount);
-	if (rule.recurrenceEnd.endDate) r[@"until"] = fmtTime(rule.recurrenceEnd.endDate, NO);
-	return r;
+static NSDictionary *ruleDict(EKRecurrenceRule *rule) {
+	NSMutableDictionary *d = [@{@"frequency": freqName(rule.frequency), @"interval": @(rule.interval)} mutableCopy];
+	if (rule.recurrenceEnd.occurrenceCount > 0) d[@"count"] = @(rule.recurrenceEnd.occurrenceCount);
+	if (rule.recurrenceEnd.endDate) d[@"until"] = fmtTime(rule.recurrenceEnd.endDate, NO);
+	NSMutableArray *days = [NSMutableArray new];
+	for (EKRecurrenceDayOfWeek *w in rule.daysOfTheWeek) [days addObject:@{@"day": @(w.dayOfTheWeek), @"week": @(w.weekNumber)}];
+	d[@"days"] = days;
+	d[@"monthDays"] = rule.daysOfTheMonth;
+	d[@"months"] = rule.monthsOfTheYear;
+	d[@"weeksOfYear"] = rule.weeksOfTheYear;
+	d[@"daysOfYear"] = rule.daysOfTheYear;
+	d[@"setPositions"] = rule.setPositions;
+	return d;
 }
 
 static NSArray *numbers(id v) { return [v isKindOfClass:NSArray.class] && [v count] ? v : nil; }
@@ -185,35 +232,17 @@ static EKRecurrenceRule *ruleFrom(NSDictionary *rec) {
 		daysOfTheYear:numbers(rec[@"daysOfYear"]) setPositions:numbers(rec[@"setPositions"]) end:end];
 }
 
-static NSDictionary *eventDict(EKEvent *e) {
-	BOOL ad = e.allDay;
-	NSMutableDictionary *d = [@{@"id": e.eventIdentifier ?: @"", @"calendarId": e.calendar.calendarIdentifier ?: @"",
-		@"calendarTitle": e.calendar.title ?: @"", @"title": e.title ?: @"",
-		@"start": fmtTime(e.startDate, ad), @"end": fmtTime(e.endDate, ad), @"allDay": @(ad),
-		@"location": e.location ?: @"", @"notes": e.notes ?: @"", @"url": e.URL.absoluteString ?: @"",
-		@"timeZone": e.timeZone.name ?: @"", @"availability": availName(e.availability)} mutableCopy];
-	EKRecurrenceRule *rule = e.recurrenceRules.firstObject;
-	if (rule) d[@"recurrence"] = ruleDict(rule);
-	NSMutableArray *att = [NSMutableArray new];
-	for (EKParticipant *p in e.attendees) [att addObject:partDict(p)];
-	d[@"attendees"] = att;
-	if (e.organizer) d[@"organiser"] = partDict(e.organizer);
-	return d;
+static EKEvent *occurrenceIn(EKEventStore *s, NSString *eid, NSDate *occ) {
+	if (!occ) return [s eventWithIdentifier:eid];
+	NSDate *from = [occ dateByAddingTimeInterval:-86400], *to = [occ dateByAddingTimeInterval:2 * 86400];
+	for (EKEvent *e in [s eventsMatchingPredicate:[s predicateForEventsWithStartDate:from endDate:to calendars:nil]])
+		if ([e.eventIdentifier isEqualToString:eid] && fabs([e.startDate timeIntervalSinceDate:occ]) < 1) return e;
+	return nil;
 }
 
 static EKEvent *findEvent(NSString *eid, NSString *occurrence) {
 	if (!eid) fail(@"event id is required");
-	NSDate *occ = parseTime(occurrence);
-	EKEvent *found = nil;
-	if (!occ) {
-		found = [store() eventWithIdentifier:eid];
-	} else {
-		NSDate *from = [occ dateByAddingTimeInterval:-86400], *to = [occ dateByAddingTimeInterval:2 * 86400];
-		NSPredicate *p = [store() predicateForEventsWithStartDate:from endDate:to calendars:nil];
-		for (EKEvent *e in [store() eventsMatchingPredicate:p]) {
-			if ([e.eventIdentifier isEqualToString:eid] && fabs([e.startDate timeIntervalSinceDate:occ]) < 1) { found = e; break; }
-		}
-	}
+	EKEvent *found = occurrenceIn(store(), eid, parseTime(occurrence));
 	if (!found) fail(@"event not found");
 	return found;
 }
@@ -229,52 +258,6 @@ static NSURL *parseURL(NSString *s) {
 	NSURL *u = [NSURL URLWithString:s];
 	if (!u) fail(@"bad url");
 	return u;
-}
-
-static void applyEvent(EKEvent *e, NSDictionary *a) {
-	if (a[@"allDay"]) e.allDay = [a[@"allDay"] boolValue];
-	if (str(a[@"title"])) e.title = a[@"title"];
-	if (str(a[@"location"])) e.location = a[@"location"];
-	if (str(a[@"notes"])) e.notes = a[@"notes"];
-	if (str(a[@"url"])) e.URL = parseURL(a[@"url"]);
-	if (str(a[@"timeZone"])) {
-		NSTimeZone *tz = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;
-		if ([a[@"timeZone"] length] && !tz) fail(@"unknown time zone");
-		e.timeZone = tz;
-	}
-	if (str(a[@"start"])) {
-		NSDate *d = parseTime(a[@"start"]);
-		if (!d) fail(@"bad start time");
-		NSDate *oldStart = e.startDate, *oldEnd = e.endDate;
-		e.startDate = d;
-		// Moving the start alone moves the whole event; an all-day one keeps its length in calendar days and ends at the end of its last day, so a daylight-saving change does not shift its end.
-		if (!str(a[@"end"]) && oldStart && oldEnd) {
-			NSCalendar *cal = [NSCalendar currentCalendar];
-			if (e.allDay) {
-				NSInteger days = [cal components:NSCalendarUnitDay fromDate:oldStart toDate:oldEnd options:0].day;
-				NSDate *day = [cal startOfDayForDate:d];
-				e.startDate = day;
-				e.endDate = endOfDay([cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:day options:0]);
-			} else {
-				e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
-			}
-		}
-	}
-	if (str(a[@"end"])) {
-		NSDate *d = parseTime(a[@"end"]);
-		if (!d) fail(@"bad end time");
-		e.endDate = ([a[@"end"] length] == 10 && e.allDay) ? endOfDay(d) : d;
-	}
-	if ([a[@"alarms"] isKindOfClass:NSArray.class]) {
-		for (EKAlarm *old in [e.alarms copy]) [e removeAlarm:old];
-		for (NSNumber *m in a[@"alarms"]) [e addAlarm:[EKAlarm alarmWithRelativeOffset:-60.0 * m.doubleValue]];
-	}
-	NSDictionary *rec = a[@"recurrence"];
-	if ([rec isKindOfClass:NSDictionary.class]) {
-		EKRecurrenceRule *rule = ruleFrom(rec);
-		for (EKRecurrenceRule *old in [e.recurrenceRules copy]) [e removeRecurrenceRule:old];
-		[e addRecurrenceRule:rule];
-	}
 }
 
 static void checkWritable(EKCalendar *c) {
@@ -322,6 +305,16 @@ static void changeAndSave(EKEvent *e, EKSpan span, void (^change)(void)) {
 static void needOccurrence(EKEvent *e, NSDictionary *a) {
 	if (e.hasRecurrenceRules && spanOf(a) == EKSpanThisEvent && parseTime(str(a[@"occurrence"])) == nil)
 		fail(@"this event repeats; say which occurrence");
+}
+
+// wholeOnly refuses a change that a repeating event holds once for all its occurrences, unless it reaches them all.
+static void wholeOnly(EKEvent *e, NSDictionary *a) {
+	if (!e.hasRecurrenceRules && !e.isDetached) return;
+	BOOL later = spanOf(a) == EKSpanFutureEvents;
+	if ((a[@"recurrence"] || a[@"clearRecurrence"] || a[@"calendarId"]) && !later)
+		fail(@"a repeat and its calendar are changed from an occurrence on, not for one alone: give span all");
+	if ((a[@"privacy"] || a[@"files"] || a[@"attachmentId"]) && !(later && !parseTime(str(a[@"occurrence"]))))
+		fail(@"a repeating event has one privacy and one set of attachments for every occurrence, past ones too: leave occurrence out and give span all");
 }
 
 static BOOL isInvited(EKEvent *e, NSString *email) {
@@ -386,15 +379,6 @@ static NSDictionary *pageOf(NSArray *items, NSDictionary *a, NSDate *(^timeOf)(i
 		[out addObject:describe(row[@"item"])];
 	}
 	return page;
-}
-
-static NSDictionary *eventPage(NSArray *events, NSDictionary *a) {
-	NSString *text = str(a[@"text"]);
-	NSMutableArray *hits = [NSMutableArray new];
-	for (EKEvent *e in events)
-		if (containsText(text, e.title, e.location, e.notes)) [hits addObject:e];
-	return pageOf(hits, a, ^(EKEvent *e) { return e.startDate; }, ^(EKEvent *e) { return e.eventIdentifier ?: e.calendarItemIdentifier; },
-		^(EKEvent *e) { return eventDict(e); });
 }
 
 // The dates of a reminder are clock readings with one time zone for both, or none: a
@@ -545,20 +529,25 @@ static BOOL atDue(EKAlarm *x, NSDate *due) { return due && x.absoluteDate && fab
 
 static BOOL tiedToDue(EKAlarm *x, NSDate *due) { return !isPlace(x) && (!x.absoluteDate || atDue(x, due)); }
 
-// ringOnce keeps one alarm for each moment, and of two the one that moves with the due time.
-static void ringOnce(EKReminder *r) {
-	NSDate *due = dueTime(r);
+// ringOnce keeps one alarm for each moment, and of two the one that moves with the time
+// alarms count from. It reports whether a set alarm went.
+static BOOL ringOnce(EKCalendarItem *r, NSDate *from) {
 	NSMutableSet *moments = [NSMutableSet new];
+	BOOL went = NO;
 	for (NSNumber *set in @[@NO, @YES]) {
 		for (EKAlarm *x in [r.alarms copy]) {
 			if (isPlace(x) || x.type == EKAlarmTypeEmail || (x.absoluteDate != nil) != set.boolValue) continue;
-			NSDate *at = x.absoluteDate ?: [due dateByAddingTimeInterval:x.relativeOffset];
+			NSDate *at = x.absoluteDate ?: [from dateByAddingTimeInterval:x.relativeOffset];
 			if (!at) continue;
 			NSNumber *second = @(llround(at.timeIntervalSince1970));
-			if ([moments containsObject:second]) [r removeAlarm:x];
+			if ([moments containsObject:second]) {
+				[r removeAlarm:x];
+				went |= set.boolValue;
+			}
 			[moments addObject:second];
 		}
 	}
+	return went;
 }
 
 // tellJoined notes each set alarm that now stands at a moment counted from the due time,
@@ -629,17 +618,21 @@ static void applyAlarms(EKReminder *r, NSDictionary *a, NSDate *was, NSMutableAr
 	}
 }
 
+static EKStructuredLocation *placeFrom(NSDictionary *p) {
+	EKStructuredLocation *l = [EKStructuredLocation locationWithTitle:str(p[@"title"]) ?: @""];
+	l.geoLocation = [[CLLocation alloc] initWithLatitude:[p[@"latitude"] doubleValue] longitude:[p[@"longitude"] doubleValue]];
+	l.radius = [p[@"radius"] doubleValue];
+	return l;
+}
+
 static void applyPlace(EKReminder *r, NSDictionary *a) {
 	NSDictionary *p = [a[@"place"] isKindOfClass:NSDictionary.class] ? a[@"place"] : nil;
 	if (!p && ![a[@"clearPlace"] boolValue]) return;
 	for (EKAlarm *x in [r.alarms copy])
 		if (isPlace(x)) [r removeAlarm:x];
 	if (!p) return;
-	EKStructuredLocation *l = [EKStructuredLocation locationWithTitle:str(p[@"title"]) ?: @""];
-	l.geoLocation = [[CLLocation alloc] initWithLatitude:[p[@"latitude"] doubleValue] longitude:[p[@"longitude"] doubleValue]];
-	l.radius = [p[@"radius"] doubleValue];
 	EKAlarm *x = [EKAlarm new];
-	x.structuredLocation = l;
+	x.structuredLocation = placeFrom(p);
 	x.proximity = [str(p[@"when"]) isEqualToString:@"leaving"] ? EKAlarmProximityLeave : EKAlarmProximityEnter;
 	[r addAlarm:x];
 }
@@ -652,16 +645,16 @@ static int daysIn(int year, int month) {
 // has reports whether numbers holds n of total, counted from the start or from the end.
 static BOOL has(NSArray<NSNumber *> *numbers, int n, int total) { return [numbers containsObject:@(n)] || [numbers containsObject:@(n - total - 1)]; }
 
-static BOOL anyPast(const int *hits, int count, NSArray *positions, int due) {
+static BOOL anyHit(const int *hits, int count, NSArray *positions, int due, BOOL again) {
 	for (int i = 0; i < count; i++)
-		if (hits[i] > due && (!positions.count || has(positions, i + 1, count))) return YES;
+		if ((again ? hits[i] > due : hits[i] == due) && (!positions.count || has(positions, i + 1, count))) return YES;
 	return NO;
 }
 
-// comesAgain works out whether a repeat falls on a day after the due date. EventKit takes
-// one that never does, and the reminder is then gone once it is done. Reminders works out
-// dates up to 2050. A day is counted from 1 January of the due year.
-static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
+// falls works out whether a repeat falls on the day it starts, or again on one after it.
+// EventKit takes one that never comes again, and a reminder is then gone once it is done.
+// macOS works out dates up to 2050. A day is counted from 1 January of the first year.
+static BOOL falls(EKRecurrenceRule *rule, NSDateComponents *due, BOOL again) {
 	EKRecurrenceFrequency every = rule.frequency;
 	NSArray *days = rule.daysOfTheWeek, *monthDays = rule.daysOfTheMonth, *months = rule.monthsOfTheYear, *yearDays = rule.daysOfTheYear;
 	int dueDay = (int)due.day - 1, hits[366], count = 0;
@@ -684,7 +677,8 @@ static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
 					: every == EKRecurrenceFrequencyMonthly ? (y - due.year) * 12 + m - due.month : y - due.year;
 				if (now < 0 || now % rule.interval) continue;
 				if (now != period) {
-					if (anyPast(hits, count, rule.setPositions, dueDay)) return YES;
+					if (anyHit(hits, count, rule.setPositions, dueDay, again)) return YES;
+					if (!again && now > 0) return NO;
 					period = now;
 					count = 0;
 				}
@@ -705,37 +699,37 @@ static BOOL comesAgain(EKRecurrenceRule *rule, NSDateComponents *due) {
 			}
 		}
 	}
-	return anyPast(hits, count, rule.setPositions, dueDay);
+	return anyHit(hits, count, rule.setPositions, dueDay, again);
 }
 
-// isOver reports whether every repeat of a reminder ended before it is due.
-static BOOL isOver(EKReminder *r) {
-	NSDate *due = instantOf(r.dueDateComponents);
-	for (EKRecurrenceRule *rule in r.recurrenceRules)
-		if (!due || !rule.recurrenceEnd.endDate || [rule.recurrenceEnd.endDate compare:due] != NSOrderedAscending) return NO;
-	return r.recurrenceRules.count > 0;
+// isOver reports whether every repeat of an item ended before it starts.
+static BOOL isOver(EKCalendarItem *i, NSDateComponents *first) {
+	NSDate *start = instantOf(first);
+	for (EKRecurrenceRule *rule in i.recurrenceRules)
+		if (!start || !rule.recurrenceEnd.endDate || [rule.recurrenceEnd.endDate compare:start] != NSOrderedAscending) return NO;
+	return i.recurrenceRules.count > 0;
 }
 
-static void applyRecurrence(EKReminder *r, NSDictionary *a) {
+// applyRecurrence sets or removes a repeat; first is the day and time it starts from, and what its name.
+static void applyRecurrence(EKCalendarItem *i, NSDictionary *a, NSDateComponents *first, NSString *what) {
 	NSDictionary *rec = [a[@"recurrence"] isKindOfClass:NSDictionary.class] ? a[@"recurrence"] : nil;
-	if (rec || [a[@"clearRecurrence"] boolValue]) {
-		NSDateComponents *last = str(rec[@"lastDay"]) ? parseWhen(rec[@"lastDay"], nil) : nil;
-		if (last) {
-			last.day += 1;
-			NSDate *over = [gregorian(r.dueDateComponents.timeZone) dateFromComponents:clockOf(last)];
-			NSMutableDictionary *full = [rec mutableCopy];
-			full[@"until"] = fmtTime([over dateByAddingTimeInterval:-1], NO);
-			rec = full;
-		}
-		EKRecurrenceRule *rule = rec ? ruleFrom(rec) : nil;
-		for (EKRecurrenceRule *old in [r.recurrenceRules copy]) [r removeRecurrenceRule:old];
-		if (rule) [r addRecurrenceRule:rule];
-		NSDate *end = rule.recurrenceEnd.endDate, *due = instantOf(r.dueDateComponents);
-		if (end && due && [end compare:due] == NSOrderedAscending) fail(@"the repeat ends before the due date");
+	if (!rec && ![a[@"clearRecurrence"] boolValue]) return;
+	NSDateComponents *last = str(rec[@"lastDay"]) ? parseWhen(rec[@"lastDay"], nil) : nil;
+	if (last) {
+		last.day += 1;
+		NSDate *over = [gregorian(first.timeZone) dateFromComponents:clockOf(last)];
+		NSMutableDictionary *full = [rec mutableCopy];
+		full[@"until"] = fmtTime([over dateByAddingTimeInterval:-1], NO);
+		rec = full;
 	}
-	if ((rec || str(a[@"due"])) && r.recurrenceRules.count && !r.dueDateComponents)
-		fail(@"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence");
-	if (rec && !comesAgain(r.recurrenceRules.firstObject, r.dueDateComponents)) fail(@"this repeat never comes again after the due date: change one of them");
+	EKRecurrenceRule *rule = rec ? ruleFrom(rec) : nil;
+	for (EKRecurrenceRule *old in [i.recurrenceRules copy]) [i removeRecurrenceRule:old];
+	if (!rule) return;
+	[i addRecurrenceRule:rule];
+	if (!first) return;
+	NSDate *end = rule.recurrenceEnd.endDate, *start = instantOf(first);
+	if (end && start && [end compare:start] == NSOrderedAscending) fail([@"the repeat ends before " stringByAppendingString:what]);
+	if (!falls(i.recurrenceRules.firstObject, first, YES)) fail([NSString stringWithFormat:@"this repeat never comes again after %@: change one of them", what]);
 }
 
 // applyReminder changes what a holds and nothing else: a reminder may carry more than these
@@ -751,22 +745,21 @@ static NSArray *applyReminder(EKReminder *r, NSDictionary *a) {
 	applyAlarms(r, a, was, also);
 	if (a[@"alarms"] || a[@"alarmsAt"] || str(a[@"due"])) {
 		tellJoined(r, a, was, also);
-		ringOnce(r);
+		ringOnce(r, dueTime(r));
 	}
 	applyPlace(r, a);
-	applyRecurrence(r, a);
-	if (str(a[@"due"]) && isOver(r)) [also addObject:@"the due date is past the end of its repeat, so it will not come again"];
+	applyRecurrence(r, a, r.dueDateComponents, @"the due date");
+	if ((a[@"recurrence"] || str(a[@"due"])) && r.recurrenceRules.count && !r.dueDateComponents)
+		fail(@"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence");
+	if (str(a[@"due"]) && isOver(r, r.dueDateComponents)) [also addObject:@"the due date is past the end of its repeat, so it will not come again"];
 	return also;
 }
 
 // jsonNumber keeps out numbers JSON has no word for; writing one would raise.
 static NSNumber *jsonNumber(double v) { return isfinite(v) ? @(v) : nil; }
 
-static NSDictionary *placeDict(EKAlarm *x) {
-	EKStructuredLocation *l = x.structuredLocation;
+static NSMutableDictionary *placeDict(EKStructuredLocation *l) {
 	NSMutableDictionary *d = [@{@"title": l.title ?: @""} mutableCopy];
-	if (x.proximity == EKAlarmProximityEnter) d[@"when"] = @"arriving";
-	if (x.proximity == EKAlarmProximityLeave) d[@"when"] = @"leaving";
 	if (l.geoLocation) {
 		d[@"latitude"] = jsonNumber(l.geoLocation.coordinate.latitude);
 		d[@"longitude"] = jsonNumber(l.geoLocation.coordinate.longitude);
@@ -775,16 +768,10 @@ static NSDictionary *placeDict(EKAlarm *x) {
 	return d;
 }
 
-static NSDictionary *reminderRuleDict(EKRecurrenceRule *rule) {
-	NSMutableDictionary *d = ruleDict(rule);
-	NSMutableArray *days = [NSMutableArray new];
-	for (EKRecurrenceDayOfWeek *w in rule.daysOfTheWeek) [days addObject:@{@"day": @(w.dayOfTheWeek), @"week": @(w.weekNumber)}];
-	d[@"days"] = days;
-	d[@"monthDays"] = rule.daysOfTheMonth;
-	d[@"months"] = rule.monthsOfTheYear;
-	d[@"weeksOfYear"] = rule.weeksOfTheYear;
-	d[@"daysOfYear"] = rule.daysOfTheYear;
-	d[@"setPositions"] = rule.setPositions;
+static NSDictionary *alarmPlace(EKAlarm *x) {
+	NSMutableDictionary *d = placeDict(x.structuredLocation);
+	if (x.proximity == EKAlarmProximityEnter) d[@"when"] = @"arriving";
+	if (x.proximity == EKAlarmProximityLeave) d[@"when"] = @"leaving";
 	return d;
 }
 
@@ -803,12 +790,12 @@ static NSDictionary *reminderPlan(EKReminder *r) {
 		if (x.type == EKAlarmTypeEmail) [other addObject:@"an alarm that sends an email"];
 		else if (x.type == EKAlarmTypeAudio) [other addObject:@"an alarm with a sound of its own"];
 		else if (x.type != EKAlarmTypeDisplay) [other addObject:@"an alarm of another kind"];
-		if (isPlace(x)) [places addObject:placeDict(x)];
+		if (isPlace(x)) [places addObject:alarmPlace(x)];
 		else if (!tiedToDue(x, dueAt)) [alarmsAt addObject:fmtTime(x.absoluteDate, NO)];
 		else if (x.absoluteDate || x.relativeOffset == 0) [alarms addObject:@0]; // -0 would read as "-0"
 		else if (jsonNumber(x.relativeOffset)) [alarms addObject:@(-x.relativeOffset / 60)];
 	}
-	for (EKRecurrenceRule *rule in r.recurrenceRules) [rules addObject:reminderRuleDict(rule)];
+	for (EKRecurrenceRule *rule in r.recurrenceRules) [rules addObject:ruleDict(rule)];
 	return @{@"due": whenText(due), @"start": whenText(start), @"timeZone": (timed(due) ? due : start).timeZone.name ?: @"",
 		@"alarms": alarms, @"alarmsAt": alarmsAt, @"places": places, @"recurrences": rules, @"other": other};
 }
@@ -822,6 +809,363 @@ static NSMutableDictionary *reminderDict(EKReminder *r) {
 		d[@"other"] = @[@"dates, alarms or a repeat that cannot be read"];
 	}
 	return d;
+}
+
+// eventExtra reads one undocumented value; what cannot be read is left out, and never hides the event.
+static NSNumber *eventExtra(NSNumber *(^read)(void)) {
+	@try {
+		return read();
+	} @catch (NSException *ex) {
+		return nil;
+	}
+}
+
+static double travelSeconds(EKEvent *e) {
+	NSNumber *n = eventExtra(^NSNumber * { return takes(e, @selector(travelTime), "d") ? jsonNumber([(id<EventExtras>)e travelTime]) : nil; });
+	return MAX(0, n.doubleValue);
+}
+
+static NSString *privacyName(EKEvent *e) {
+	NSNumber *n = eventExtra(^NSNumber * { return takes(e, @selector(privacyLevel), "q") ? @([(id<EventExtras>)e privacyLevel]) : nil; });
+	NSArray *names = @[@"", @"personal", @"private", @"confidential"];
+	NSInteger level = n.integerValue;
+	return level >= 0 && level < (NSInteger)names.count ? names[(NSUInteger)level] : @"";
+}
+
+static NSArray *attachmentsOf(EKEvent *e) {
+	if (!takes(e, @selector(attachments), "@")) return @[];
+	id all = [(id<EventExtras>)e attachments];
+	return [all isKindOfClass:NSArray.class] ? all : @[];
+}
+
+static NSDictionary *attachmentDict(id<AttachmentExtras, NSObject> x) {
+	NSMutableDictionary *d = [NSMutableDictionary new];
+	if (takes(x, @selector(UUID), "@")) d[@"id"] = str([x UUID]);
+	d[@"name"] = takes(x, @selector(fileName), "@") ? str([x fileName]) : nil;
+	if (takes(x, @selector(contentType), "@")) d[@"type"] = str([x contentType]);
+	NSNumber *size = takes(x, @selector(fileSize), "@") ? [x fileSize] : nil;
+	if ([size isKindOfClass:NSNumber.class]) d[@"size"] = @(size.longLongValue);
+	NSURL *url = takes(x, @selector(URL), "@") ? [x URL] : nil;
+	if ([url isKindOfClass:NSURL.class]) d[@"uploaded"] = [url.scheme.lowercaseString hasPrefix:@"http"] && url.host.length && ![url.host isEqualToString:@"localhost"] ? @YES : @NO;
+	return d;
+}
+
+// leaveTime is what macOS counts alarms from: the start, less the travel time.
+static NSDate *leaveTime(EKEvent *e) { return [e.startDate dateByAddingTimeInterval:-travelSeconds(e)]; }
+
+// firstOf is the start as a clock reading, for working out repeats.
+static NSDateComponents *firstOf(EKEvent *e) {
+	NSTimeZone *zone = e.allDay ? nil : e.timeZone;
+	NSDateComponents *c = [gregorian(zone) components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:e.startDate];
+	c.timeZone = zone;
+	return c;
+}
+
+static NSUInteger guestsOf(EKEvent *e) {
+	NSUInteger n = 0;
+	for (EKParticipant *p in e.attendees) n += !p.isCurrentUser;
+	return n;
+}
+
+static NSString *statusName(EKEventStatus s) {
+	switch (s) {
+	case EKEventStatusConfirmed: return @"confirmed";
+	case EKEventStatusTentative: return @"tentative";
+	case EKEventStatusCanceled: return @"cancelled";
+	default: return @"";
+	}
+}
+
+static NSDictionary *eventNames(EKEvent *e) {
+	BOOL ad = e.allDay;
+	NSMutableDictionary *d = [@{@"id": e.eventIdentifier ?: @"", @"calendarId": e.calendar.calendarIdentifier ?: @"",
+		@"calendarTitle": e.calendar.title ?: @"", @"title": e.title ?: @"",
+		@"start": fmtTime(e.startDate, ad), @"end": fmtTime(e.endDate, ad), @"allDay": @(ad), @"floating": !ad && !e.timeZone ? @YES : @NO,
+		@"location": e.location ?: @"", @"notes": e.notes ?: @"", @"url": e.URL.absoluteString ?: @"",
+		@"timeZone": e.timeZone.name ?: @"", @"availability": availName(e.availability)} mutableCopy];
+	NSMutableArray *att = [NSMutableArray new];
+	for (EKParticipant *p in e.attendees) [att addObject:partDict(p)];
+	d[@"attendees"] = att;
+	if (e.organizer) d[@"organiser"] = partDict(e.organizer);
+	return d;
+}
+
+static NSDictionary *eventPlan(EKEvent *e) {
+	NSMutableArray *alarms = [NSMutableArray new], *alarmsAt = [NSMutableArray new], *rules = [NSMutableArray new], *other = [NSMutableArray new];
+	for (EKAlarm *x in e.alarms) {
+		if (isPlace(x)) {
+			[other addObject:@"an alarm at a place"];
+			continue;
+		}
+		if (x.type == EKAlarmTypeEmail) [other addObject:@"an alarm that sends an email"];
+		else if (x.type == EKAlarmTypeProcedure) [other addObject:@"an alarm that opens a file"];
+		if (x.absoluteDate) [alarmsAt addObject:fmtTime(x.absoluteDate, NO)];
+		else if (x.relativeOffset == 0) [alarms addObject:@0]; // -0 would read as "-0"
+		else if (jsonNumber(x.relativeOffset)) [alarms addObject:@(-x.relativeOffset / 60)];
+	}
+	for (EKRecurrenceRule *rule in e.recurrenceRules) [rules addObject:ruleDict(rule)];
+	return @{@"alarms": alarms, @"alarmsAt": alarmsAt, @"recurrences": rules, @"other": other, @"changedAlone": @(e.isDetached),
+		@"status": e.status == EKEventStatusCanceled ? statusName(e.status) : @"",
+		@"travelTime": @(travelSeconds(e) / 60), @"privacy": privacyName(e)};
+}
+
+static NSDictionary *eventRest(EKEvent *e) {
+	NSMutableDictionary *d = [@{@"whole": @YES, @"status": statusName(e.status), @"created": fmtTime(e.creationDate, NO), @"modified": fmtTime(e.lastModifiedDate, NO)} mutableCopy];
+	if (e.isDetached && e.occurrenceDate && ![e.occurrenceDate isEqualToDate:e.startDate]) d[@"originalStart"] = fmtTime(e.occurrenceDate, NO);
+	if (e.structuredLocation.geoLocation) d[@"place"] = placeDict(e.structuredLocation);
+	return d;
+}
+
+static NSArray *attachmentDicts(EKEvent *e) {
+	NSMutableArray *out = [NSMutableArray new];
+	@try {
+		for (id x in attachmentsOf(e)) [out addObject:attachmentDict(x)];
+	} @catch (NSException *ex) {
+		[out addObject:@{@"name": @"an attachment that cannot be read"}];
+	}
+	return out;
+}
+
+// eventDict describes an event, in a list without what only one that is read needs. It never fails, as reminderDict.
+static NSMutableDictionary *eventDict(EKEvent *e, BOOL whole) {
+	NSMutableDictionary *d = [eventNames(e) mutableCopy];
+	d[@"attachments"] = attachmentDicts(e);
+	@try {
+		[d addEntriesFromDictionary:eventPlan(e)];
+		if (whole) [d addEntriesFromDictionary:eventRest(e)];
+	} @catch (NSException *ex) {
+		d[@"other"] = @[@"alarms, a repeat or a place that cannot be read"];
+	}
+	return d;
+}
+
+static NSDictionary *eventPage(NSArray *events, NSDictionary *a) {
+	NSString *text = str(a[@"text"]);
+	NSMutableArray *hits = [NSMutableArray new];
+	for (EKEvent *e in events)
+		if (containsText(text, e.title, e.location, e.notes)) [hits addObject:e];
+	return pageOf(hits, a, ^(EKEvent *e) { return e.startDate; }, ^(EKEvent *e) { return e.eventIdentifier ?: e.calendarItemIdentifier; },
+		^(EKEvent *e) { return (NSDictionary *)eventDict(e, NO); });
+}
+
+// eventTime reads a start or end; one with no zone is on the clock the event goes by.
+static NSDate *eventTime(NSString *s, EKEvent *e) {
+	if (s.length == 10 && !e.allDay) fail(@"a start or end with no time goes with allDay");
+	if (s.length != 19 || e.allDay) return parseTime(s.length == 19 ? [s substringToIndex:10] : s);
+	NSDateComponents *c = parseWhen(s, nil);
+	c.timeZone = e.timeZone;
+	return instantOf(c);
+}
+
+// setAllDay keeps the alarms as they are: EventKit puts its own in place of those that count from the start.
+static void setAllDay(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
+	BOOL on = [a[@"allDay"] boolValue];
+	if (e.allDay == on) return;
+	NSMutableArray<EKAlarm *> *counted = [NSMutableArray new];
+	for (EKAlarm *x in e.alarms)
+		if (!x.absoluteDate && !isPlace(x)) [counted addObject:[x copy]];
+	e.allDay = on;
+	for (EKAlarm *x in [e.alarms copy])
+		if (!x.absoluteDate && !isPlace(x)) [e removeAlarm:x];
+	for (EKAlarm *x in counted) [e addAlarm:x];
+	if (counted.count && !a[@"alarms"])
+		[also addObject:on ? @"its alarms now count from midnight as the day starts: see rings, and give alarms if that is not wanted" : @"its alarms now count from the start time instead of midnight: see rings, and give alarms if that is not wanted"];
+}
+
+static void applyTimes(EKEvent *e, NSDictionary *a) {
+	if (str(a[@"start"])) {
+		NSDate *d = eventTime(a[@"start"], e);
+		if (!d) fail(@"bad start time");
+		NSDate *oldStart = e.startDate, *oldEnd = e.endDate;
+		e.startDate = d;
+		// Moving the start alone moves the whole event; an all-day one keeps its length in calendar days and ends at the end of its last day, so a daylight-saving change does not shift its end.
+		if (!str(a[@"end"]) && oldStart && oldEnd) {
+			NSCalendar *cal = [NSCalendar currentCalendar];
+			if (e.allDay) {
+				NSInteger days = [cal components:NSCalendarUnitDay fromDate:oldStart toDate:oldEnd options:0].day;
+				NSDate *day = [cal startOfDayForDate:d];
+				e.startDate = day;
+				e.endDate = endOfDay([cal dateByAddingUnit:NSCalendarUnitDay value:days toDate:day options:0]);
+			} else {
+				e.endDate = [d dateByAddingTimeInterval:[oldEnd timeIntervalSinceDate:oldStart]];
+			}
+		}
+	}
+	if (str(a[@"end"])) {
+		NSDate *d = eventTime(a[@"end"], e);
+		if (!d) fail(@"bad end time");
+		e.endDate = e.allDay && [a[@"end"] length] <= 19 ? endOfDay(d) : d;
+	}
+}
+
+static void applyAvailability(EKEvent *e, NSDictionary *a) {
+	NSString *name = str(a[@"availability"]);
+	if (!name) return;
+	for (EKEventAvailability v = EKEventAvailabilityBusy; v <= EKEventAvailabilityUnavailable; v++)
+		if ([availName(v) isEqualToString:name]) e.availability = v;
+	if (![availName(e.availability) isEqualToString:name]) fail(@"this calendar does not take that availability; most take busy and free");
+}
+
+static void applyTravel(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
+	NSNumber *minutes = a[@"travelTime"];
+	if (!minutes || minutes.doubleValue * 60 == travelSeconds(e)) return;
+	NSString *missing = @"this version of macOS does not let the program set a travel time; it is set in the Calendar app";
+	if (!takes(e, @selector(travelTime), "d") || !takes(e, @selector(setTravelTime:), "vd") || !takes(e, @selector(allowsTravelTimeModifications), "B")) fail(missing);
+	if (minutes.doubleValue > 0 && e.allDay) fail(@"a travel time needs an event with a start time, and this one lasts all day");
+	@try {
+		if (![(id<EventExtras>)e allowsTravelTimeModifications])
+			fail(@"this calendar does not take a travel time. To ring before leaving, give alarms that count from the start: the journey and the time before leaving, added up");
+		[(id<EventExtras>)e setTravelTime:minutes.doubleValue * 60];
+	} @catch (NSException *ex) {
+		if ([ex.name isEqualToString:@"bridge"]) @throw;
+		fail(missing);
+	}
+	if (a[@"alarms"]) return;
+	for (EKAlarm *x in e.alarms) {
+		if (x.absoluteDate || isPlace(x)) continue;
+		[also addObject:@"the alarms already there count from the time to leave, so they moved with the travel time: see rings"];
+		return;
+	}
+}
+
+static void applyPrivacy(EKEvent *e, NSDictionary *a) {
+	NSString *name = str(a[@"privacy"]);
+	if (!name || [name isEqualToString:privacyName(e).length ? privacyName(e) : @"normal"]) return;
+	NSString *missing = @"this version of macOS does not let the program set the privacy; it is set in the Calendar app";
+	if (!takes(e, @selector(privacyLevel), "q") || !takes(e, @selector(setPrivacyLevel:), "vq") || !takes(e, @selector(allowsPrivacyLevelModifications), "B")) fail(missing);
+	@try {
+		if (![(id<EventExtras>)e allowsPrivacyLevelModifications]) fail(@"this calendar does not take a private event");
+		[(id<EventExtras>)e setPrivacyLevel:[name isEqualToString:@"private"] ? 2 : 0];
+	} @catch (NSException *ex) {
+		if ([ex.name isEqualToString:@"bridge"]) @throw;
+		fail(missing);
+	}
+}
+
+// applyEventAlarms changes only the kind of alarm it is given.
+static void applyEventAlarms(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
+	NSArray *before = [a[@"alarms"] isKindOfClass:NSArray.class] ? a[@"alarms"] : nil;
+	NSArray *at = [a[@"alarmsAt"] isKindOfClass:NSArray.class] ? a[@"alarmsAt"] : nil;
+	for (EKAlarm *x in [e.alarms copy])
+		if (!isPlace(x) && (x.absoluteDate ? at : before)) [e removeAlarm:x];
+	for (NSNumber *m in before) [e addAlarm:[EKAlarm alarmWithRelativeOffset:-60.0 * m.doubleValue]];
+	for (id t in at) {
+		NSDate *d = parseTime(str(t));
+		if (!d) fail(@"bad alarm time");
+		[e addAlarm:[EKAlarm alarmWithAbsoluteDate:d]];
+	}
+	if ((before || at || str(a[@"start"]) || a[@"travelTime"]) && ringOnce(e, leaveTime(e)))
+		[also addObject:@"a set alarm fell on the same moment as one that counts from the start, so only that one is left, and it moves with the event"];
+}
+
+// applyEvent changes what a holds and nothing else, as applyReminder.
+static NSMutableArray *applyEvent(EKEvent *e, NSDictionary *a) {
+	NSMutableArray *also = [NSMutableArray new];
+	if (a[@"allDay"]) setAllDay(e, a, also);
+	if (str(a[@"title"])) e.title = a[@"title"];
+	if (str(a[@"location"])) e.location = [a[@"location"] length] ? a[@"location"] : nil;
+	if ([a[@"place"] isKindOfClass:NSDictionary.class]) e.structuredLocation = placeFrom(a[@"place"]);
+	if (str(a[@"notes"])) e.notes = a[@"notes"];
+	if (str(a[@"url"])) e.URL = parseURL(a[@"url"]);
+	if (str(a[@"timeZone"])) {
+		NSTimeZone *tz = [a[@"timeZone"] length] ? [NSTimeZone timeZoneWithName:a[@"timeZone"]] : nil;
+		if ([a[@"timeZone"] length] && !tz) fail(@"unknown time zone");
+		e.timeZone = tz;
+	}
+	applyTimes(e, a);
+	applyAvailability(e, a);
+	applyTravel(e, a, also);
+	applyEventAlarms(e, a, also);
+	BOOL repeated = e.hasRecurrenceRules;
+	applyRecurrence(e, a, firstOf(e), @"the start");
+	if (repeated && a[@"recurrence"]) [also addObject:@"occurrences changed by hand are gone where the new repeat does not fall on their day"];
+	if (str(a[@"start"]) && isOver(e, firstOf(e))) [also addObject:@"the start is past the end of its repeat, so it will not come again"];
+	applyPrivacy(e, a);
+	return also;
+}
+
+static NSString *const kNoAttachments = @"this version of macOS does not let the program change attachments; they are changed in the Calendar app";
+
+static void needAttachments(EKEvent *e, SEL change) {
+	if (!takes(e, @selector(attachments), "@") || !takes(e, @selector(supportsAddingAttachments), "B") || !takes(e, change, "v@")) fail(kNoAttachments);
+	if (e.organizer && !e.organizer.isCurrentUser) fail(@"someone else organises this event, so only they can change its attachments");
+	if (![(id<EventExtras>)e supportsAddingAttachments]) fail(@"this calendar does not take attachments");
+}
+
+// addFiles attaches files by path. The limits are iCloud's own: https://support.apple.com/103188
+static void addFiles(EKEvent *e, NSArray *paths) {
+	needAttachments(e, @selector(addAttachment:));
+	Class cls = NSClassFromString(@"EKAttachment");
+	if (!fits([cls instanceMethodSignatureForSelector:@selector(initWithFilepath:)], "@@") || !fits([cls instanceMethodSignatureForSelector:@selector(URLForPendingFileCopy)], "@")) fail(kNoAttachments);
+	unsigned long long size = 0;
+	NSArray *had = attachmentsOf(e);
+	for (id x in had) size += [attachmentDict(x)[@"size"] unsignedLongLongValue];
+	for (NSString *path in paths) size += [[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil] fileSize];
+	if (had.count + paths.count > 20) fail(@"an event holds at most 20 attachments");
+	if (size > 20000000) fail(@"the attachments of an event may take 20 MB in all");
+	for (NSString *path in paths) {
+		id<AttachmentExtras> x = [(id<AttachmentExtras>)[cls alloc] initWithFilepath:[NSURL fileURLWithPath:path isDirectory:NO]];
+		if (![x URLForPendingFileCopy]) fail(@"macOS could not read the file, so nothing was attached");
+		[(id<EventExtras>)e addAttachment:x];
+	}
+}
+
+static void removeFile(EKEvent *e, NSString *aid) {
+	needAttachments(e, @selector(removeAttachment:));
+	for (id x in attachmentsOf(e)) {
+		if (![attachmentDict(x)[@"id"] isEqualToString:aid]) continue;
+		[(id<EventExtras>)e removeAttachment:x];
+		return;
+	}
+	fail(@"the event has no such attachment; read it again");
+}
+
+// changeFiles adds or removes attachments, and turns what an undocumented part raises into plain words.
+static void changeFiles(EKEvent *e, NSDictionary *a) {
+	@try {
+		if (a[@"files"]) addFiles(e, a[@"files"]);
+		else removeFile(e, str(a[@"attachmentId"]));
+	} @catch (NSException *ex) {
+		if ([ex.name isEqualToString:@"bridge"]) @throw;
+		fail(kNoAttachments);
+	}
+}
+
+// needGuests refuses to put a file before guests nobody was told about: the call has to say how many there are.
+static void needGuests(EKEvent *e, NSDictionary *a) {
+	NSUInteger guests = guestsOf(e);
+	if (a[@"files"] && guests != [a[@"guests"] unsignedIntegerValue]) fail([NSString stringWithFormat:@"guests %lu", (unsigned long)guests]);
+}
+
+// savedEvent reads an event back from the store, so that the answer says what was kept and not what was asked.
+static NSMutableDictionary *savedEvent(EKEvent *e, NSMutableArray *also) {
+	EKEvent *kept = nil;
+	@try {
+		kept = occurrenceIn([EKEventStore new], e.eventIdentifier, e.startDate);
+	} @catch (NSException *ex) {
+		kept = nil;
+	}
+	if (!kept) [also addObject:@"it was saved, but could not be read back to check that all of it was kept: read it again"];
+	NSMutableDictionary *d = eventDict(kept ?: e, YES);
+	d[@"also"] = also;
+	return d;
+}
+
+// tellRest adds what can only be said of an event once it is saved: EventKit moves a repeat along with its start.
+static void tellRest(NSDictionary *a, EKEvent *e, NSMutableArray *also) {
+	EKRecurrenceRule *rule = e.recurrenceRules.firstObject;
+	if (rule && (a[@"recurrence"] || a[@"start"]) && !falls(rule, firstOf(e), NO))
+		[also addObject:@"the start is not on a day its repeat falls on, so it comes on that day once besides"];
+}
+
+// tellGuests says when others learn of a change. What is only the owner's own, such as an alarm, does not count.
+static void tellGuests(NSDictionary *a, EKEvent *e, NSMutableArray *also) {
+	NSUInteger guests = guestsOf(e);
+	NSMutableSet *changed = [NSMutableSet setWithArray:a.allKeys];
+	[changed minusSet:[NSSet setWithArray:@[@"id", @"occurrence", @"span", @"alarms", @"alarmsAt", @"availability", @"travelTime", @"privacy"]]];
+	if (!guests || !changed.count) return;
+	if (e.organizer && !e.organizer.isCurrentUser) [also addObject:@"someone else organises this event, so the change may stay in this calendar only"];
+	else [also addObject:[NSString stringWithFormat:@"the calendar's server may send its guests an update: %lu", (unsigned long)guests]];
 }
 
 static EKReminder *findReminder(NSString *rid) {
@@ -905,6 +1249,60 @@ static NSDictionary *reminderPage(NSArray *reminders, NSDictionary *a) {
 		^(EKReminder *r) { return (NSDictionary *)reminderDict(r); });
 }
 
+// DraftEvent is for the tests: an event whose calendar takes everything when full is set, as
+// iCloud's should, and whose EventKit lacks the undocumented parts when old is.
+@interface DraftEvent : EKEvent
+@property(nonatomic) BOOL full, old;
+@property(nonatomic) EKEventAvailability kept;
+@end
+
+@implementation DraftEvent
+- (BOOL)allowsTravelTimeModifications { return self.full; }
+- (BOOL)allowsPrivacyLevelModifications { return self.full; }
+- (BOOL)supportsAddingAttachments { return self.full; }
+- (EKEventAvailability)availability { return self.full ? self.kept : EKEventAvailabilityNotSupported; }
+- (void)setAvailability:(EKEventAvailability)v { self.kept = v; }
+- (BOOL)respondsToSelector:(SEL)s {
+	return !(self.old && protocol_getMethodDescription(@protocol(EventExtras), s, YES, YES).name) && [super respondsToSelector:s];
+}
+@end
+
+// addForeignToEvent puts on an event what the Calendar app or another program could have, and these tools cannot make.
+static void addForeignToEvent(EKEvent *e) {
+	[e addRecurrenceRule:[[EKRecurrenceRule alloc] initRecurrenceWithFrequency:EKRecurrenceFrequencyDaily interval:1 end:nil]];
+	EKAlarm *email = [EKAlarm alarmWithRelativeOffset:-90], *place = [EKAlarm new];
+	email.emailAddress = @"sam@example.com";
+	place.structuredLocation = [EKStructuredLocation locationWithTitle:@"Car"];
+	place.proximity = EKAlarmProximityLeave;
+	for (EKAlarm *x in @[email, place]) [e addAlarm:x];
+}
+
+// draftEvent is for the tests, as draftReminder.
+static NSArray *draftEvent(NSDictionary *a) {
+	DraftEvent *e = (DraftEvent *)[DraftEvent eventWithEventStore:store()];
+	e.full = [a[@"full"] boolValue];
+	NSMutableArray *out = [NSMutableArray new];
+	for (NSDictionary *step in a[@"steps"]) {
+		e.old = [step[@"old"] boolValue];
+		if (step[@"guest"]) [e addAttendee:[NSClassFromString(@"EKAttendee") attendeeWithName:@"Sam Example" emailAddress:@"sam@example.com"]];
+		if (step[@"id"]) {
+			needOccurrence(e, step);
+			wholeOnly(e, step);
+			needGuests(e, step);
+		}
+		NSMutableArray *also = [NSMutableArray new];
+		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
+		else also = applyEvent(e, step);
+		if (step[@"foreign"]) addForeignToEvent(e);
+		tellRest(step, e, also);
+		tellGuests(step, e, also);
+		NSMutableDictionary *d = eventDict(e, YES);
+		d[@"also"] = also;
+		[out addObject:d];
+	}
+	return out;
+}
+
 // draftPages is for the tests: every page of events or reminders that are never saved, which needs no access.
 static NSArray *draftPages(NSDictionary *a) {
 	NSMutableArray *items = [NSMutableArray new], *pages = [NSMutableArray new];
@@ -958,21 +1356,24 @@ static id run(NSString *op, NSDictionary *a) {
 		return eventPage([store() eventsMatchingPredicate:p], a);
 	}
 	if ([op isEqualToString:@"draftPages"]) return draftPages(a);
-	if ([op isEqualToString:@"event"]) return eventDict(findEvent(str(a[@"id"]), str(a[@"occurrence"])));
+	if ([op isEqualToString:@"event"]) return eventDict(findEvent(str(a[@"id"]), str(a[@"occurrence"])), YES);
 	if ([op isEqualToString:@"createEvent"]) {
 		EKEvent *e = [EKEvent eventWithEventStore:store()];
 		EKCalendar *c = str(a[@"calendarId"]) ? [store() calendarWithIdentifier:a[@"calendarId"]] : store().defaultCalendarForNewEvents;
 		if (!c && str(a[@"calendarId"])) fail(@"unknown calendar");
 		checkWritable(c);
 		e.calendar = c;
-		applyEvent(e, a);
+		NSMutableArray *also = applyEvent(e, a);
 		save(e, EKSpanThisEvent);
-		return eventDict(e);
+		tellRest(a, e, also);
+		return savedEvent(e, also);
 	}
 	if ([op isEqualToString:@"updateEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
+		wholeOnly(e, a);
+		__block NSMutableArray *also = nil;
 		changeAndSave(e, spanOf(a), ^{
 			if (str(a[@"calendarId"])) {
 				EKCalendar *c = [store() calendarWithIdentifier:a[@"calendarId"]];
@@ -980,9 +1381,22 @@ static id run(NSString *op, NSDictionary *a) {
 				checkWritable(c);
 				e.calendar = c;
 			}
-			applyEvent(e, a);
+			also = applyEvent(e, a);
 		});
-		return eventDict(e);
+		tellRest(a, e, also);
+		tellGuests(a, e, also);
+		return savedEvent(e, also);
+	}
+	if ([op isEqualToString:@"attachments"]) {
+		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
+		checkWritable(e.calendar);
+		needOccurrence(e, a);
+		wholeOnly(e, a);
+		needGuests(e, a);
+		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
+		NSMutableArray *also = [NSMutableArray new];
+		tellGuests(a, e, also);
+		return savedEvent(e, also);
 	}
 	if ([op isEqualToString:@"addAttendees"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
@@ -990,13 +1404,13 @@ static id run(NSString *op, NSDictionary *a) {
 		needOccurrence(e, a);
 		__block NSUInteger added = 0;
 		changeAndSave(e, spanOf(a), ^{ added = addAttendees(e, [a[@"attendees"] isKindOfClass:NSArray.class] ? a[@"attendees"] : @[]); });
-		return @{@"event": eventDict(e), @"added": @(added)};
+		return @{@"event": eventDict(e, YES), @"added": @(added)};
 	}
 	if ([op isEqualToString:@"deleteEvent"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
 		checkWritable(e.calendar);
 		needOccurrence(e, a);
-		NSDictionary *d = eventDict(e);
+		NSDictionary *d = eventDict(e, YES);
 		NSError *err = nil;
 		if (![store() removeEvent:e span:spanOf(a) commit:YES error:&err]) fail(saveFailure(err, @"could not delete the event"));
 		return d;
@@ -1045,6 +1459,7 @@ static id run(NSString *op, NSDictionary *a) {
 		d[@"also"] = also;
 		return d;
 	}
+	if ([op isEqualToString:@"draftEvent"]) return draftEvent(a);
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);
 	if ([op isEqualToString:@"deleteReminder"]) {
 		EKReminder *r = findReminder(str(a[@"id"]));

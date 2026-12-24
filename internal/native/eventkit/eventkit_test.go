@@ -50,6 +50,8 @@ func (f *fakeBridge) invoke(raw string) string {
 
 func day(m time.Month, d, h int) time.Time { return time.Date(2026, m, d, h, 0, 0, 0, time.UTC) }
 
+func at(t time.Time) When { return When(t.Format(time.RFC3339)) }
+
 func TestMissingPermissionIsNamedAndNothingElseRuns(t *testing.T) {
 	for _, st := range []string{`{"result":{"events":0,"reminders":2}}`, `{"result":{"events":2,"reminders":4}}`} {
 		f, s := newFake(nil)
@@ -112,7 +114,7 @@ const eventsReply = `{"result":{"next":{"at":1772668800,"id":"c"},"items":[
  {"id":"a","calendarId":"c1","calendarTitle":"Home","title":"Team lunch","start":"2026-03-01T12:00:00Z","end":"2026-03-01T13:00:00Z","location":"Cafe DENTIST row"},
  {"id":"b","calendarId":"c1","calendarTitle":"Home","title":"Dentist","start":"2026-03-02T09:00:00Z","end":"2026-03-02T10:00:00Z","timeZone":"Europe/Dublin","notes":"bring card"},
  {"id":"c","calendarId":"c1","calendarTitle":"Home","title":"Holiday","start":"2026-03-05","end":"2026-03-06","allDay":true,
-  "recurrence":{"frequency":"weekly","interval":2,"count":4},
+  "recurrences":[{"frequency":"weekly","interval":2,"count":4}],
   "attendees":[{"name":"Sam Example","email":"sam@example.com","role":"required","status":"accepted"}],
   "organiser":{"name":"Pat Example","email":"pat@example.org","role":"chair","status":"accepted"}}]}}`
 
@@ -200,13 +202,21 @@ func TestEventPagesHoldEachMatchOnceInOrder(t *testing.T) {
 
 func TestCreateEventRefusesBadInputWithoutCallingTheBridge(t *testing.T) {
 	f, s := newFake(nil)
+	nine := at(day(3, 1, 9))
 	bad := map[string]EventInput{
-		"empty title":   {Title: "  ", Start: day(3, 1, 9)},
+		"empty title":   {Title: "  ", EventPlan: EventPlan{Start: nine}},
 		"no start":      {Title: "x"},
-		"ends first":    {Title: "x", Start: day(3, 1, 9), End: day(3, 1, 8)},
-		"bad alarm":     {Title: "x", Start: day(3, 1, 9), Alarms: []int{-5}},
-		"bad frequency": {Title: "x", Start: day(3, 1, 9), Recurrence: &Recurrence{Frequency: "hourly"}},
-		"count + until": {Title: "x", Start: day(3, 1, 9), Recurrence: &Recurrence{Frequency: "daily", Count: 2, Until: &time.Time{}}},
+		"ends first":    {Title: "x", EventPlan: EventPlan{Start: nine, End: at(day(3, 1, 8))}},
+		"bad alarm":     {Title: "x", EventPlan: EventPlan{Start: nine, Alarms: []int{-maxAlarmMin - 1}}},
+		"bad frequency": {Title: "x", EventPlan: EventPlan{Start: nine, Recurrence: &Recurrence{Frequency: "hourly"}}},
+		"count + until": {Title: "x", EventPlan: EventPlan{Start: nine, Recurrence: &Recurrence{Frequency: "daily", Count: 2, Until: &time.Time{}}}},
+		"a day, timed":  {Title: "x", EventPlan: EventPlan{Start: "2026-03-01"}},
+		"words":         {Title: "x", EventPlan: EventPlan{Start: "tomorrow"}},
+		"two forms":     {Title: "x", EventPlan: EventPlan{Start: nine, End: "2026-03-01T10:00:00"}},
+		"two places":    {Title: "x", Location: "Office", EventPlan: EventPlan{Start: nine, Place: office()}},
+		"availability":  {Title: "x", EventPlan: EventPlan{Start: nine, Availability: "asleep"}},
+		"privacy":       {Title: "x", EventPlan: EventPlan{Start: nine, Privacy: "secret"}},
+		"travel time":   {Title: "x", EventPlan: EventPlan{Start: nine, TravelTime: ptr(-1)}},
 	}
 	for name, in := range bad {
 		if _, err := s.CreateEvent(t.Context(), in); err == nil {
@@ -221,8 +231,8 @@ func TestCreateEventRefusesBadInputWithoutCallingTheBridge(t *testing.T) {
 func TestCreateEventSendsRecurrenceAlarmsAndAllDayDates(t *testing.T) {
 	f, s := newFake(map[string]string{"createEvent": `{"result":{"id":"n","title":"Trip"}}`})
 	until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	_, err := s.CreateEvent(t.Context(), EventInput{Title: "Trip", Start: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), AllDay: true,
-		Recurrence: &Recurrence{Frequency: "Monthly", Until: &until}, Alarms: []int{15, 60}})
+	_, err := s.CreateEvent(t.Context(), EventInput{Title: "Trip", AllDay: true,
+		EventPlan: EventPlan{Start: "2026-03-01", Recurrence: &Recurrence{Frequency: "Monthly", Until: &until}, Alarms: []int{15, 60}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,11 +429,13 @@ func TestEveryOperationGivesUpWhenItsContextEnds(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	start := day(3, 1, 9)
 	ops := map[string]func() error{
-		"calendars":    func() error { _, err := s.Calendars(ctx); return err },
-		"event":        func() error { _, err := s.Event(ctx, "e", nil); return err },
-		"create event": func() error { _, err := s.CreateEvent(ctx, EventInput{Title: "x", Start: start}); return err },
+		"calendars": func() error { _, err := s.Calendars(ctx); return err },
+		"event":     func() error { _, err := s.Event(ctx, "e", nil); return err },
+		"create event": func() error {
+			_, err := s.CreateEvent(ctx, EventInput{Title: "x", EventPlan: EventPlan{Start: at(day(3, 1, 9))}})
+			return err
+		},
 		"update event": func() error {
 			_, err := s.UpdateEvent(ctx, "e", nil, EventPatch{Title: ptr("y")}, ThisEvent)
 			return err
@@ -463,7 +475,7 @@ func TestAnUnknownTimeZoneIsRefusedBeforeTheBridge(t *testing.T) {
 	if !errors.As(err, &inv) {
 		t.Errorf("update err = %v", err)
 	}
-	_, err = s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), TimeZone: "Mars/Olympus"})
+	_, err = s.CreateEvent(t.Context(), EventInput{Title: "x", EventPlan: EventPlan{Start: at(day(3, 1, 9))}, TimeZone: "Mars/Olympus"})
 	if !errors.As(err, &inv) {
 		t.Errorf("create err = %v", err)
 	}
@@ -591,11 +603,11 @@ func TestRecurrenceBoundsAreRefusedBeforeTheBridge(t *testing.T) {
 		"interval negative": {Frequency: "daily", Interval: -1},
 	} {
 		var inv Invalid
-		_, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), Recurrence: r})
+		_, err := s.CreateEvent(t.Context(), EventInput{Title: "x", EventPlan: EventPlan{Start: at(day(3, 1, 9)), Recurrence: r}})
 		if !errors.As(err, &inv) {
 			t.Errorf("create %s: err = %v", name, err)
 		}
-		_, err = s.UpdateEvent(t.Context(), "e", nil, EventPatch{Recurrence: r}, ThisEvent)
+		_, err = s.UpdateEvent(t.Context(), "e", nil, EventPatch{EventPlan: EventPlan{Recurrence: r}}, ThisEvent)
 		if !errors.As(err, &inv) {
 			t.Errorf("update %s: err = %v", name, err)
 		}
@@ -604,7 +616,7 @@ func TestRecurrenceBoundsAreRefusedBeforeTheBridge(t *testing.T) {
 		t.Errorf("bridge ran %v", f.ops)
 	}
 	for _, r := range []*Recurrence{{Frequency: "daily", Count: 1000, Interval: 999}, {Frequency: "weekly"}} {
-		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), Recurrence: r}); err != nil {
+		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", EventPlan: EventPlan{Start: at(day(3, 1, 9)), Recurrence: r}}); err != nil {
 			t.Errorf("%+v refused: %v", r, err)
 		}
 	}
@@ -614,7 +626,7 @@ func TestURLsAreCheckedBeforeTheBridge(t *testing.T) {
 	f, s := newFake(map[string]string{"updateEvent": `{"result":{}}`, "createReminder": `{"result":{}}`, "updateReminder": `{"result":{}}`})
 	for _, u := range []string{"http://a b", "javascript:alert(1)", "file:///etc/hosts", "no-scheme", "://x"} {
 		var inv Invalid
-		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", Start: day(3, 1, 9), URL: u}); !errors.As(err, &inv) {
+		if _, err := s.CreateEvent(t.Context(), EventInput{Title: "x", EventPlan: EventPlan{Start: at(day(3, 1, 9))}, URL: u}); !errors.As(err, &inv) {
 			t.Errorf("create event %q: err = %v", u, err)
 		}
 		if _, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{URL: ptr(u)}, ThisEvent); !errors.As(err, &inv) {

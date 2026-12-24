@@ -1,0 +1,499 @@
+package eventkit
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// draft is a Store whose one event is made by the real bridge and never saved, as newDraft
+// does for a reminder. full stands for a calendar that takes everything; old for a macOS
+// without the undocumented parts, on every change after the first.
+type draft struct {
+	*Store
+	full, foreign, guest, old bool
+}
+
+// TestMain removes the copies EventKit made of the files that were attached. It never does so itself.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	copies, _ := filepath.Glob(filepath.Join(os.TempDir(), "TemporaryItems", "NSIRD_"+filepath.Base(os.Args[0])+"_*"))
+	for _, dir := range copies {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
+func newEvent(d draft) draft {
+	var steps []map[string]any
+	d.Store = newStore(func(raw string) string {
+		var r struct {
+			Op   string
+			Args map[string]any
+		}
+		if err := json.Unmarshal([]byte(raw), &r); err != nil || r.Op == "status" {
+			return allowed
+		}
+		if len(steps) == 0 {
+			for key, on := range map[string]bool{"foreign": d.foreign, "guest": d.guest} {
+				if on {
+					r.Args[key] = true
+				}
+			}
+		} else if len(steps) > 0 && d.old {
+			r.Args["old"] = true
+		}
+		next := append(steps[:len(steps):len(steps)], r.Args)
+		body, _ := json.Marshal(request{Op: "draftEvent", Args: map[string]any{"steps": next, "full": d.full}})
+		var out struct {
+			Result []json.RawMessage
+			Error  string
+		}
+		raw = nativeInvoke(string(body))
+		if err := json.Unmarshal([]byte(raw), &out); err != nil || out.Error != "" {
+			return raw
+		}
+		steps = next
+		return `{"result":` + string(out.Result[len(out.Result)-1]) + `}`
+	})
+	return d
+}
+
+func (d draft) create(t *testing.T, p EventPlan) Event {
+	t.Helper()
+	e, err := d.CreateEvent(t.Context(), EventInput{Title: "Dentist", Notes: "bring the card", URL: "https://example.com/visit", EventPlan: p})
+	if err != nil {
+		t.Fatalf("create %+v: %v", p, err)
+	}
+	return e
+}
+
+func (d draft) change(t *testing.T, p EventPatch, span Span) Event {
+	t.Helper()
+	e, err := d.UpdateEvent(t.Context(), "e", nil, p, span)
+	if err != nil {
+		t.Fatalf("update %+v: %v", p, err)
+	}
+	return e
+}
+
+func hall() *Place {
+	return &Place{Title: "Example Hall\n1 Park Road, Springfield", Latitude: ptr(53.5), Longitude: ptr(-6.5), Radius: 150}
+}
+
+// eventText is an event as a tool returns it, without what is new each time and what the change said.
+func eventText(t *testing.T, e Event) string {
+	t.Helper()
+	e.Created, e.Modified, e.Also = nil, nil, ""
+	slices.Sort(e.Alarms)
+	slices.Sort(e.Other)
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func fullPlan() EventPlan {
+	return EventPlan{Start: "2026-03-02T18:00:00-05:00", End: "2026-03-02T19:30:00-05:00",
+		Recurrence: &Recurrence{Frequency: "monthly", Interval: 2, Weekdays: []string{"first monday"}, LastDay: "2027-01-31"},
+		Alarms:     []int{60, -10}, AlarmsAt: []time.Time{day(3, 1, 8)}, Place: hall(), Availability: "free", Privacy: "private", TravelTime: ptr(45)}
+}
+
+func TestEveryOptionOfAnEventReadsBackAsItWasSet(t *testing.T) {
+	e, err := newEvent(draft{full: true}).CreateEvent(t.Context(), EventInput{Title: "Dentist", TimeZone: "America/New_York", EventPlan: fullPlan()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ny, _ := time.LoadLocation("America/New_York")
+	if e.Start.Format(time.RFC3339) != "2026-03-02T18:00:00-05:00" || e.End.Sub(e.Start) != 90*time.Minute || e.TimeZone != "America/New_York" || e.Floating {
+		t.Errorf("from %v to %v in %q", e.Start, e.End, e.TimeZone)
+	}
+	r := e.Recurrence
+	if r == nil || r.Frequency != "monthly" || r.Interval != 2 || !slices.Equal(r.Weekdays, []string{"first monday"}) || r.Until == nil ||
+		r.Until.Format(time.RFC3339) != "2027-01-31T23:59:59-05:00" {
+		t.Errorf("repeat %+v", r)
+	}
+	slices.Sort(e.Alarms)
+	if !slices.Equal(e.Alarms, []float64{-10, 60}) || len(e.AlarmsAt) != 1 || !e.AlarmsAt[0].Equal(day(3, 1, 8)) {
+		t.Errorf("alarms %v at %v", e.Alarms, e.AlarmsAt)
+	}
+	if p := e.Place; p == nil || p.Title != hall().Title || *p.Latitude != 53.5 || *p.Longitude != -6.5 || p.Radius != 150 || e.Location != p.Title {
+		t.Errorf("place %+v, location %q", e.Place, e.Location)
+	}
+	if e.Availability != "free" || e.Privacy != "private" || e.TravelTime != 45 || e.Also != "" {
+		t.Errorf("%q %q, travel %v, also %q", e.Availability, e.Privacy, e.TravelTime, e.Also)
+	}
+	// Leaving is at 17:15: an hour before that, and ten minutes after it.
+	want := []time.Time{day(3, 1, 8), time.Date(2026, 3, 2, 16, 15, 0, 0, ny), time.Date(2026, 3, 2, 17, 25, 0, 0, ny)}
+	if !slices.EqualFunc(e.Rings, want, time.Time.Equal) {
+		t.Errorf("rings %v, want %v", e.Rings, want)
+	}
+}
+
+func TestChangingOneFieldOfAnEventLeavesTheRest(t *testing.T) {
+	plan := func(p EventPlan) EventPatch { return EventPatch{EventPlan: p} }
+	for name, c := range map[string]struct {
+		patch  EventPatch
+		expect func(*Event)
+	}{
+		"title":    {EventPatch{Title: ptr("Doctor")}, func(e *Event) { e.Title = "Doctor" }},
+		"notes":    {EventPatch{Notes: ptr("")}, func(e *Event) { e.Notes = "" }},
+		"url":      {EventPatch{URL: ptr("")}, func(e *Event) { e.URL = "" }},
+		"location": {EventPatch{Location: ptr("Room 4")}, func(e *Event) { e.Location, e.Place = "Room 4", nil }},
+		"no place": {EventPatch{Location: ptr("")}, func(e *Event) { e.Location, e.Place = "", nil }},
+		"start": {plan(EventPlan{Start: "2026-04-06T18:00:00-04:00"}), func(e *Event) {
+			moved := 34*24*time.Hour + 23*time.Hour
+			e.Start, e.End = e.Start.Add(moved), e.End.Add(moved)
+			e.Rings = []time.Time{e.AlarmsAt[0], e.Rings[1].Add(moved), e.Rings[2].Add(moved)}
+		}},
+		"end":          {plan(EventPlan{End: "2026-03-02T20:00:00-05:00"}), func(e *Event) { e.End = e.Start.Add(2 * time.Hour) }},
+		"availability": {plan(EventPlan{Availability: "busy"}), func(e *Event) { e.Availability = "busy" }},
+		"privacy":      {plan(EventPlan{Privacy: "normal"}), func(e *Event) { e.Privacy = "" }},
+		"no travel": {plan(EventPlan{TravelTime: ptr(0)}), func(e *Event) {
+			e.TravelTime = 0
+			e.Rings = []time.Time{e.Rings[0], e.Rings[1].Add(45 * time.Minute), e.Rings[2].Add(45 * time.Minute)}
+		}},
+		"no alarms":    {plan(EventPlan{Alarms: []int{}}), func(e *Event) { e.Alarms, e.Rings = nil, e.Rings[:1] }},
+		"no set times": {plan(EventPlan{AlarmsAt: []time.Time{}}), func(e *Event) { e.AlarmsAt, e.Rings = nil, e.Rings[1:] }},
+		"no repeat":    {EventPatch{ClearRecurrence: true}, func(e *Event) { e.Recurrence = nil }},
+		"repeat": {plan(EventPlan{Recurrence: &Recurrence{Frequency: "daily", Count: 3}}),
+			func(e *Event) { e.Recurrence = &Recurrence{Frequency: "daily", Interval: 1, Count: 3} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newEvent(draft{full: true})
+			want, err := d.CreateEvent(t.Context(), EventInput{Title: "Dentist", Notes: "bring the card", URL: "https://example.com/visit", TimeZone: "America/New_York", EventPlan: fullPlan()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.expect(&want)
+			if got, want := eventText(t, d.change(t, c.patch, FutureEvents)), eventText(t, want); got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+func TestWhatAnotherProgramPutOnAnEventIsShownAndKept(t *testing.T) {
+	d := newEvent(draft{full: true, foreign: true})
+	e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()})
+	slices.Sort(e.Other)
+	if len(e.Other) != 3 || !slices.Contains(e.Other, "an alarm that sends an email") || !slices.Contains(e.Other, "an alarm at a place") || !strings.HasPrefix(e.Other[2], `another repeat: {"frequency":`) {
+		t.Errorf("other %q", e.Other)
+	}
+	e.Title = "Doctor"
+	if got, want := eventText(t, d.change(t, EventPatch{Title: ptr("Doctor")}, FutureEvents)), eventText(t, e); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestAStartWithNoZoneIsATimeOnTheClock(t *testing.T) {
+	d := newEvent(draft{})
+	e := d.create(t, EventPlan{Start: "2026-07-02T10:00:00"})
+	if !e.Floating || e.TimeZone != "" || !e.Start.Equal(time.Date(2026, 7, 2, 10, 0, 0, 0, time.Local)) || e.End.Sub(e.Start) != time.Hour {
+		t.Errorf("a time with no zone: %v to %v, floating %v in %q", e.Start, e.End, e.Floating, e.TimeZone)
+	}
+	if e = d.change(t, EventPatch{EventPlan: EventPlan{Start: "2026-07-03T11:00:00"}}, ThisEvent); !e.Floating || !e.Start.Equal(time.Date(2026, 7, 3, 11, 0, 0, 0, time.Local)) {
+		t.Errorf("moved: %v, floating %v", e.Start, e.Floating)
+	}
+
+	d = newEvent(draft{})
+	e, err := d.CreateEvent(t.Context(), EventInput{Title: "Call", TimeZone: "Asia/Tokyo", EventPlan: EventPlan{Start: "2026-07-02T10:00:00", End: "2026-07-02T10:15:00"}})
+	if err != nil || e.Start.Format(time.RFC3339) != "2026-07-02T10:00:00+09:00" || e.TimeZone != "Asia/Tokyo" || e.Floating || e.End.Sub(e.Start) != 15*time.Minute {
+		t.Errorf("a time in Tokyo: %v in %q, %v", e.Start, e.TimeZone, err)
+	}
+	if e = d.change(t, EventPatch{EventPlan: EventPlan{Start: "2026-07-03T11:00:00"}}, ThisEvent); e.Start.Format(time.RFC3339) != "2026-07-03T11:00:00+09:00" || e.TimeZone != "Asia/Tokyo" {
+		t.Errorf("an event in Tokyo left its clock: %v in %q", e.Start, e.TimeZone)
+	}
+	if e = d.create(t, EventPlan{Start: "2026-07-02T10:00:00Z"}); e.TimeZone == "" || e.Floating {
+		t.Errorf("a moment has the zone %q", e.TimeZone)
+	}
+}
+
+func TestAnAllDayEventTakesDaysAndGivesThemUp(t *testing.T) {
+	d := newEvent(draft{})
+	e, err := d.CreateEvent(t.Context(), EventInput{Title: "Holiday", AllDay: true, EventPlan: EventPlan{Start: "2026-08-01", End: "2026-08-03", Alarms: []int{-540}}})
+	if err != nil || !e.AllDay || e.Floating || e.End.Format(time.DateOnly) != "2026-08-03" || len(e.Rings) != 1 || e.Rings[0].Format(clockTime) != "2026-08-01T09:00:00" {
+		t.Fatalf("%+v, %v", e, err)
+	}
+	if e = d.change(t, EventPatch{EventPlan: EventPlan{Start: "2026-08-10"}}, ThisEvent); e.Start.Format(time.DateOnly) != "2026-08-10" || e.End.Format(time.DateOnly) != "2026-08-12" {
+		t.Errorf("moved to %v until %v", e.Start, e.End)
+	}
+	e = d.change(t, EventPatch{AllDay: ptr(false), EventPlan: EventPlan{Start: "2026-08-10T09:00:00Z", End: "2026-08-10T10:00:00Z"}}, ThisEvent)
+	if e.AllDay || e.Floating || !e.Start.Equal(day(8, 10, 9)) || !slices.Equal(e.Alarms, []float64{-540}) || !strings.Contains(e.Also, "alarms now count") {
+		t.Errorf("%+v, also %q", e, e.Also)
+	}
+	d.change(t, EventPatch{AllDay: ptr(true), TimeZone: ptr("")}, ThisEvent) // as the store keeps one
+	if e = d.change(t, EventPatch{AllDay: ptr(false), EventPlan: EventPlan{Start: "2026-08-10T09:00:00Z"}}, ThisEvent); e.Floating {
+		t.Error("a moment became a time on any clock")
+	}
+	if _, err = d.UpdateEvent(t.Context(), "e", nil, EventPatch{EventPlan: EventPlan{Start: "2026-08-10"}}, ThisEvent); err == nil {
+		t.Error("a day was taken for an event with a time")
+	}
+}
+
+// EventKit itself puts one alarm at 09:00 in place of all that count from the start.
+func TestTheAlarmsStayWhenAnEventBecomesAllDay(t *testing.T) {
+	d := newEvent(draft{})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Alarms: []int{60, 10}, AlarmsAt: []time.Time{day(3, 1, 8)}})
+	e := d.change(t, EventPatch{AllDay: ptr(true)}, ThisEvent)
+	if slices.Sort(e.Alarms); !slices.Equal(e.Alarms, []float64{10, 60}) || len(e.AlarmsAt) != 1 || !strings.Contains(e.Also, "count from midnight") {
+		t.Errorf("alarms %v at %v, also %q", e.Alarms, e.AlarmsAt, e.Also)
+	}
+	d = newEvent(draft{})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Alarms: []int{60}})
+	if e = d.change(t, EventPatch{AllDay: ptr(true), EventPlan: EventPlan{Alarms: []int{900}}}, ThisEvent); !slices.Equal(e.Alarms, []float64{900}) || e.Also != "" {
+		t.Errorf("alarms %v, also %q", e.Alarms, e.Also)
+	}
+}
+
+func TestAlarmsCountFromTheTimeToLeaveAndFollowIt(t *testing.T) {
+	d := newEvent(draft{full: true})
+	e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", TravelTime: ptr(30), Alarms: []int{120}})
+	if len(e.Rings) != 1 || !e.Rings[0].Equal(time.Date(2026, 3, 2, 15, 30, 0, 0, time.UTC)) || e.Also != "" {
+		t.Errorf("two hours before leaving at 17:30 rings at %v, also %q", e.Rings, e.Also)
+	}
+	e = d.change(t, EventPatch{EventPlan: EventPlan{TravelTime: ptr(60)}}, ThisEvent)
+	if len(e.Rings) != 1 || !e.Rings[0].Equal(day(3, 2, 15)) || !strings.Contains(e.Also, "moved with the travel time") {
+		t.Errorf("with a longer journey: %v, also %q", e.Rings, e.Also)
+	}
+	// 15:00 is also a set time now: one alarm for one moment.
+	e = d.change(t, EventPatch{EventPlan: EventPlan{AlarmsAt: []time.Time{day(3, 2, 15)}}}, ThisEvent)
+	if len(e.Rings) != 1 || len(e.AlarmsAt) != 0 || !strings.Contains(e.Also, "same moment") {
+		t.Errorf("rings %v, set %v, also %q", e.Rings, e.AlarmsAt, e.Also)
+	}
+}
+
+func TestWhatACalendarDoesNotTakeIsRefusedInPlainWords(t *testing.T) {
+	timed := EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: daily()}
+	over := &Recurrence{Frequency: "daily", Until: ptr(day(1, 1, 0))}
+	for name, c := range map[string]struct {
+		d     draft
+		patch EventPatch
+		span  Span
+		want  string
+	}{
+		"travel time":              {draft{}, EventPatch{EventPlan: EventPlan{TravelTime: ptr(5)}}, FutureEvents, "added up"},
+		"privacy":                  {draft{}, EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, "does not take a private event"},
+		"availability":             {draft{}, EventPatch{EventPlan: EventPlan{Availability: "busy"}}, FutureEvents, "does not take that availability"},
+		"travel time, old macOS":   {draft{full: true, old: true}, EventPatch{EventPlan: EventPlan{TravelTime: ptr(5)}}, FutureEvents, "this version of macOS"},
+		"privacy, old macOS":       {draft{full: true, old: true}, EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, "this version of macOS"},
+		"travel on a day":          {draft{full: true}, EventPatch{AllDay: ptr(true), EventPlan: EventPlan{TravelTime: ptr(5)}}, FutureEvents, "lasts all day"},
+		"a repeat for one":         {draft{}, EventPatch{EventPlan: EventPlan{Recurrence: daily()}}, ThisEvent, "which occurrence"},
+		"a repeat that is over":    {draft{}, EventPatch{EventPlan: EventPlan{Recurrence: over}}, FutureEvents, "ends before the start"},
+		"a repeat that never is":   {draft{}, EventPatch{EventPlan: EventPlan{Recurrence: &Recurrence{Frequency: "yearly", Interval: 999}}}, FutureEvents, "never comes again after the start"},
+		"a day for a timed event":  {draft{}, EventPatch{EventPlan: EventPlan{Start: "2026-03-04"}}, FutureEvents, "goes with allDay"},
+		"a repeat set and cleared": {draft{}, EventPatch{ClearRecurrence: true, EventPlan: EventPlan{Recurrence: daily()}}, FutureEvents, "not both"},
+	} {
+		d := newEvent(c.d)
+		d.create(t, timed)
+		_, err := d.UpdateEvent(t.Context(), "e", nil, c.patch, c.span)
+		if want := c.want; name == "a repeat for one" {
+			if !errors.Is(err, ErrNeedsOccurrence) {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			continue
+		} else if inv := Invalid(""); !errors.As(err, &inv) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestAnOldMacOSStillReadsAndChangesTheRest(t *testing.T) {
+	d := newEvent(draft{full: true, old: true})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", TravelTime: ptr(30), Privacy: "private"})
+	e := d.change(t, EventPatch{Title: ptr("Doctor")}, ThisEvent)
+	if e.Title != "Doctor" || e.TravelTime != 0 || e.Privacy != "" || len(e.Attachments) != 0 {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestOneOccurrenceKeepsWhatOnlyAWholeRepeatCanChange(t *testing.T) {
+	occ := day(3, 2, 18)
+	for name, c := range map[string]struct {
+		patch EventPatch
+		span  Span
+		at    *time.Time
+		ok    bool
+	}{
+		"title of one":             {EventPatch{Title: ptr("Doctor")}, ThisEvent, &occ, true},
+		"travel time of one":       {EventPatch{EventPlan: EventPlan{TravelTime: ptr(5)}}, ThisEvent, &occ, true},
+		"repeat of one":            {EventPatch{ClearRecurrence: true}, ThisEvent, &occ, false},
+		"repeat from one on":       {EventPatch{ClearRecurrence: true}, FutureEvents, &occ, true},
+		"calendar of one":          {EventPatch{CalendarID: ptr("c")}, ThisEvent, &occ, false},
+		"privacy of one":           {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, ThisEvent, &occ, false},
+		"privacy from one on":      {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, &occ, false},
+		"privacy of all":           {EventPatch{EventPlan: EventPlan{Privacy: "private"}}, FutureEvents, nil, true},
+		"privacy beside the title": {EventPatch{Title: ptr("Doctor"), EventPlan: EventPlan{Privacy: "private"}}, ThisEvent, &occ, false},
+	} {
+		d := newEvent(draft{full: true})
+		d.create(t, EventPlan{Start: at(occ), Recurrence: daily()})
+		if _, err := d.UpdateEvent(t.Context(), "e", c.at, c.patch, c.span); (err == nil) != c.ok {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestAStartOffItsRepeatAndALostOccurrenceAreToldOf(t *testing.T) {
+	d := newEvent(draft{})
+	monday := &Recurrence{Frequency: "weekly", Weekdays: []string{"mon"}}
+	if e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z", Recurrence: monday}); e.Also != "" {
+		t.Errorf("on a monday: also %q", e.Also)
+	}
+	if e := d.change(t, EventPatch{EventPlan: EventPlan{Recurrence: &Recurrence{Frequency: "weekly", Weekdays: []string{"tue"}}}}, FutureEvents); !strings.Contains(e.Also, "not on a day its repeat falls on") || !strings.Contains(e.Also, "changed by hand") {
+		t.Errorf("also %q", e.Also)
+	}
+}
+
+func TestWhatTheCalendarDidNotKeepIsNamed(t *testing.T) {
+	_, s := newFake(map[string]string{"updateEvent": `{"result":{"id":"e","start":"2026-03-02T18:00:00Z","end":"2026-03-02T19:00:00Z","whole":true,"alarms":[5]}}`})
+	e, err := s.UpdateEvent(t.Context(), "e", nil, EventPatch{EventPlan: EventPlan{TravelTime: ptr(30), Privacy: "private", Availability: "free",
+		Alarms: []int{5, 10}, AlarmsAt: []time.Time{day(3, 1, 8)}, Place: hall(), Recurrence: daily()}}, ThisEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"NOT kept", "travel time", "privacy", "availability", "alarm of 10", "alarm at 2026-03-01", "point on the map", "repeat"} {
+		if !strings.Contains(e.Also, want) {
+			t.Errorf("no %q in %q", want, e.Also)
+		}
+	}
+	if strings.Contains(e.Also, "alarm of 5 ") {
+		t.Errorf("an alarm that was kept: %q", e.Also)
+	}
+}
+
+func TestFilesKeepTheirNamesOnAnEvent(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	for _, name := range []string{"ticket (1).pdf", "Билет №2.pdf", "Café.txt", "切符"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("made up"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	d := newEvent(draft{full: true})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, paths, 0)
+	if err != nil || len(e.Attachments) != 4 || e.Also != "" {
+		t.Fatalf("%+v, also %q, %v", e.Attachments, e.Also, err)
+	}
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err != nil || string(b) != "made up" {
+			t.Errorf("the original changed: %q, %v", b, err)
+		}
+	}
+	if e.Attachments[0].Uploaded {
+		t.Error("an attachment that is only here reads as uploaded")
+	}
+	if e = d.change(t, EventPatch{Title: ptr("Doctor")}, ThisEvent); len(e.Attachments) != 4 {
+		t.Errorf("a new title left %d attachments", len(e.Attachments))
+	}
+}
+
+func TestFilesAreRefusedBeforeAnythingIsAttached(t *testing.T) {
+	dir := t.TempDir()
+	small, big := filepath.Join(dir, "small.txt"), filepath.Join(dir, "big.bin")
+	for p, size := range map[string]int64{small: 1, big: 20_000_001} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		d     draft
+		files []string
+		want  string
+	}{
+		"a calendar that takes none": {draft{}, []string{small}, "does not take attachments"},
+		"an old macOS":               {draft{full: true, old: true}, []string{small}, "this version of macOS"},
+		"too big":                    {draft{full: true}, []string{big}, "20 MB"},
+		"too many":                   {draft{full: true}, slices.Repeat([]string{small}, 21), "at most 20"},
+		"one that is gone":           {draft{full: true}, []string{small, filepath.Join(dir, "gone")}, "could not read"},
+	} {
+		d := newEvent(c.d)
+		d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+		_, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, c.files, 0)
+		if inv := Invalid(""); !errors.As(err, &inv) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestAFileThatWasNotKeptIsNamedAndGuestsAreCounted(t *testing.T) {
+	f, s := newFake(map[string]string{"attachments": `{"result":{"id":"e","attachments":[{"id":"a","name":"Cafe\u0301.txt"},{"id":"b","name":"x.txt"}]}}`})
+	e, err := s.AddFiles(t.Context(), "e", nil, "all", []string{"/s/Caf\u00e9.txt", "/s/x.txt", "/s/y.txt"}, 2)
+	if err != nil || !strings.Contains(e.Also, `NOT kept`) || !strings.Contains(e.Also, `"y.txt"`) || strings.Contains(e.Also, "x.txt") || strings.Contains(e.Also, "Caf") {
+		t.Errorf("also %q, %v", e.Also, err)
+	}
+	if a := f.args["attachments"]; a["guests"] != 2.0 || a["span"] != "future" {
+		t.Errorf("args %v", a)
+	}
+	if e, err = s.RemoveFile(t.Context(), "e", nil, "", "a"); err != nil || !strings.Contains(e.Also, "STILL there") {
+		t.Errorf("also %q, %v", e.Also, err)
+	}
+	f.replies["attachments"] = `{"error":"guests 3"}`
+	var g Guests
+	if _, err = s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x"}, 0); !errors.As(err, &g) || g != 3 {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAnAttachmentGoesByItsID(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "ticket.pdf")
+	if err := os.WriteFile(p, []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := newEvent(draft{full: true})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, 0)
+	if err != nil || len(e.Attachments) != 1 || e.Attachments[0].ID == "" {
+		t.Fatalf("%+v, %v", e.Attachments, err)
+	}
+	if _, err := d.RemoveFile(t.Context(), "e", nil, ThisEvent, "no such id"); err == nil {
+		t.Error("an unknown id was taken")
+	}
+}
+
+func TestOneOddEventDoesNotHideTheOthers(t *testing.T) {
+	_, s := newFake(map[string]string{"events": `{"result":{"items":[
+	 {"id":"odd","start":"2026-03-02T18:00:00Z","end":"2026-03-02T19:00:00Z","alarmsAt":["later"],"created":"long ago","other":["an attachment that cannot be read"]},
+	 {"id":"plain","start":"2026-03-02T18:00:00Z","end":"2026-03-02T19:00:00Z"}]}}`})
+	es, _, err := s.Events(t.Context(), day(3, 1, 0), day(4, 1, 0), nil, "", 0, "")
+	if err != nil || len(es) != 2 || len(es[0].Other) != 2 || es[0].Created != nil {
+		t.Errorf("%+v, %v", es, err)
+	}
+}
+
+func TestGuestsAreNotSentAnythingWithoutAWord(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "ticket.pdf")
+	if err := os.WriteFile(p, []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := newEvent(draft{full: true, guest: true})
+	if e := d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"}); len(e.Attendees) != 1 {
+		t.Fatalf("attendees %+v", e.Attendees)
+	}
+	if e := d.change(t, EventPatch{EventPlan: EventPlan{Start: "2026-03-02T19:00:00Z"}}, ThisEvent); !strings.Contains(e.Also, "guests an update: 1") {
+		t.Errorf("a new time: also %q", e.Also)
+	}
+	if e := d.change(t, EventPatch{EventPlan: EventPlan{Alarms: []int{5}, TravelTime: ptr(10)}}, ThisEvent); strings.Contains(e.Also, "guests") {
+		t.Errorf("what is only the owner's: also %q", e.Also)
+	}
+	for _, told := range []int{0, 2} {
+		var g Guests
+		if _, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, told); !errors.As(err, &g) || g != 1 {
+			t.Errorf("told of %d guests: err = %v", told, err)
+		}
+	}
+	if e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, 1); err != nil || len(e.Attachments) != 1 || !strings.Contains(e.Also, "guests") {
+		t.Errorf("attachments %+v, also %q, %v", e.Attachments, e.Also, err)
+	}
+}

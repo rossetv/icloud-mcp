@@ -21,7 +21,7 @@ func TestACursorWorksOnlyWithTheSearchThatGaveIt(t *testing.T) {
 	ms, ds, ns, cal, rem, ml := &fakeMessages{page: messages.SearchPage{Next: inner}}, &fakeDrive{found: drive.Found{Next: inner}},
 		&fakeNotes{found: notes.Found{Next: inner}}, &fakeCalendar{next: inner, events: []eventkit.Event{{ID: "a"}}}, &fakeReminders{next: inner}, &fakeMailStore{page: mail.Page{NextCursor: inner}}
 	h := newHandler(t, testDeps(&fakeAudit{}, MailTools(ml, &fakeMailApp{}, nil, t.TempDir(), &upload.Client{}), MessageTools(ms, &fakeSender{}, nil, nil),
-		DriveTools(ds), NoteTools(ns), CalendarTools(cal), ReminderTools(rem, noPlaces)))
+		DriveTools(ds), NoteTools(ns), CalendarTools(cal, noPlaces), ReminderTools(rem, noPlaces)))
 	searches := []struct {
 		tool, arg    string
 		value, other any
@@ -84,7 +84,7 @@ func TestLaterPagesOfTheCalendarKeepTheRangeOfTheFirst(t *testing.T) {
 	for name, args := range map[string]map[string]any{"by default": {}, "from only": {"from": "2026-01-01T09:00:00+01:00"}, "to only": {"to": "2026-01-20T09:00:00Z"}} {
 		f := &fakeCalendar{next: "n", events: []eventkit.Event{{ID: "a"}}}
 		at := now
-		d := testDeps(&fakeAudit{}, CalendarTools(f))
+		d := testDeps(&fakeAudit{}, CalendarTools(f, noPlaces))
 		d.Now = func() time.Time { return at }
 		h := newHandler(t, d)
 		var first findEventsOut
@@ -105,7 +105,7 @@ func TestLaterPagesOfTheCalendarKeepTheRangeOfTheFirst(t *testing.T) {
 }
 
 func TestTheOrderOfIdsDoesNotMatterToACursor(t *testing.T) {
-	h := newHandler(t, testDeps(&fakeAudit{}, CalendarTools(&fakeCalendar{next: "n"}), ReminderTools(&fakeReminders{next: "n"}, noPlaces)))
+	h := newHandler(t, testDeps(&fakeAudit{}, CalendarTools(&fakeCalendar{next: "n"}, noPlaces), ReminderTools(&fakeReminders{next: "n"}, noPlaces)))
 	for tool, list := range map[string]string{"calendar_find_events": "calendarIds", "reminder_find": "listIds"} {
 		var out struct{ Next string }
 		decode(t, callTool(t, h, tool, map[string]any{list: []string{"b", "a"}}), &out)
@@ -121,7 +121,7 @@ func TestTheOrderOfIdsDoesNotMatterToACursor(t *testing.T) {
 func TestTheCalendarTakesBackTheRangeItGave(t *testing.T) {
 	f := &fakeCalendar{next: "n", events: []eventkit.Event{{ID: "a"}}}
 	at := time.Date(2026, 1, 2, 12, 0, 0, 5_000_000, time.UTC)
-	d := testDeps(&fakeAudit{}, CalendarTools(f))
+	d := testDeps(&fakeAudit{}, CalendarTools(f, noPlaces))
 	d.Now = func() time.Time { return at }
 	h := newHandler(t, d)
 	var first struct{ From, To, Next string }

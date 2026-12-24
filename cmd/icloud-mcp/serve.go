@@ -128,7 +128,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
 			mcp.MailTools(mailStore, mailapp.New(mailScript), markers, stageDir, upload.New(cfg.UploadLinks)),
-			mcp.CalendarTools(events),
+			mcp.CalendarTools(events, places.Find),
 			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}),
 			mcp.NoteTools(notes.New(notesScript)),

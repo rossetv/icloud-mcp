@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/paging"
@@ -110,6 +112,11 @@ type Invalid string
 
 func (e Invalid) Error() string { return string(e) }
 
+// Guests means a file was not attached, since the call did not say how many guests the event has: this many.
+type Guests int
+
+func (e Guests) Error() string { return "the event has " + strconv.Itoa(int(e)) + " guests" }
+
 // The conditions of the calendar store the tools report in plain words.
 var (
 	ErrNotFound   = errors.New("not found")
@@ -146,8 +153,27 @@ func bridgeError(msg string) error {
 		"a repeating reminder needs a due date: give one, or remove the repeat with clearRecurrence",
 		"the repeat ends before the due date", "this repeat never comes again after the due date: change one of them", "an alarm comes earlier than the repeat allows",
 		"the account of this list does not take a place",
+		"a start or end with no time goes with allDay", "the repeat ends before the start",
+		"this repeat never comes again after the start: change one of them",
+		"this calendar does not take that availability; most take busy and free",
+		"this version of macOS does not let the program set a travel time; it is set in the Calendar app",
+		"a travel time needs an event with a start time, and this one lasts all day",
+		"this calendar does not take a travel time. To ring before leaving, give alarms that count from the start: the journey and the time before leaving, added up",
+		"this version of macOS does not let the program set the privacy; it is set in the Calendar app",
+		"this calendar does not take a private event",
+		"a repeat and its calendar are changed from an occurrence on, not for one alone: give span all",
+		"a repeating event has one privacy and one set of attachments for every occurrence, past ones too: leave occurrence out and give span all",
+		"this version of macOS does not let the program change attachments; they are changed in the Calendar app",
+		"someone else organises this event, so only they can change its attachments", "this calendar does not take attachments",
+		"an event holds at most 20 attachments", "the attachments of an event may take 20 MB in all",
+		"macOS could not read the file, so nothing was attached", "the event has no such attachment; read it again",
 		"macOS gave no list of reminders at all: either none match, or it could not read them; try again to be sure":
 		return Invalid(msg)
+	}
+	if n, ok := strings.CutPrefix(msg, "guests "); ok {
+		if guests, err := strconv.Atoi(n); err == nil {
+			return Guests(guests)
+		}
 	}
 	return errors.New(msg)
 }
@@ -272,6 +298,18 @@ func wireTimePtr(t *time.Time, dateOnly bool) *string {
 		return nil
 	}
 	return ptr(wireTime(*t, dateOnly))
+}
+
+// wireTimes writes set times for the bridge; nil stays nil, which leaves them alone.
+func wireTimes(ts []time.Time) *[]string {
+	if ts == nil {
+		return nil
+	}
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = wireTime(t, false)
+	}
+	return &out
 }
 
 func errField(name string) error { return Invalid(name + " is required") }

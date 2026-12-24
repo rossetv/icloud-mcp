@@ -20,7 +20,7 @@ func allTools(t *testing.T) []Register {
 		MailTools(&fakeMailStore{}, &fakeMailApp{}, markers, t.TempDir(), testUploads()),
 		MessageTools(&fakeMessages{}, &fakeSender{}, markers, stage.stage),
 		NoteTools(&fakeNotes{}),
-		CalendarTools(&fakeCalendar{}),
+		CalendarTools(&fakeCalendar{}, noPlaces),
 		ReminderTools(&fakeReminders{}, noPlaces),
 		ContactTools(&fakeContacts{}),
 		DriveTools(&fakeDrive{}),
