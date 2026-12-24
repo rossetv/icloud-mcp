@@ -1354,7 +1354,7 @@ static NSDate *nextToCome(NSArray<EKEvent *> *found) {
 // an occurrence gives the first one, so its start alone does not show that this is meant.
 static BOOL takesPast(EKEvent *e, Series *s, NSDictionary *a, NSDate *occ) {
 	if (!a[@"delete"] && !a[@"clearRecurrence"] && !a[@"recurrence"] && !a[@"start"]) return NO;
-	BOOL first = s.first ? isAt(s.first, occ) : !occurrenceBefore(e, s);
+	BOOL first = isAt(s.first, occ) || !occurrenceBefore(e, s); // the original first one may be gone
 	return first && [occ compare:[gregorian(nil) startOfDayForDate:NSDate.date]] == NSOrderedAscending;
 }
 

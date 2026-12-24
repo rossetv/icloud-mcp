@@ -359,7 +359,7 @@ func TestOneOccurrenceKeepsWhatOnlyAWholeRepeatCanChange(t *testing.T) {
 		"title of one":             {EventPatch{Title: ptr("Doctor")}, ThisEvent, &occ, true},
 		"travel time of one":       {EventPatch{EventPlan: EventPlan{TravelTime: ptr(5)}}, ThisEvent, &occ, true},
 		"repeat of one":            {EventPatch{ClearRecurrence: true}, ThisEvent, &occ, false},
-		"repeat from one on":       {EventPatch{ClearRecurrence: true}, FutureEvents, &occ, true},
+		"repeat from one on":       {EventPatch{ClearRecurrence: true, WholeHistory: true}, FutureEvents, &occ, true},
 		"calendar of one":          {EventPatch{CalendarID: ptr("c")}, ThisEvent, &occ, false},
 		"calendar from one on":     {EventPatch{CalendarID: ptr("c")}, FutureEvents, &occ, false},
 		"calendar of all":          {EventPatch{CalendarID: ptr("c")}, FutureEvents, nil, true},
@@ -997,5 +997,24 @@ func TestReadingARepeatSaysThatItIsTheFirstOccurrence(t *testing.T) {
 	first := day(3, 2, 18)
 	if e, err := d.Event(t.Context(), "e", &first); err != nil || e.Also != "" {
 		t.Errorf("one that was asked for: also %q, %v", e.Also, err)
+	}
+}
+
+// The original first date can be deleted or moved; the oldest one left then takes all of the past along.
+func TestTheOldestOccurrenceLeftCountsAsTheFirst(t *testing.T) {
+	occ := day(3, 9, 18)
+	for name, c := range map[string]struct {
+		others []other
+		asks   bool
+	}{"the oldest left": {nil, true}, "one with others before it": {[]other{{Start: "2026-03-03T18:00:00Z"}}, false}} {
+		d := newEvent(draft{others: c.others, byHand: "2026-03-02T18:00:00Z"})
+		if _, err := d.CreateEvent(t.Context(), EventInput{Title: "x", TimeZone: "UTC", EventPlan: EventPlan{Start: at(occ), Recurrence: &Recurrence{Frequency: "weekly"}}}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := d.UpdateEvent(t.Context(), "e", &occ, EventPatch{ClearRecurrence: true}, FutureEvents)
+		var from FromWhen
+		if errors.As(err, &from) != c.asks || from.Past != c.asks || !c.asks && err != nil {
+			t.Errorf("%s: err = %v, %+v", name, err, from)
+		}
 	}
 }
