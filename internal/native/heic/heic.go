@@ -61,7 +61,7 @@ func JPEGName(name string) string {
 // size of the JPEG; 0 means no bound. Its errors can be shown to the person,
 // except the context's own.
 func ToJPEG(ctx context.Context, data []byte, maxSide, maxBytes int) ([]byte, error) {
-	if !Is(data) {
+	if !Is(data) || !whole(data) {
 		return nil, errRead
 	}
 	select {
