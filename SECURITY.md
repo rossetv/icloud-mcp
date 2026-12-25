@@ -89,7 +89,7 @@ entitlements than your checkout does, and signs it again with your local identit
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
   connector's settings is; `mail_send_handed_files` and `messages_send_handed_file` ask you themselves. If you list apps in
-  `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
+  `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since a copy does not ask you first. A copy goes nowhere else: only root can
   change that list. Nothing checks whose account made the link. Such text could also ask for a file on an event that
   strangers see. An event with guests takes a file only from a call that says how many there are. That protects you only
   when a person approves the call and sees the number: without approval, Claude can fill it in itself. People a calendar

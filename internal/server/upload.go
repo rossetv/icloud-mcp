@@ -123,9 +123,11 @@ func (f *front) serveUpload(rec *recorder, req *http.Request) {
 	case err != nil:
 		rec.refuseDrop(http.StatusInternalServerError, "upload_failed", uploadFailed)
 	default:
-		b, _ := json.Marshal(map[string]any{"file_id": file.ID, "name": file.Name, "size": file.Size})
 		rec.Header().Set("Content-Type", "application/json")
 		rec.WriteHeader(http.StatusCreated)
-		_, _ = rec.Write(b)
+		// Claude reads this as text and repeats the name, so an & must stay one.
+		out := json.NewEncoder(rec)
+		out.SetEscapeHTML(false)
+		_ = out.Encode(map[string]any{"file_id": file.ID, "name": file.Name, "size": file.Size})
 	}
 }

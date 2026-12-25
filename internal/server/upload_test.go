@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +65,7 @@ func TestUploadTakesAFileOnceAndLogsNothingOfIt(t *testing.T) {
 	r.Header.Set("X-Drop-Name", "other.exe")
 	r.Header.Set("X-Drop-From", "archive")
 	w := u.do(r)
-	if w.Code != http.StatusCreated || w.Body.String() != `{"file_id":"`+id+`","name":"plan.png","size":16}` {
+	if w.Code != http.StatusCreated || w.Body.String() != `{"file_id":"`+id+`","name":"plan.png","size":16}`+"\n" {
 		t.Fatalf("status %d, body %q", w.Code, w.Body)
 	}
 	if f, status := u.store.Lookup(id); status != waiting.Here || f.From != (waiting.Source{App: waiting.Claude}) {
@@ -269,17 +268,14 @@ func TestUploadKeepsNothingButTheFileItWasMadeFor(t *testing.T) {
 
 func TestUploadAnswersWithTheNameTheFileIsKeptUnder(t *testing.T) {
 	u := newUploadEnv(t)
-	code, id, _, err := u.store.CreateUpload(waiting.Upload{Name: "../my\nplan.png", Size: int64(len(picture)), SHA256: sha256.Sum256([]byte(picture))})
+	code, id, _, err := u.store.CreateUpload(waiting.Upload{Name: "../R&D <my>\nplan.png", Size: int64(len(picture)), SHA256: sha256.Sum256([]byte(picture))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := u.do(upload(code, picture))
-	var out struct{ Name string }
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if f, _ := u.store.Lookup(id); out.Name != "_my_plan.png" || out.Name != f.Name {
-		t.Errorf("answered %q, kept as %q", out.Name, f.Name)
+	// As Claude reads it, without decoding the JSON.
+	if f, _ := u.store.Lookup(id); f.Name != "_R&D <my>_plan.png" || !strings.Contains(w.Body.String(), `"name":"`+f.Name+`"`) {
+		t.Errorf("answered %s, kept as %q", w.Body, f.Name)
 	}
 }
 
