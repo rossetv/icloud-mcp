@@ -8,7 +8,7 @@ package files
 #include <stdlib.h>
 #include <string.h>
 
-// kind: 0 ok, 1 no permission, 2 other.
+// kind: 0 ok, 1 refused, 2 other.
 static int trashPath(const char *p, char **out, char **msg) {
 	@autoreleasepool {
 		@try {
@@ -39,26 +39,15 @@ import (
 
 const sfDataless = 0x40000000
 
-// Error is a failure that may be a missing macOS permission.
-type Error struct {
-	Msg        string
-	Permission bool
-}
+// ErrRefused means macOS would not trash the file for this app, and left it where it was.
+// iCloud's own service decides that, and refuses files the app can read and move, so it
+// does not mean that a permission is missing.
+var ErrRefused = errors.New("macOS refused to move it to the Trash")
 
-func (e *Error) Error() string {
-	if e.Permission {
-		return "missing permission: Full Disk Access"
-	}
-	return e.Msg
-}
+// Error is any other failure, in the words of macOS.
+type Error struct{ Msg string }
 
-// MissingPermission names the permission to grant, or "" when the failure is not about one.
-func (e *Error) MissingPermission() string {
-	if e.Permission {
-		return "Full Disk Access"
-	}
-	return ""
-}
+func (e *Error) Error() string { return e.Msg }
 
 // Trash moves path to the user's Trash and returns where it went.
 func Trash(path string) (string, error) {
@@ -79,7 +68,7 @@ func Trash(path string) (string, error) {
 	case 0:
 		return C.GoString(out), nil
 	case 1:
-		return "", &Error{Msg: C.GoString(msg), Permission: true}
+		return "", ErrRefused
 	}
 	return "", &Error{Msg: C.GoString(msg)}
 }

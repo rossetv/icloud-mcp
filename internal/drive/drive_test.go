@@ -3,10 +3,12 @@ package drive
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -438,19 +440,158 @@ func TestReplaceRefusesAndChangesNothingWhenTheOldFileCannotBeTrashed(t *testing
 	noTemp(t, e)
 }
 
-func TestTrashingWithoutPermissionNamesThePermission(t *testing.T) {
-	e := newEnv(t, false)
-	write(t, filepath.Join(e.base, "a.txt"), "old")
-	e.d.trash = func(string) (string, error) { return "", &files.Error{Msg: "no", Permission: true} }
-	_, replace := e.d.Write(ctx, "a.txt", []byte("new"), true)
-	_, trash := e.d.Delete(ctx, "a.txt")
-	for name, err := range map[string]error{"replace": replace, "trash": trash} {
-		var perm interface{ MissingPermission() string }
-		// ErrNoTrash has words of its own, which would hide the permission.
-		if !errors.As(err, &perm) || perm.MissingPermission() != "Full Disk Access" || errors.Is(err, ErrNoTrash) {
-			t.Errorf("%s: got %v", name, err)
+// refuseTrash makes macOS refuse every move to the Trash, and returns iCloud Drive's Trash folder.
+func refuseTrash(t *testing.T, e *env) string {
+	t.Helper()
+	e.d.trash = func(string) (string, error) { return "", files.ErrRefused }
+	trash := filepath.Join(e.home, "Library", "Mobile Documents", ".Trash")
+	if err := os.Mkdir(trash, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return trash
+}
+
+func holds(t *testing.T, p, want string) {
+	t.Helper()
+	if b, err := os.ReadFile(p); err != nil || string(b) != want {
+		t.Errorf("%s holds %q (%v), want %q", filepath.Base(p), b, err, want)
+	}
+}
+
+func TestWhatMacOSRefusesToTrashStillGoesToICloudDrivesTrash(t *testing.T) {
+	e := newEnv(t, true)
+	trash := refuseTrash(t, e)
+	write(t, filepath.Join(e.base, "in", "a.txt"), "file")
+	write(t, filepath.Join(e.base, "dir", "b.txt"), "in a folder")
+	write(t, filepath.Join(e.home, "Documents", "c.txt"), "document")
+	for p, kept := range map[string]string{"in/a.txt": "a.txt", "dir": "dir", "Documents/c.txt": "c.txt"} {
+		got, err := e.d.Delete(ctx, p)
+		if err != nil || got.TrashedTo != filepath.Join(trash, kept) {
+			t.Errorf("%s: %+v, %v", p, got, err)
+		}
+		if _, err := e.d.Delete(ctx, p); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s is still in iCloud Drive: %v", p, err)
 		}
 	}
+	holds(t, filepath.Join(trash, "a.txt"), "file")
+	holds(t, filepath.Join(trash, "dir", "b.txt"), "in a folder")
+	holds(t, filepath.Join(trash, "c.txt"), "document")
+}
+
+func TestReplacingAFileMacOSRefusesToTrashKeepsEveryOldVersion(t *testing.T) {
+	e := newEnv(t, false)
+	trash := refuseTrash(t, e)
+	write(t, filepath.Join(e.base, "a.txt"), "first")
+	write(t, filepath.Join(e.base, ".conf"), "one")
+	for _, v := range []string{"second", "third"} {
+		if _, err := e.d.Write(ctx, "a.txt", []byte(v), true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.d.Write(ctx, ".conf", []byte("two"), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds(t, filepath.Join(e.base, "a.txt"), "third")
+	holds(t, filepath.Join(trash, "a.txt"), "first")
+	holds(t, filepath.Join(trash, "a 2.txt"), "second")
+	holds(t, filepath.Join(trash, ".conf"), "one")
+	holds(t, filepath.Join(trash, ".conf 2"), "two")
+}
+
+func TestAFileNothingCanTrashStaysAndNoPermissionIsBlamed(t *testing.T) {
+	e := newEnv(t, false)
+	trash := refuseTrash(t, e)
+	if err := os.Chmod(trash, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(e.base, "a.txt")
+	write(t, p, "old")
+	_, replace := e.d.Write(ctx, "a.txt", []byte("new"), true)
+	_, del := e.d.Delete(ctx, "a.txt")
+	if !errors.Is(replace, ErrNoTrash) || !errors.Is(del, ErrTrashRefused) {
+		t.Errorf("replace %v, delete %v", replace, del)
+	}
+	for _, err := range []error{replace, del} {
+		var perm interface{ MissingPermission() string }
+		if errors.As(err, &perm) {
+			t.Errorf("%v sends the owner to grant %s", err, perm.MissingPermission())
+		}
+	}
+	holds(t, p, "old")
+	noTemp(t, e)
+}
+
+// trashRule is what the app's entitlements add to its sandbox about the Trash.
+func trashRule(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", "../../packaging/icloud-mcp.entitlements").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ents struct {
+		Rules []string `json:"com.apple.security.temporary-exception.sbpl"`
+	}
+	if err := json.Unmarshal(out, &ents); err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, r := range ents.Rules {
+		if strings.Contains(r, ".Trash") {
+			rules = append(rules, r)
+		}
+	}
+	return strings.Join(rules, "\n")
+}
+
+// The move is tried under a sandbox that allows iCloud Drive and, of the Trash, what the app's entitlements add.
+func TestTheAppsSandboxLetsAFileIntoTheTrashAndNothingElse(t *testing.T) {
+	if home := os.Getenv("TRASH_IN_SANDBOX"); home != "" {
+		d, err := New(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.trash = func(string) (string, error) { return "", files.ErrRefused }
+		if _, err := d.Delete(ctx, "a.txt"); err != nil {
+			t.Errorf("trash: %v", err)
+		}
+		if _, err := d.Delete(ctx, "dir"); err != nil {
+			t.Errorf("trash a folder: %v", err)
+		}
+		old := filepath.Join(home, "Library", "Mobile Documents", ".Trash", "old.txt")
+		if _, err := os.ReadFile(old); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("could read what was in the Trash: %v", err)
+		}
+		if err := os.WriteFile(old, []byte("x"), 0o600); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("could change what was in the Trash: %v", err)
+		}
+		if err := os.Remove(old); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("could delete what was in the Trash: %v", err)
+		}
+		return
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(home, "Library", "Mobile Documents")
+	write(t, filepath.Join(docs, ".Trash", "old.txt"), "old")
+	write(t, filepath.Join(docs, "com~apple~CloudDocs", "a.txt"), "a")
+	write(t, filepath.Join(docs, "com~apple~CloudDocs", "dir", "b.txt"), "b")
+	profile := fmt.Sprintf(`(version 1)
+(allow default)
+(define (home-subpath p) (subpath (string-append %q p)))
+(deny file-read* file-write* (home-subpath "/Library"))
+(allow file-read-metadata (home-subpath "/Library"))
+(allow file-read* file-write* (home-subpath "/Library/Mobile Documents/com~apple~CloudDocs"))
+%s`, home, trashRule(t))
+	cmd := exec.Command("/usr/bin/sandbox-exec", "-p", profile, os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "TRASH_IN_SANDBOX="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	holds(t, filepath.Join(docs, ".Trash", "a.txt"), "a")
+	holds(t, filepath.Join(docs, ".Trash", "dir", "b.txt"), "b")
+	holds(t, filepath.Join(docs, ".Trash", "old.txt"), "old")
 }
 
 func TestReplaceNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {

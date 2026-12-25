@@ -42,6 +42,8 @@ const (
 	// attrCmnAddedTime is ATTR_CMN_ADDEDTIME, when a file was added to its folder.
 	attrCmnAddedTime = 0x10000000
 	staleTemp        = 10 * time.Minute
+	// maxSameName is how many files of one name the Trash takes.
+	maxSameName = 10000
 )
 
 // The conditions the tools report to Claude in plain words.
@@ -67,6 +69,8 @@ var (
 	ErrBadCursor  = errors.New("bad cursor")
 	// ErrNoTrash means the old file could not be moved to the Trash, so a replacement changed nothing.
 	ErrNoTrash = errors.New("the old file could not be moved to the Trash, so nothing was changed")
+	// ErrTrashRefused means macOS kept a file or folder out of the Trash both ways, so it is where it was.
+	ErrTrashRefused = errors.New("macOS refused to move it to the Trash, so nothing was changed")
 	// ErrTaken means the old file is in the Trash but something else took its place, so the new content was not saved.
 	ErrTaken = errors.New("the old file is in the Trash, but something else appeared at that path and the new content was not saved")
 	// ErrNotPlaced means the old file is in the Trash and the new content could not be put in its place.
@@ -860,7 +864,40 @@ func (d *Drive) trashFenced(t target, want fs.FileInfo) (string, error) {
 		return "", ErrChanged
 	}
 	// Trashing by path after the check leaves a small race that NSFileManager cannot close.
-	return d.trash(got)
+	dest, err := d.trash(got)
+	if errors.Is(err, files.ErrRefused) {
+		if dest, err = d.moveToTrash(t); err == nil {
+			slog.Warn("drive: macOS refused to move it to the Trash, so it was moved there directly")
+		}
+	}
+	return dest, err
+}
+
+// moveToTrash renames t into iCloud Drive's Trash, beside what is there. iCloud notices, and
+// records where the file was, so it can be put back.
+func (d *Drive) moveToTrash(t target) (string, error) {
+	dir, err := openFolder(t.root, path.Dir(t.rel))
+	if err != nil {
+		return "", mapErr(err)
+	}
+	defer func() { _ = dir.Close() }()
+	name := path.Base(t.rel)
+	stem, ext := strings.TrimSuffix(name, path.Ext(name)), path.Ext(name)
+	if stem == "" {
+		stem, ext = name, ""
+	}
+	for i := 2; ; i++ {
+		// The sandbox lets the app put files in this folder but not open it, so it is named by its path.
+		dest := filepath.Join(filepath.Dir(d.base), ".Trash", name)
+		err := unix.RenameatxNp(int(dir.Fd()), path.Base(t.rel), unix.AT_FDCWD, dest, unix.RENAME_EXCL)
+		if err == nil {
+			return dest, nil
+		}
+		if !errors.Is(err, fs.ErrExist) || i > maxSameName {
+			return "", fmt.Errorf("%w: %w", ErrTrashRefused, err)
+		}
+		name = fmt.Sprintf("%s %d%s", stem, i, ext)
+	}
 }
 
 // sameFile reports whether a and b are the same device and inode.
