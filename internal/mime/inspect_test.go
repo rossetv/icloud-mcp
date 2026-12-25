@@ -320,6 +320,19 @@ func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 	}
 }
 
+func TestInspectComparesRepeatedHeadersInLinearTime(t *testing.T) {
+	long := "Content-Type: text/html"
+	for i := range 4000 {
+		long += fmt.Sprintf("; p%d=a", i)
+	}
+	raw := long + "\r\n" + strings.Repeat("Content-Type: text/html\r\n", 6000) + "\r\nhello"
+	start := time.Now()
+	Inspect([]byte(raw))
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
 func urls(in Inspection) string {
 	var out []string
 	for _, l := range in.Links {

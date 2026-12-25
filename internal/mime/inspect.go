@@ -263,8 +263,12 @@ func (w *walker) settleHTML(h textproto.MIMEHeader) {
 
 // differ says that not every value reads as the first does.
 func differ(values []string, read func(string) string) bool {
-	for _, v := range values {
-		if read(v) != read(values[0]) {
+	if len(values) < 2 {
+		return false
+	}
+	first := read(values[0])
+	for _, v := range values[1:] {
+		if read(v) != first {
 			return true
 		}
 	}
