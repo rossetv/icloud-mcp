@@ -372,10 +372,13 @@ func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 
 func TestInspectComparesRepeatedHeadersInLinearTime(t *testing.T) {
 	long := "Content-Type: text/html"
-	for i := range 4000 {
+	for i := range 11_500 {
 		long += fmt.Sprintf("; p%d=a", i)
 	}
-	raw := long + "\r\n" + strings.Repeat("Content-Type: text/html\r\n", 6000) + "\r\nhello"
+	raw := long + "\r\n" + strings.Repeat("Content-Type: text/html\r\n", 5000) + "\r\nhello"
+	if len(raw) > DefaultLimits().MaxHeaderBytes {
+		t.Fatalf("%d bytes of headers are over the limit and would be cut", len(raw))
+	}
 	start := time.Now()
 	Inspect([]byte(raw))
 	if d := time.Since(start); d > time.Second {
