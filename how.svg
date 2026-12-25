@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="708" viewBox="0 0 830 708" role="img" aria-label="One file, scan.pdf, was handed over by another app and waits in iCloud MCP for some minutes under its file_id. Already there: it can go out in a new email or by iMessage, each only after iCloud MCP asks and gets a yes, or onto a calendar event. New: it can be saved to iCloud Drive with drive_create_file or drive_replace_file, or attached to an email reply with mail_draft_reply or mail_send_reply. A reply that names the file invoice.pdf is refused and the file stays waiting; the next call names scan.pdf and it is attached. A file_id works once."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.off{opacity:0}.play{animation:9s linear infinite}
+@keyframes k0{0%,14.44%{opacity:0}16.67%,20%{opacity:1}22.22%,100%{opacity:0}}@keyframes k1{0%,18.89%{opacity:0;stroke-dashoffset:90}19.11%{opacity:1;stroke-dashoffset:90}25.56%,28.89%{opacity:1;stroke-dashoffset:0}32.22%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,18.89%{transform:translate(270px,428px);opacity:0}19.22%{transform:translate(270px,428px);opacity:1}25.56%{transform:translate(360px,428px);opacity:1}27.78%,100%{transform:translate(360px,428px);opacity:0}}@keyframes k3{0%,25.56%{opacity:0}27.78%,40%{opacity:1}42.22%,100%{opacity:0}}@keyframes k4{0%,43.33%{opacity:0}45.56%,68.89%{opacity:1}71.11%,100%{opacity:0}}@keyframes k5{0%,67.78%{opacity:0;stroke-dashoffset:90}68%{opacity:1;stroke-dashoffset:90}74.44%,77.78%{opacity:1;stroke-dashoffset:0}81.11%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k6{0%,67.78%{transform:translate(270px,579px);opacity:0}68.11%{transform:translate(270px,579px);opacity:1}74.44%{transform:translate(360px,579px);opacity:1}76.67%,100%{transform:translate(360px,579px);opacity:0}}@keyframes k7{0%,74.44%{opacity:0}76.67%,88.89%{opacity:1}91.11%,100%{opacity:0}}@keyframes k8{0%,11.67%{opacity:1}13.89%,92.22%{opacity:0}94.44%,100%{opacity:1}}@keyframes k9{0%,13.89%{opacity:0}16.11%,16.67%{opacity:1}18.89%,100%{opacity:0}}@keyframes k10{0%,25.56%{opacity:0}27.78%,41.11%{opacity:1}43.33%,100%{opacity:0}}@keyframes k11{0%,43.33%{opacity:0}45.56%,47.78%{opacity:1}50%,100%{opacity:0}}@keyframes k12{0%,50%{opacity:0}52.22%,65.56%{opacity:1}67.78%,100%{opacity:0}}@keyframes k13{0%,74.44%{opacity:0}76.67%,90%{opacity:1}92.22%,100%{opacity:0}}@keyframes k14{0%,43.33%{opacity:0}45.56%,64.44%{opacity:1}66.67%,100%{opacity:0}}@keyframes k15{0%,50%{opacity:0}52.22%,64.44%{opacity:1}66.67%,100%{opacity:0}}@keyframes k16{0%,66.67%{opacity:0}68.89%,90%{opacity:1}92.22%,100%{opacity:0}}@keyframes k17{0%,18.33%{transform:translate(97px,480px);opacity:0}18.89%{transform:translate(97px,480px);opacity:1}21.11%{transform:translate(150px,416px);opacity:1}25.56%{transform:translate(263px,416px);opacity:1}27.22%,100%{transform:translate(263px,416px);opacity:0}}@keyframes k18{0%,67.22%{transform:translate(97px,480px);opacity:0}67.78%{transform:translate(97px,480px);opacity:1}70%{transform:translate(150px,567px);opacity:1}74.44%{transform:translate(263px,567px);opacity:1}76.11%,100%{transform:translate(263px,567px);opacity:0}}@keyframes k19{0%,11.67%{opacity:1}13.89%,91.11%{opacity:0}93.89%,100%{opacity:1}}@keyframes k20{0%,14.44%{opacity:0}16.67%,40%{opacity:1}42.22%,100%{opacity:0}}@keyframes k21{0%,43.33%{opacity:0}45.56%,88.89%{opacity:1}91.11%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="707" rx="14" class="page"/>
+<rect x="24" y="93.5" width="246" height="562" rx="10" class="shade"/>
+<rect x="24" y="92" width="246" height="562" rx="10" class="card"/>
+<rect x="36" y="115" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 120.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="78" y="116" textLength="77.6" class="f-bold c-ink">iCloud MCP:</text>
+<text x="78" y="133" textLength="96.2" class="f-bold c-ink">a file that waits</text>
+<text x="78" y="151" textLength="164.1" class="f-small c-quiet">Handed over by another app.</text>
+<text x="78" y="167.5" textLength="144.4" class="f-small c-quiet">Kept some minutes under</text>
+<text x="78" y="184" textLength="54.7" class="f-small c-quiet">its file_id.</text>
+<rect x="360" y="93.5" width="446" height="76" rx="10" class="shade"/>
+<rect x="360" y="92" width="446" height="76" rx="10" class="card"/>
+<rect x="372" y="115" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(377.4 120.4) scale(0.8)" class="icon s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="414" y="116" textLength="65.2" class="f-bold c-ink">New email</text>
+<text x="414" y="133" textLength="158.9" class="f-file c-quiet">mail_send_handed_files</text>
+<text x="414" y="151" textLength="313.4" class="f-small c-quiet">iCloud MCP asks you itself, and sends only on your yes.</text>
+<rect x="360" y="185.5" width="446" height="76" rx="10" class="shade"/>
+<rect x="360" y="184" width="446" height="76" rx="10" class="card"/>
+<rect x="372" y="207" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(377.4 212.4) scale(0.8)" class="icon s-white"><path d="M4 5.4h16v10.8h-8.6L7 20v-3.8H4zM8 9.2h8M8 12.4h5"/></g>
+<text x="414" y="208" textLength="59.9" class="f-bold c-ink">iMessage</text>
+<text x="414" y="225" textLength="180.6" class="f-file c-quiet">messages_send_handed_file</text>
+<text x="414" y="243" textLength="313.4" class="f-small c-quiet">iCloud MCP asks you itself, and sends only on your yes.</text>
+<rect x="360" y="277.5" width="446" height="76" rx="10" class="shade"/>
+<rect x="360" y="276" width="446" height="76" rx="10" class="card"/>
+<rect x="372" y="299" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(377.4 304.4) scale(0.8)" class="icon s-white"><rect x="3.8" y="5" width="16.4" height="15.2" rx="2.2"/><path d="M3.8 10h16.4M8.2 2.8v4M15.8 2.8v4"/></g>
+<text x="414" y="300" textLength="95.4" class="f-bold c-ink">Calendar event</text>
+<text x="414" y="317" textLength="173.4" class="f-file c-quiet">calendar_add_attachments</text>
+<text x="414" y="335" textLength="339.4" class="f-small c-quiet">An event with guests is refused until Claude says how many.</text>
+<rect x="360" y="373.5" width="446" height="112" rx="10" class="shade"/>
+<rect x="360" y="372" width="446" height="112" rx="10" class="tint-blue marked"/>
+<rect x="372" y="395" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(377.4 400.4) scale(0.8)" class="icon s-white"><path d="M3.4 6h6l2 2.4h9.2v10.8H3.4z"/></g>
+<text x="414" y="396" textLength="76.9" class="f-bold c-ink">iCloud Drive</text>
+<text x="414" y="413" textLength="267.3" class="f-file c-blue">drive_create_file, drive_replace_file</text>
+<text x="414" y="431" textLength="202.1" class="f-small c-quiet">Saved under the path the call gives.</text>
+<rect x="360" y="505.5" width="446" height="150" rx="10" class="shade"/>
+<rect x="360" y="504" width="446" height="150" rx="10" class="tint-blue marked"/>
+<rect x="372" y="527" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(377.4 532.4) scale(0.8)" class="icon s-white"><path d="M9.600 5.400L4 11l5.600 5.600M4.400 11h9.200a6 6 0 0 1 6 6v2"/></g>
+<text x="414" y="528" textLength="69.5" class="f-bold c-ink">Email reply</text>
+<text x="414" y="545" textLength="238.4" class="f-file c-blue">mail_draft_reply, mail_send_reply</text>
+<text x="414" y="563" textLength="319.4" class="f-small c-quiet">The call must name the file as it really is, so the approval</text>
+<text x="414" y="579.5" textLength="163.6" class="f-small c-quiet">you see shows its true name.</text>
+<path d="M270 130L360 130" class="line"/>
+<path d="M355.2 126.4L360 130L355.2 133.6" class="line"/>
+<path d="M270 222L360 222" class="line"/>
+<path d="M355.2 218.4L360 222L355.2 225.6" class="line"/>
+<path d="M270 314L360 314" class="line"/>
+<path d="M355.2 310.4L360 314L355.2 317.6" class="line"/>
+<path d="M270 428H359M353.5 423.5L359.5 428L353.5 432.5" class="hot l-blue"/>
+<path d="M270 579H359M353.5 574.5L359.5 579L353.5 583.5" class="hot l-blue"/>
+<rect x="48" y="428" width="198" height="151" rx="8" class="tint-grey dash"/>
+<g class="play" style="animation-name:k8">
+<rect x="97" y="480" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(104 484.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="123" y="496.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+<text x="147" y="527" text-anchor="middle" textLength="122.3" class="f-small c-quiet">waits for one of these</text>
+</g>
+<g class="play off" style="animation-name:k9">
+<rect x="97" y="480" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(104 484.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="123" y="496.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+<text x="147" y="527" text-anchor="middle" textLength="40.3" class="f-small c-quiet">waiting</text>
+</g>
+<g class="play off" style="animation-name:k10">
+<text x="147" y="508" text-anchor="middle" textLength="46.9" class="f-label c-ink">used up</text>
+</g>
+<g class="play off" style="animation-name:k11">
+<rect x="97" y="480" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(104 484.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="123" y="496.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+<text x="147" y="527" text-anchor="middle" textLength="40.3" class="f-small c-quiet">waiting</text>
+</g>
+<g class="play off" style="animation-name:k12">
+<rect x="97" y="480" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(104 484.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="123" y="496.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+<text x="147" y="527" text-anchor="middle" textLength="63.3" class="f-small c-quiet">still waiting</text>
+</g>
+<g class="play off" style="animation-name:k13">
+<text x="147" y="508" text-anchor="middle" textLength="46.9" class="f-label c-ink">used up</text>
+</g>
+<g class="play" style="animation-name:k8">
+<rect x="414" y="445" width="181.6" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(421 449.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="440" y="461.2" textLength="130" class="f-file c-grey">Documents/scan.pdf</text>
+<rect x="605.6" y="447" width="20" height="20" rx="5.6" class="solid-blue"/>
+<g transform="translate(609.2 450.6) scale(0.533)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="632.6" y="461" textLength="33.2" class="f-small c-ink">saved</text>
+</g>
+<g class="play off" style="animation-name:k10">
+<rect x="414" y="445" width="181.6" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(421 449.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="440" y="461.2" textLength="130" class="f-file c-grey">Documents/scan.pdf</text>
+<rect x="605.6" y="447" width="20" height="20" rx="5.6" class="solid-blue"/>
+<g transform="translate(609.2 450.6) scale(0.533)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="632.6" y="461" textLength="33.2" class="f-small c-ink">saved</text>
+</g>
+<g class="play" style="animation-name:k8">
+<text x="414" y="608" textLength="84.9" class="f-small c-ink">The call names</text>
+<rect x="532" y="592" width="128" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(539 596.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="558" y="608.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+<rect x="414" y="623" width="20" height="20" rx="5.6" class="solid-blue"/>
+<g transform="translate(417.6 626.6) scale(0.533)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="441" y="637" textLength="117.8" class="f-small c-ink">attached to the reply</text>
+</g>
+<g class="play off" style="animation-name:k14">
+<text x="414" y="608" textLength="84.9" class="f-small c-ink">The call names</text>
+<rect x="532" y="592" width="128" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(539 596.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="558" y="608.2" textLength="79.5" class="f-file c-grey">invoice.pdf</text>
+</g>
+<g class="play off" style="animation-name:k15">
+<rect x="414" y="623" width="20" height="20" rx="5.6" class="solid-grey"/>
+<g transform="translate(417.6 626.6) scale(0.533)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="441" y="637" textLength="211.4" class="f-small c-ink">refused: that file is named &quot;scan.pdf&quot;</text>
+</g>
+<g class="play off" style="animation-name:k16">
+<text x="414" y="608" textLength="112.5" class="f-small c-ink">The next call names</text>
+<rect x="532" y="592" width="128" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(539 596.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="558" y="608.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+</g>
+<g class="play off" style="animation-name:k13">
+<rect x="414" y="623" width="20" height="20" rx="5.6" class="solid-blue"/>
+<g transform="translate(417.6 626.6) scale(0.533)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="441" y="637" textLength="117.8" class="f-small c-ink">attached to the reply</text>
+</g>
+<text x="24" y="685" textLength="684.7" class="f-text c-quiet">A file_id works once. If the call is refused or fails, the file waits on, unless a message may already have been sent.</text>
+<text x="24" y="40" textLength="273.6" class="f-title c-ink">Where a waiting file can go</text>
+<g class="play" style="animation-name:k19">
+<text x="24" y="63" textLength="288.7" class="f-sub c-quiet">Three ways on until now, and two new ones.</text>
+</g>
+<g class="play off" style="animation-name:k0">
+<rect x="23" y="91" width="248" height="564" rx="11" class="ring l-grey"/>
+</g>
+<path d="M270 428L360 428" stroke-dasharray="90" class="play off hot l-blue" style="animation-name:k1"/>
+<g class="play off" style="animation-name:k2"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k3">
+<rect x="359" y="371" width="448" height="114" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k4">
+<rect x="359" y="503" width="448" height="152" rx="11" class="ring l-blue"/>
+</g>
+<path d="M270 579L360 579" stroke-dasharray="90" class="play off hot l-blue" style="animation-name:k5"/>
+<g class="play off" style="animation-name:k6"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k7">
+<rect x="359" y="503" width="448" height="152" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k17">
+<rect x="0" y="0" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(7 4.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="26" y="16.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+</g>
+<g class="play off" style="animation-name:k18">
+<rect x="0" y="0" width="100.7" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(7 4.5) scale(0.625)" class="icon s-grey"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="26" y="16.2" textLength="57.8" class="f-file c-grey">scan.pdf</text>
+</g>
+<g class="play off" style="animation-name:k20">
+<text x="24" y="63" textLength="289.6" class="f-sub c-grey">Saved to iCloud Drive: the file_id is used up.</text>
+</g>
+<g class="play off" style="animation-name:k21">
+<text x="24" y="63" textLength="359.5" class="f-sub c-grey">A reply names the file wrongly: refused, then put right.</text>
+</g>
+<rect x="744.9" y="361" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="754.9" y="376.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="744.9" y="493" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="754.9" y="508.2" textLength="24.2" class="f-label c-blue">new</text>
+</svg>
