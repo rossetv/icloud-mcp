@@ -418,12 +418,25 @@ func undecodable(label string) bool {
 	return name == "replacement" || strings.Contains(strings.ReplaceAll(strings.ToLower(label), "-", ""), "utf7")
 }
 
+// leavesForeign is the elements an HTML parser puts outside an open svg or math.
+var leavesForeign = func() map[string]bool {
+	m := map[string]bool{}
+	for _, name := range strings.Fields("b big blockquote body br center code dd div dl dt em embed " + //nolint:misspell // an HTML element
+		"h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strong " +
+		"strike sub sup table tt u ul var") {
+		m[name] = true
+	}
+	return m
+}()
+
 // scan reads the tokens of one HTML document. It builds no tree, so it stays
 // linear however the elements are nested.
 func (s *scanner) scan(doc string) {
 	z := html.NewTokenizer(strings.NewReader(doc))
 	inStyle := false
+	foreign := 0 // svg and math elements open, inside which no element's text is raw
 	for {
+		z.AllowCDATA(foreign > 0)
 		tt := z.Next()
 		style := inStyle
 		inStyle = false
@@ -444,13 +457,25 @@ func (s *scanner) scan(doc string) {
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tok := z.Token()
-			if tok.Data == "noscript" {
-				z.NextIsNotRawText() // mail programs run no scripts and show what is in it
+			switch {
+			case tok.Data == "svg" || tok.Data == "math":
+				if tt == html.StartTagToken {
+					foreign++
+				}
+			case leavesForeign[tok.Data]:
+				foreign = 0
+			}
+			// Mail programs run no scripts and show what is in noscript.
+			if tok.Data == "noscript" || foreign > 0 {
+				z.NextIsNotRawText()
 			}
 			inStyle = tok.Data == "style"
 			s.start(tok)
 		case html.EndTagToken:
 			name, _ := z.TagName()
+			if (string(name) == "svg" || string(name) == "math") && foreign > 0 {
+				foreign--
+			}
 			s.end(string(name))
 		}
 	}

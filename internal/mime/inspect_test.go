@@ -385,3 +385,21 @@ func TestInspectSaysWhenHeadersDisagreeAboutTheBody(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	const image = "https://img.example.com/a.png"
+	for name, html := range map[string]string{
+		"svg":                             `<svg><style><p>` + link + `<img src="` + image + `">`,
+		"math":                            `<math><style><p>` + link + `<img src="` + image + `">`,
+		"CDATA in an svg style":           link + `<svg><style><![CDATA[.a{background:url(` + image + `)}]]></style></svg>`,
+		"a style once the svg is left":    `<svg><p>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
+		"a style after a closed svg":      `<svg><g></g></svg>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
+		"a style after a self-closed svg": `<svg/>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
+	} {
+		got := Inspect(htmlMail(html))
+		if urls(got) != "https://example.com/one" || !slices.Equal(got.Images, []string{image}) {
+			t.Errorf("%s: links %q, images %q", name, urls(got), got.Images)
+		}
+	}
+}
