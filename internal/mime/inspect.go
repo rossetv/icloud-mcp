@@ -335,6 +335,7 @@ type scanner struct {
 	seen    map[string]bool
 	a       *openLink
 	button  *openLink
+	sizes   []openSize // the open elements of the document, for the font size each inherits
 }
 
 // openLink is a link whose text is still being read.
@@ -439,6 +440,7 @@ func (s *scanner) scan(doc string) {
 	z := html.NewTokenizer(strings.NewReader(doc))
 	inStyle := false
 	foreign := 0 // svg and math elements open, inside which no element's text is raw
+	s.sizes = s.sizes[:0]
 	for {
 		z.AllowCDATA(foreign > 0 && inStyle)
 		tt := z.Next()
@@ -455,7 +457,7 @@ func (s *scanner) scan(doc string) {
 				s.css(importOrFont.ReplaceAllString(text, ""))
 			}
 			for _, l := range []*openLink{s.a, s.button} {
-				if l != nil && l.skipDepth == 0 && !l.words.full() {
+				if l != nil && l.skipDepth == 0 && !s.zeroed() && !l.words.full() {
 					l.words.text(text)
 				}
 			}
@@ -474,13 +476,42 @@ func (s *scanner) scan(doc string) {
 				z.NextIsNotRawText()
 			}
 			inStyle = tok.Data == "style"
+			if tt == html.StartTagToken && !voidTags[tok.Data] {
+				s.pushSize(tok)
+			}
 			s.start(tok)
 		case html.EndTagToken:
 			name, _ := z.TagName()
 			if (string(name) == "svg" || string(name) == "math") && foreign > 0 {
 				foreign--
 			}
+			s.popSize(string(name))
 			s.end(string(name))
+		}
+	}
+}
+
+// zeroed, pushSize and popSize follow the font size as htmlToText does.
+func (s *scanner) zeroed() bool { return len(s.sizes) > 0 && s.sizes[len(s.sizes)-1].zero }
+
+func (s *scanner) pushSize(tok html.Token) {
+	if n := len(s.sizes); n > 0 && s.sizes[n-1].name == tok.Data && closesSibling[tok.Data] {
+		s.sizes = s.sizes[:n-1]
+	}
+	if len(s.sizes) < maxOpenSizes {
+		set, zero := zeroFont(tok.Attr)
+		if !set {
+			zero = s.zeroed()
+		}
+		s.sizes = append(s.sizes, openSize{tok.Data, zero})
+	}
+}
+
+func (s *scanner) popSize(name string) {
+	for i := len(s.sizes) - 1; i >= 0; i-- {
+		if s.sizes[i].name == name {
+			s.sizes = s.sizes[:i]
+			return
 		}
 	}
 }

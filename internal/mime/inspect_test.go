@@ -91,6 +91,25 @@ func TestInspectNamesLinksThatAreNotPlainAnchors(t *testing.T) {
 	}
 }
 
+func TestInspectLeavesZeroSizeWordsOutOfALinksText(t *testing.T) {
+	const url = "https://example.com/one"
+	for name, c := range map[string]struct{ html, text string }{
+		"filler inside a word": {
+			`<a href="` + url + `">CL<span style="font-size:0">xx</span>AIM <b>NOW</b></a>`, "CLAIM NOW"},
+		"a zeroed wrapper whose child sets a size": {
+			`<div style="font-size:0"><a href="` + url + `">no<span style="font-size:14px">Open <i>here</i></span>no</a></div>`, "Open here"},
+		"a link with no other text": {
+			`<a href="` + url + `" style="font-size: 0px">unseen</a>`, ""},
+		"past a zeroed element": {
+			`<p style="font-size:0">gap<p><a href="` + url + `"><span style="font-size:0">x</span>Pay</a>`, "Pay"},
+	} {
+		got := Inspect(htmlMail(c.html))
+		if want := []Link{{Text: c.text, URL: url}}; !slices.Equal(got.Links, want) {
+			t.Errorf("%s: links = %+v", name, got.Links)
+		}
+	}
+}
+
 func TestInspectListsRemoteImagesHiddenOnesIncluded(t *testing.T) {
 	got := Inspect(htmlMail(`<style>@import url("https://fonts.example.com/a;b.css");
 @font-face { src: url(https://fonts.example.com/f.woff) }
