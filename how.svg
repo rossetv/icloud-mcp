@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="850" viewBox="0 0 830 850" role="img" aria-label="How a file attached to a calendar event reaches iCloud while the Mac is locked. Claude gives ticket.pdf to iCloud MCP, which saves it on the event. New: iCloud MCP at once replaces the copy macOS keeps with one that can be read while locked, so Calendar’s sync can send it to iCloud. Also new: it waits up to 30 seconds and tells Claude whether iCloud has the file."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.off{opacity:0}.play{animation:9.6s linear infinite}
+@keyframes k0{0%,13.54%{opacity:0;stroke-dashoffset:275.2}13.75%{opacity:1;stroke-dashoffset:275.2}16.67%,19.79%{opacity:1;stroke-dashoffset:0}22.92%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k1{0%,13.54%{transform:translate(342px,119px);opacity:0}13.85%{transform:translate(342px,119px);opacity:1}15.69%{transform:translate(521px,119px);opacity:1}15.76%{transform:translate(527.8px,121.3px);opacity:1}15.83%{transform:translate(530px,128px);opacity:1}16.67%{transform:translate(530px,210px);opacity:1}18.75%,100%{transform:translate(530px,210px);opacity:0}}@keyframes k2{0%,16.67%{opacity:0;stroke-dashoffset:44}16.88%{opacity:1;stroke-dashoffset:44}18.75%,21.88%{opacity:1;stroke-dashoffset:0}25%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k3{0%,16.67%{transform:translate(530px,276px);opacity:0}16.98%{transform:translate(530px,276px);opacity:1}18.75%{transform:translate(530px,320px);opacity:1}20.83%,100%{transform:translate(530px,320px);opacity:0}}@keyframes k4{0%,18.75%{opacity:0}20.83%,22.4%{opacity:1}24.48%,100%{opacity:0}}@keyframes k5{0%,21.35%{opacity:0;stroke-dashoffset:140}21.56%{opacity:1;stroke-dashoffset:140}24.48%,27.6%{opacity:1;stroke-dashoffset:0}30.73%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k6{0%,21.35%{transform:translate(342px,374px);opacity:0}21.67%{transform:translate(342px,374px);opacity:1}24.48%{transform:translate(482px,374px);opacity:1}26.56%,100%{transform:translate(482px,374px);opacity:0}}@keyframes k7{0%,24.48%{opacity:0;stroke-dashoffset:44}24.69%{opacity:1;stroke-dashoffset:44}26.56%,29.69%{opacity:1;stroke-dashoffset:0}32.81%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,24.48%{transform:translate(530px,428px);opacity:0}24.79%{transform:translate(530px,428px);opacity:1}26.56%{transform:translate(530px,472px);opacity:1}28.65%,100%{transform:translate(530px,472px);opacity:0}}@keyframes k9{0%,26.56%{opacity:0;stroke-dashoffset:62}26.77%{opacity:1;stroke-dashoffset:62}28.65%,31.77%{opacity:1;stroke-dashoffset:0}34.9%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k10{0%,26.56%{transform:translate(530px,580px);opacity:0}26.88%{transform:translate(530px,580px);opacity:1}28.65%{transform:translate(530px,642px);opacity:1}30.73%,100%{transform:translate(530px,642px);opacity:0}}@keyframes k11{0%,28.65%{opacity:0;stroke-dashoffset:382.2}28.85%{opacity:1;stroke-dashoffset:382.2}32.29%,35.42%{opacity:1;stroke-dashoffset:0}38.54%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k12{0%,28.65%{transform:translate(482px,675px);opacity:0}28.96%{transform:translate(482px,675px);opacity:1}31.42%{transform:translate(200px,675px);opacity:1}31.48%{transform:translate(193.3px,672.8px);opacity:1}31.54%{transform:translate(191px,666px);opacity:1}32.29%{transform:translate(191px,580px);opacity:1}34.38%,100%{transform:translate(191px,580px);opacity:0}}@keyframes k13{0%,32.29%{opacity:0}34.38%,36.46%{opacity:1}38.54%,100%{opacity:0}}@keyframes k14{0%,35.42%{opacity:0;stroke-dashoffset:320}35.63%{opacity:1;stroke-dashoffset:320}39.06%,42.19%{opacity:1;stroke-dashoffset:0}45.31%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,35.42%{transform:translate(56px,472px);opacity:0}35.73%{transform:translate(56px,472px);opacity:1}39.06%{transform:translate(56px,152px);opacity:1}41.15%,100%{transform:translate(56px,152px);opacity:0}}@keyframes k16{0%,31.77%{opacity:0}33.85%,40.1%{opacity:1}42.19%,100%{opacity:0}}@keyframes k17{0%,43.23%{opacity:0;stroke-dashoffset:275.2}43.44%{opacity:1;stroke-dashoffset:275.2}46.35%,49.48%{opacity:1;stroke-dashoffset:0}52.6%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,43.23%{transform:translate(342px,119px);opacity:0}43.54%{transform:translate(342px,119px);opacity:1}45.38%{transform:translate(521px,119px);opacity:1}45.45%{transform:translate(527.8px,121.3px);opacity:1}45.52%{transform:translate(530px,128px);opacity:1}46.35%{transform:translate(530px,210px);opacity:1}48.44%,100%{transform:translate(530px,210px);opacity:0}}@keyframes k19{0%,46.35%{opacity:0;stroke-dashoffset:44}46.56%{opacity:1;stroke-dashoffset:44}48.44%,51.56%{opacity:1;stroke-dashoffset:0}54.69%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k20{0%,46.35%{transform:translate(530px,276px);opacity:0}46.67%{transform:translate(530px,276px);opacity:1}48.44%{transform:translate(530px,320px);opacity:1}50.52%,100%{transform:translate(530px,320px);opacity:0}}@keyframes k21{0%,48.44%{opacity:0;stroke-dashoffset:140}48.65%{opacity:1;stroke-dashoffset:140}51.56%,54.69%{opacity:1;stroke-dashoffset:0}57.81%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k22{0%,48.44%{transform:translate(342px,374px);opacity:0}48.75%{transform:translate(342px,374px);opacity:1}51.56%{transform:translate(482px,374px);opacity:1}53.65%,100%{transform:translate(482px,374px);opacity:0}}@keyframes k23{0%,51.56%{opacity:0;stroke-dashoffset:44}51.77%{opacity:1;stroke-dashoffset:44}53.65%,56.77%{opacity:1;stroke-dashoffset:0}59.9%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k24{0%,51.56%{transform:translate(530px,428px);opacity:0}51.88%{transform:translate(530px,428px);opacity:1}53.65%{transform:translate(530px,472px);opacity:1}55.73%,100%{transform:translate(530px,472px);opacity:0}}@keyframes k25{0%,53.65%{opacity:0}55.73%,57.29%{opacity:1}59.38%,100%{opacity:0}}@keyframes k26{0%,56.25%{opacity:0}58.33%,62.5%{opacity:1}64.58%,100%{opacity:0}}@keyframes k27{0%,61.46%{opacity:0;stroke-dashoffset:320}61.67%{opacity:1;stroke-dashoffset:320}65.1%,68.23%{opacity:1;stroke-dashoffset:0}71.35%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k28{0%,61.46%{transform:translate(56px,472px);opacity:0}61.77%{transform:translate(56px,472px);opacity:1}65.1%{transform:translate(56px,152px);opacity:1}67.19%,100%{transform:translate(56px,152px);opacity:0}}@keyframes k29{0%,53.65%{opacity:0}55.73%,66.15%{opacity:1}68.23%,100%{opacity:0}}@keyframes k30{0%,57.81%{opacity:0}59.9%,66.15%{opacity:1}68.23%,100%{opacity:0}}@keyframes k31{0%,69.27%{opacity:0;stroke-dashoffset:275.2}69.48%{opacity:1;stroke-dashoffset:275.2}72.4%,75.52%{opacity:1;stroke-dashoffset:0}78.65%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k32{0%,69.27%{transform:translate(342px,119px);opacity:0}69.58%{transform:translate(342px,119px);opacity:1}71.42%{transform:translate(521px,119px);opacity:1}71.49%{transform:translate(527.8px,121.3px);opacity:1}71.56%{transform:translate(530px,128px);opacity:1}72.4%{transform:translate(530px,210px);opacity:1}74.48%,100%{transform:translate(530px,210px);opacity:0}}@keyframes k33{0%,72.4%{opacity:0;stroke-dashoffset:44}72.6%{opacity:1;stroke-dashoffset:44}74.48%,77.6%{opacity:1;stroke-dashoffset:0}80.73%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k34{0%,72.4%{transform:translate(530px,276px);opacity:0}72.71%{transform:translate(530px,276px);opacity:1}74.48%{transform:translate(530px,320px);opacity:1}76.56%,100%{transform:translate(530px,320px);opacity:0}}@keyframes k35{0%,74.48%{opacity:0}76.56%,79.69%{opacity:1}81.77%,100%{opacity:0}}@keyframes k36{0%,78.65%{opacity:0}80.73%,85.94%{opacity:1}88.02%,100%{opacity:0}}@keyframes k37{0%,84.9%{opacity:0;stroke-dashoffset:320}85.1%{opacity:1;stroke-dashoffset:320}88.54%,91.67%{opacity:1;stroke-dashoffset:0}94.79%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k38{0%,84.9%{transform:translate(56px,472px);opacity:0}85.21%{transform:translate(56px,472px);opacity:1}88.54%{transform:translate(56px,152px);opacity:1}90.62%,100%{transform:translate(56px,152px);opacity:0}}@keyframes k39{0%,74.48%{opacity:0}76.56%,89.58%{opacity:1}91.67%,100%{opacity:0}}@keyframes k40{0%,81.25%{opacity:0}83.33%,89.58%{opacity:1}91.67%,100%{opacity:0}}@keyframes k41{0%,10.94%{opacity:1}13.02%,91.67%{opacity:0}94.27%,100%{opacity:1}}@keyframes k42{0%,13.54%{opacity:0}15.63%,40.1%{opacity:1}42.19%,100%{opacity:0}}@keyframes k43{0%,43.23%{opacity:0}45.31%,66.15%{opacity:1}68.23%,100%{opacity:0}}@keyframes k44{0%,69.27%{opacity:0}71.35%,89.58%{opacity:1}91.67%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="849" rx="14" class="page"/>
+<rect x="24" y="186" width="782" height="418" rx="14" class="tint-grey"/>
+<rect x="24" y="87.5" width="318" height="66" rx="10" class="shade"/>
+<rect x="24" y="86" width="318" height="66" rx="10" class="card"/>
+<rect x="36" y="104" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 109.4) scale(0.8)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="76" y="107" textLength="44.2" class="f-bold c-ink">Claude</text>
+<text x="76" y="123.5" textLength="210.2" class="f-small c-quiet">calls calendar_add_attachments with</text>
+<text x="76" y="140" textLength="124.8" class="f-small c-quiet">ticket.pdf for an event</text>
+<rect x="482" y="211.5" width="300" height="66" rx="10" class="shade"/>
+<rect x="482" y="210" width="300" height="66" rx="10" class="card"/>
+<rect x="494" y="228" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(499.4 233.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="534" y="231" textLength="73.4" class="f-bold c-ink">iCloud MCP</text>
+<text x="534" y="247.5" textLength="209.7" class="f-small c-quiet">attaches the file to the event through</text>
+<text x="534" y="264" textLength="156.8" class="f-small c-quiet">macOS and saves the event</text>
+<rect x="482" y="321.5" width="300" height="108" rx="10" class="shade"/>
+<rect x="482" y="320" width="300" height="108" rx="10" class="card"/>
+<rect x="494" y="359" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(499.4 364.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="534" y="345.5" textLength="181.7" class="f-bold c-ink">macOS Calendar, on the Mac</text>
+<text x="534" y="362" textLength="182.9" class="f-small c-quiet">keeps its own copy of ticket.pdf,</text>
+<text x="534" y="378.5" textLength="194.4" class="f-small c-quiet">“protected unless open”: while the</text>
+<text x="534" y="395" textLength="208" class="f-small c-quiet">Mac is locked, nothing can open that</text>
+<text x="534" y="411.5" textLength="61.3" class="f-small c-quiet">copy again</text>
+<rect x="72" y="321.5" width="270" height="108" rx="10" class="shade"/>
+<rect x="72" y="320" width="270" height="108" rx="10" class="tint-blue marked"/>
+<rect x="84" y="359" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(89.4 364.4) scale(0.8)" class="icon s-white"><path d="M6 3.4h8l4.4 4.4v12.8H6zM13.8 3.6V8h4.4M9 12.4h6.2M9 16h4.2"/></g>
+<text x="124" y="345.5" textLength="186" class="f-bold c-ink">iCloud MCP: replace the copy</text>
+<text x="124" y="362" textLength="176.3" class="f-small c-quiet">at once after the save, puts the</text>
+<text x="124" y="378.5" textLength="175.6" class="f-small c-quiet">same bytes in its place as a file</text>
+<text x="124" y="395" textLength="173.8" class="f-small c-quiet">that can be read while the Mac</text>
+<text x="124" y="411.5" textLength="49.9" class="f-small c-quiet">is locked</text>
+<rect x="482" y="473.5" width="300" height="108" rx="10" class="shade"/>
+<rect x="482" y="472" width="300" height="108" rx="10" class="card"/>
+<rect x="494" y="511" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(499.4 516.4) scale(0.8)" class="icon s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="534" y="505.8" textLength="200" class="f-bold c-ink">Calendar’s sync, part of macOS</text>
+<text x="534" y="522.3" textLength="209.5" class="f-small c-quiet">about a second after the save, opens</text>
+<text x="534" y="538.8" textLength="189.7" class="f-small c-quiet">the copy and sends it to iCloud; it</text>
+<text x="534" y="555.3" textLength="56.1" class="f-small c-quiet">tries once</text>
+<rect x="40" y="473.5" width="302" height="108" rx="10" class="shade"/>
+<rect x="40" y="472" width="302" height="108" rx="10" class="tint-blue marked"/>
+<rect x="52" y="511" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 516.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="92" y="497.5" textLength="159.5" class="f-bold c-ink">iCloud MCP: wait and say</text>
+<text x="92" y="514" textLength="204.3" class="f-small c-quiet">reads the event again every second,</text>
+<text x="92" y="530.5" textLength="211.7" class="f-small c-quiet">for up to 30 seconds, until iCloud has</text>
+<text x="92" y="547" textLength="186.9" class="f-small c-quiet">the file, and puts the result in the</text>
+<text x="92" y="563.5" textLength="97.8" class="f-small c-quiet">answer to Claude</text>
+<rect x="482" y="643.5" width="300" height="66" rx="10" class="shade"/>
+<rect x="482" y="642" width="300" height="66" rx="10" class="card"/>
+<rect x="494" y="660" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(499.4 665.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="534" y="663" textLength="40.5" class="f-bold c-ink">iCloud</text>
+<text x="534" y="679.5" textLength="200.5" class="f-small c-quiet">holds the event; the file then shows</text>
+<text x="534" y="696" textLength="74.4" class="f-small c-quiet">on the phone</text>
+<path d="M342 119L521 119Q530 119 530 128L530 210" class="line"/>
+<path d="M526.4 205.2L530 210L533.6 205.2" class="line"/>
+<text x="436" y="109" text-anchor="middle" textLength="119.5" class="f-small c-quiet">the file and the event</text>
+<path d="M530 276L530 320" class="line"/>
+<path d="M526.4 315.2L530 320L533.6 315.2" class="line"/>
+<text x="542" y="302" textLength="170.1" class="f-small c-quiet">save: the event with ticket.pdf</text>
+<path d="M342 374L482 374" class="line"/>
+<path d="M477.2 370.4L482 374L477.2 377.6" class="line"/>
+<text x="412" y="358" text-anchor="middle" textLength="89.8" class="f-small c-quiet">the same bytes,</text>
+<text x="412" y="399" text-anchor="middle" textLength="122.4" class="f-small c-quiet">readable while locked</text>
+<path d="M530 428L530 472" class="line"/>
+<path d="M526.4 467.2L530 472L533.6 467.2" class="line"/>
+<text x="542" y="454" textLength="215.6" class="f-small c-quiet">the copy, read about 1 s after the save</text>
+<path d="M530 580L530 642" class="line"/>
+<path d="M526.4 637.2L530 642L533.6 637.2" class="line"/>
+<text x="542" y="626" textLength="54.1" class="f-small c-quiet">ticket.pdf</text>
+<path d="M482 675L200 675Q191 675 191 666L191 580" class="line"/>
+<path d="M187.4 584.8L191 580L194.6 584.8" class="line"/>
+<text x="336" y="665" text-anchor="middle" textLength="82.4" class="f-small c-quiet">uploaded: true</text>
+<path d="M56 472L56 152" class="line"/>
+<path d="M52.4 156.8L56 152L59.6 156.8" class="line"/>
+<text x="68" y="173" textLength="61.9" class="f-small c-quiet">the answer</text>
+<text x="76" y="228" textLength="312.8" class="f-small c-quiet">Before this change: on a locked Mac the sync could not</text>
+<text x="76" y="244.5" textLength="282" class="f-small c-quiet">open the copy, gave up, and the tool said nothing.</text>
+<text x="24" y="746" textLength="114.8" class="f-label c-quiet">What Claude is told</text>
+<path d="M25.5 762V832" class="line"/>
+<text x="38" y="773" textLength="84.2" class="f-bold c-ink">A locked Mac</text>
+<text x="38" y="793" textLength="144.5" class="f-file c-ink">iCloud has the files</text>
+<path d="M231.5 762V832" class="line"/>
+<text x="244" y="773" textLength="166.9" class="f-bold c-ink">The upload does not come</text>
+<text x="244" y="793" textLength="245.6" class="f-file c-ink">NOT in iCloud after 30 seconds ...</text>
+<text x="244" y="809.5" textLength="209.5" class="f-file c-ink">remove it and attach it again</text>
+<path d="M519.5 762V832" class="line"/>
+<text x="532" y="773" textLength="182.7" class="f-bold c-ink">The copy cannot be replaced</text>
+<text x="532" y="793" textLength="238.4" class="f-file c-ink">NOT made ready for the upload, so</text>
+<text x="532" y="809.5" textLength="202.3" class="f-file c-ink">tell the owner: &quot;ticket.pdf&quot;</text>
+<text x="532" y="828" textLength="172.5" class="f-small c-quiet">and then whether iCloud has it</text>
+<text x="24" y="40" textLength="522.2" class="f-title c-ink">A file attached on a locked Mac now reaches iCloud</text>
+<g class="play" style="animation-name:k41">
+<text x="24" y="63" textLength="447.3" class="f-sub c-quiet">The copy macOS keeps is replaced before Calendar’s sync opens it.</text>
+</g>
+<path d="M342 119L521 119Q530 119 530 128L530 210" stroke-dasharray="275.2" class="play off hot l-grey" style="animation-name:k0"/>
+<g class="play off" style="animation-name:k1"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M530 276L530 320" stroke-dasharray="44" class="play off hot l-grey" style="animation-name:k2"/>
+<g class="play off" style="animation-name:k3"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k4">
+<rect x="481" y="319" width="302" height="110" rx="11" class="ring l-grey"/>
+</g>
+<path d="M342 374L482 374" stroke-dasharray="140" class="play off hot l-blue" style="animation-name:k5"/>
+<g class="play off" style="animation-name:k6"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M530 428L530 472" stroke-dasharray="44" class="play off hot l-grey" style="animation-name:k7"/>
+<g class="play off" style="animation-name:k8"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M530 580L530 642" stroke-dasharray="62" class="play off hot l-grey" style="animation-name:k9"/>
+<g class="play off" style="animation-name:k10"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M482 675L200 675Q191 675 191 666L191 580" stroke-dasharray="382.2" class="play off hot l-grey" style="animation-name:k11"/>
+<g class="play off" style="animation-name:k12"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k13">
+<rect x="39" y="471" width="304" height="110" rx="11" class="ring l-blue"/>
+</g>
+<path d="M56 472L56 152" stroke-dasharray="320" class="play off hot l-blue" style="animation-name:k14"/>
+<g class="play off" style="animation-name:k15"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k16">
+<path d="M25.5 762V832" class="hot l-blue"/>
+</g>
+<path d="M342 119L521 119Q530 119 530 128L530 210" stroke-dasharray="275.2" class="play off hot l-grey" style="animation-name:k17"/>
+<g class="play off" style="animation-name:k18"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M530 276L530 320" stroke-dasharray="44" class="play off hot l-grey" style="animation-name:k19"/>
+<g class="play off" style="animation-name:k20"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M342 374L482 374" stroke-dasharray="140" class="play off hot l-blue" style="animation-name:k21"/>
+<g class="play off" style="animation-name:k22"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M530 428L530 472" stroke-dasharray="44" class="play off hot l-grey" style="animation-name:k23"/>
+<g class="play off" style="animation-name:k24"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k25">
+<rect x="481" y="471" width="302" height="110" rx="11" class="ring l-grey"/>
+</g>
+<g class="play off" style="animation-name:k26">
+<rect x="39" y="471" width="304" height="110" rx="11" class="ring l-blue"/>
+</g>
+<path d="M56 472L56 152" stroke-dasharray="320" class="play off hot l-blue" style="animation-name:k27"/>
+<g class="play off" style="animation-name:k28"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k29">
+<circle cx="530" cy="592" r="9" class="solid-grey"/>
+<g transform="translate(523 585) scale(0.583)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+</g>
+<g class="play off" style="animation-name:k30">
+<path d="M231.5 762V832" class="hot l-blue"/>
+</g>
+<path d="M342 119L521 119Q530 119 530 128L530 210" stroke-dasharray="275.2" class="play off hot l-grey" style="animation-name:k31"/>
+<g class="play off" style="animation-name:k32"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M530 276L530 320" stroke-dasharray="44" class="play off hot l-grey" style="animation-name:k33"/>
+<g class="play off" style="animation-name:k34"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k35">
+<rect x="71" y="319" width="272" height="110" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k36">
+<rect x="39" y="471" width="304" height="110" rx="11" class="ring l-blue"/>
+</g>
+<path d="M56 472L56 152" stroke-dasharray="320" class="play off hot l-blue" style="animation-name:k37"/>
+<g class="play off" style="animation-name:k38"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k39">
+<circle cx="412" cy="374" r="9" class="solid-grey"/>
+<g transform="translate(405 367) scale(0.583)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+</g>
+<g class="play off" style="animation-name:k40">
+<path d="M519.5 762V832" class="hot l-blue"/>
+</g>
+<g class="play off" style="animation-name:k42">
+<text x="24" y="63" textLength="224.3" class="f-sub c-grey">A locked Mac: iCloud gets the file.</text>
+</g>
+<g class="play off" style="animation-name:k43">
+<text x="24" y="63" textLength="277.2" class="f-sub c-grey">The upload does not come: Claude is told.</text>
+</g>
+<g class="play off" style="animation-name:k44">
+<text x="24" y="63" textLength="293.6" class="f-sub c-grey">The copy cannot be replaced: Claude is told.</text>
+</g>
+<rect x="150" y="175" width="127.8" height="22" rx="11" class="on-page"/>
+<text x="160" y="190.2" textLength="96.3" class="f-label c-grey">The Mac, locked</text>
+<rect x="280.9" y="309" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="290.9" y="324.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="280.9" y="461" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="290.9" y="476.2" textLength="24.2" class="f-label c-blue">new</text>
+</svg>
