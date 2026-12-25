@@ -133,6 +133,23 @@ func TestInspectListsRemoteImagesHiddenOnesIncluded(t *testing.T) {
 	}
 }
 
+func TestInspectReadsAStyleBlockWithItsCommentsLeftOut(t *testing.T) {
+	const image = "https://img.example.com/a/*b.png"
+	const rule = `.x{background:url(` + image + `)}`
+	for name, style := range map[string]string{
+		"the start of an import in a comment": `/* @import url( */ ` + rule,
+		"the start of a font in a comment":    `/* @font-face { */ ` + rule,
+		"an import in a string":               `.a::after{content:"@import url("} ` + rule,
+		"a comment's start in a string":       `.a::after{content:"/*"} ` + rule,
+		"a comment that is never closed":      rule + ` /* url(https://img.example.com/commented.png)`,
+		"a quoted address":                    `.x{background:url("` + image + `")} /* */`,
+	} {
+		if got := Inspect(htmlMail("<style>" + style + "</style>")); !slices.Equal(got.Images, []string{image}) {
+			t.Errorf("%s: images = %q", name, got.Images)
+		}
+	}
+}
+
 func TestInspectGivesTheBaseAddressAndCountsRelativeImagesAsRemote(t *testing.T) {
 	got := Inspect(htmlMail(`<img src="logo.png"><base href="https://example.net/a/"><base href="https://example.org/"><a href="go">Go</a><img src="cid:x">`))
 	if got.Base != "https://example.net/a/" || !slices.Equal(got.Images, []string{"logo.png"}) || got.Links[0].URL != "go" {
@@ -334,6 +351,7 @@ func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
 func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 	start := time.Now()
 	Inspect(htmlMail("<style>" + strings.Repeat("@import url(;", 10_000) + "</style>"))
+	Inspect(htmlMail("<style>" + strings.Repeat(`/* "`, 30_000) + "</style>"))
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("took %v", d)
 	}

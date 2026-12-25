@@ -741,15 +741,18 @@ func srcset(v string) []string {
 var (
 	// Every branch ends where the text does, so an unclosed one is consumed rather
 	// than scanned again from each later position.
-	importOrFont = regexp.MustCompile(`(?i)@import\s*(?:url\([^)]*(?:\)|$)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
-	cssURL       = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
-	urlScheme    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+	// The first group is what is kept as it stands: strings, escapes and unquoted
+	// addresses, in which nothing starts a comment or a rule.
+	notImages = regexp.MustCompile(`(?is)("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|url\(\s*(?:[^"'\s)][^)]*)?)` +
+		`|/\*.*?(?:\*/|$)|@import\s*(?:url\([^)]*(?:\)|$)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
+	cssURL    = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
+	urlScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 )
 
-// styleSheet is css for the text of a style element, whose imports and fonts are
-// no images.
+// styleSheet is css for the text of a style element, whose comments, imports and
+// fonts hold no images.
 func (s *scanner) styleSheet(text string) {
-	s.css(importOrFont.ReplaceAllString(text, ""))
+	s.css(notImages.ReplaceAllString(text, "$1"))
 }
 
 func (s *scanner) css(style string) {
