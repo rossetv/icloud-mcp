@@ -148,7 +148,7 @@ or proxies you trust with it.
 
 ## Handed-over files
 
-To [send a file that another app holds, or put it on an event](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
+To [send a file that another app holds, put it on an event or save it in iCloud Drive](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
 secret, different from the gateway's and, in token mode, from the token:
 
 ```
