@@ -661,7 +661,7 @@ func TestAnUploadedFileIsSentOnlyAfterAQuestionThatSaysClaudeUploadedIt(t *testi
 	if left := out.Expires.Sub(out.UploadBy); left != waiting.TTL-waiting.UploadBy {
 		t.Errorf("the command stops working %v before the file does", left)
 	}
-	token := regexp.MustCompile(`^curl -sS --fail-with-body -w '\\n%\{http_code\}\\n' -X POST -H 'X-Upload-Token: ([A-Za-z0-9_-]{43})' --data-binary "@FILE" 'https://mcp\.example\.com/upload'$`).FindStringSubmatch(out.Command)
+	token := regexp.MustCompile(`^curl -sS --fail-with-body -w '\\n%\{http_code\}\\n' -X POST -H 'X-Upload-Token: ([A-Za-z0-9_-]{43})' --data-binary '@FILE' 'https://mcp\.example\.com/upload'$`).FindStringSubmatch(out.Command)
 	if token == nil {
 		t.Fatalf("command %q", out.Command)
 	}

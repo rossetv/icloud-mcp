@@ -77,7 +77,7 @@ const wholeRepeat = " A repeating event has one set of attachments for every occ
 func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 	from, handedHelp := "from iCloud Drive or from a mail", ""
 	if files.Handed != nil {
-		from = "from iCloud Drive, from a mail, or waiting here under a file_id: handed over by another app or uploaded by you with a one-time link"
+		from = "from iCloud Drive, from a mail, or waiting here under the file_id of a one-time link"
 		handedHelp = "When the call is refused or fails, such a file waits on until its time is up: call again with the same file_id. " +
 			"When it succeeds the file_id is used up, even if the answer says a file was not kept: to attach the file again, or to another event, get a new link and bring it here again. "
 	}

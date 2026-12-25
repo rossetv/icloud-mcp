@@ -229,6 +229,10 @@ func TestAServerThatTakesNoHandedOverFilesSaysSo(t *testing.T) {
 			if tool.Name == "calendar_add_attachments" && strings.Contains(tool.Description, "one-time link") != (store != nil) {
 				t.Errorf("with a store %t: %q", store != nil, tool.Description)
 			}
+			// Either door may be the only one.
+			if strings.Contains(tool.Description, "upload") || strings.Contains(tool.Description, handedLinkTool) {
+				t.Errorf("names a door that may not be there: %q", tool.Description)
+			}
 		}
 	}
 }
