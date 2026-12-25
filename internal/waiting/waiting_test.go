@@ -271,6 +271,45 @@ func TestAFileBeingSentOutlivesItsTimeUntilFinished(t *testing.T) {
 	})
 }
 
+func TestAReleasedFileWaitsAgainButNoLongerThanItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStore(t)
+		run(t, s)
+		f := handOver(t, s, "a.pdf", pdf)
+		claim := func() {
+			t.Helper()
+			if _, err := s.Claim(f.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		claim()
+		s.Release(f.ID)
+		if status(s, f.ID) != Here {
+			t.Fatalf("status %v", status(s, f.ID))
+		}
+		claim()
+		wait(TTL + time.Minute)
+		s.Release(f.ID)
+		wait(sweepInterval)
+		if status(s, f.ID) != Expired || len(onDisk(t, s)) != 0 {
+			t.Fatalf("status %v, on disk %d", status(s, f.ID), len(onDisk(t, s)))
+		}
+	})
+}
+
+func TestReleaseDoesNotBringBackASentFile(t *testing.T) {
+	s := newStore(t)
+	f := handOver(t, s, "a.pdf", pdf)
+	if _, err := s.Claim(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.Finish(f.ID, time.Minute)
+	s.Release(f.ID)
+	if status(s, f.ID) != NotThere {
+		t.Fatalf("status %v", status(s, f.ID))
+	}
+}
+
 func TestASentFileIsDeletedAtOnceOrAfterTheTimeAskedFor(t *testing.T) {
 	for name, c := range map[string]struct{ age, keep, gone time.Duration }{
 		"at once":                 {0, 0, 0},

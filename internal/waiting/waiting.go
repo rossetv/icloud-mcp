@@ -1,4 +1,4 @@
-// Package waiting keeps a file another app has handed over until the person says whether to send it.
+// Package waiting keeps a file another app has handed over until it is sent, attached or dropped, or its time is up.
 //
 // The one-time code is kept only as its SHA-256. No error names a code, a file or a path.
 package waiting
@@ -46,7 +46,7 @@ var (
 	ErrTooLarge  = errors.New("the file is too large: 30 MiB at most")
 	ErrBroken    = errors.New("the file did not arrive whole; make a new link")
 	ErrBadSource = errors.New("the file does not say which app it comes from")
-	ErrNotHere   = errors.New("a file is not waiting to be sent: it has not arrived, has expired, or was already sent or dropped")
+	ErrNotHere   = errors.New("a file is not waiting: it has not arrived, has expired, or was already sent, attached or dropped")
 	ErrChanged   = errors.New("a file changed while it waited, so it was deleted; hand it over again")
 
 	errStore = errors.New("the file could not be kept")
@@ -56,9 +56,9 @@ var (
 type Status int
 
 const (
-	NotThere Status = iota // never made, sent, dropped or failed to arrive: make a new link
+	NotThere Status = iota // never made, sent, attached, dropped or failed to arrive: make a new link
 	Waiting                // the link is made and the file has not arrived
-	Here                   // the file can be sent
+	Here                   // the file can be sent or attached
 	Expired                // its time is up: make a new link
 )
 
@@ -460,7 +460,7 @@ func (s *Store) Lookup(id string) (File, Status) {
 }
 
 // Claim hands the files to one caller, all or none, with the path of each, after checking that each
-// is still what arrived. The caller must Finish every one.
+// is still what arrived. The caller must Finish or Release every one.
 func (s *Store) Claim(ids ...string) ([]File, error) {
 	taken, err := s.claim(ids)
 	if err != nil {
@@ -543,6 +543,15 @@ func (s *Store) Finish(id string, keep time.Duration) {
 	if !now.Before(e.deleteAt) {
 		s.remove(e)
 		delete(s.files, id)
+	}
+}
+
+// Release puts a claimed file back to waiting, for a caller that could not use it.
+func (s *Store) Release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.files[id]; e != nil && e.state == claimed {
+		e.state = here
 	}
 }
 

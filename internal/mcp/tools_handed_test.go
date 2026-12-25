@@ -159,11 +159,16 @@ func (r *handedRig) ask(t *testing.T, name string, args any) (words, state strin
 // hand puts a file into the store as another app would and returns its id.
 func (r *handedRig) hand(t *testing.T, name, content string, since time.Time) string {
 	t.Helper()
-	code, id, _, err := r.store.Create()
+	return hand(t, r.store, name, content, since)
+}
+
+func hand(t *testing.T, store *waiting.Store, name, content string, since time.Time) string {
+	t.Helper()
+	code, id, _, err := store.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.Take(code, name, waiting.Source{App: "archive", Since: since}, strings.NewReader(content)); err != nil {
+	if _, err := store.Take(code, name, waiting.Source{App: "archive", Since: since}, strings.NewReader(content)); err != nil {
 		t.Fatal(err)
 	}
 	return id

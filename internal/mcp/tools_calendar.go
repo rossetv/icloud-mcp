@@ -164,6 +164,7 @@ type eventOut struct {
 	Note         string `json:"note,omitempty" jsonschema:"what else happened or was not kept: tell the owner"`
 	id, span     string
 	guests       int
+	handed       []string // file_ids of the handed-over files put on it
 }
 
 func changedEvent(e eventkit.Event, matchedPlace string, span eventkit.Span) eventOut {
@@ -171,7 +172,7 @@ func changedEvent(e eventkit.Event, matchedPlace string, span eventkit.Span) eve
 }
 
 func (o eventOut) Audit() audit.Entry {
-	return audit.Entry{ItemIDs: []string{o.id}, Span: o.span, Recipients: o.guests}
+	return audit.Entry{ItemIDs: append([]string{o.id}, o.handed...), Span: o.span, Recipients: o.guests}
 }
 
 type attendeesAddedOut struct {
