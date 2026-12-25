@@ -1,14 +1,19 @@
 package eventkit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // draft is a Store whose one event is made by the real bridge and never saved, as newDraft
@@ -527,6 +532,246 @@ func TestAFileThatWasNotKeptIsNamedAndGuestsAreCounted(t *testing.T) {
 	var g Guests
 	if _, err = s.AddFiles(t.Context(), "e", nil, "", []string{"/s/x"}, Guests{}); !errors.As(err, &g) || g != (Guests{3, true}) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// What a read of the event finds of ticket.pdf, the file just attached.
+const (
+	sent    = `,{"id":"b","name":"ticket.pdf","uploaded":true}`
+	waiting = `,{"id":"b","name":"ticket.pdf","uploaded":false}`
+	gone    = ""
+)
+
+// uploading is a Store that waits briefly for the upload of ticket.pdf, new on an event that also has
+// old.pdf, which was never sent. reads is what each look for the upload finds, the last one for good.
+func uploading(synced bool, reads ...string) (*fakeBridge, *Store) {
+	event := func(ticket string) string {
+		return `{"result":{"id":"e","synced":` + strconv.FormatBool(synced) + `,"had":["old.pdf"],"hadIds":["a"],"attachments":[{"id":"a","name":"old.pdf","uploaded":false}` + ticket + `]}}`
+	}
+	last := len(reads) - 1
+	f, s := newFake(map[string]string{"attachments": event(waiting), "uploads": event(reads[last])})
+	early := []string{`{"error":"event not found"}`}
+	for _, ticket := range reads[:last] {
+		early = append(early, event(ticket))
+	}
+	f.first = map[string][]string{"uploads": early}
+	s.uploadWait, s.uploadPoll = 10*time.Second, time.Millisecond
+	return f, s
+}
+
+func TestTheAnswerWaitsUntilICloudHasTheFiles(t *testing.T) {
+	f, s := uploading(true, waiting, gone, sent)
+	start := day(3, 2, 18)
+	e, err := s.AddFiles(t.Context(), "e", &start, "", []string{"/s/ticket.pdf"}, Guests{})
+	if err != nil || !strings.Contains(e.Also, "iCloud has the files") || strings.Contains(e.Also, "old.pdf") {
+		t.Errorf("also %q, %v", e.Also, err)
+	}
+	if len(e.Attachments) != 2 || !e.Attachments[1].Uploaded {
+		t.Errorf("attachments %+v", e.Attachments)
+	}
+	if a := f.args["uploads"]; a["id"] != "e" || a["occurrence"] != "2026-03-02T18:00:00Z" {
+		t.Errorf("read %v", a)
+	}
+}
+
+func TestAFileThatNeverReachesICloudIsToldOf(t *testing.T) {
+	for name, c := range map[string]struct{ read, want string }{
+		"still here only":        {waiting, `NOT in iCloud after 0 seconds, though on the event on this Mac, so tell the owner: "ticket.pdf". `},
+		"no longer on the event": {gone, "NOT confirmed in iCloud"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, s := uploading(true, c.read)
+			s.uploadWait = 500 * time.Millisecond // room for the two reads it takes, on a busy machine too
+			e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/ticket.pdf"}, Guests{})
+			if err != nil || !strings.Contains(e.Also, c.want) || strings.Contains(e.Also, "iCloud has the files") {
+				t.Errorf("also %q, %v", e.Also, err)
+			}
+		})
+	}
+}
+
+func TestAnUploadThatCouldNotBeLookedAtIsNotConfirmed(t *testing.T) {
+	f, s := uploading(true, sent)
+	f.replies["uploads"] = `{"error":"event not found"}`
+	s.uploadWait = 20 * time.Millisecond
+	e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/ticket.pdf"}, Guests{})
+	if err != nil || !strings.Contains(e.Also, "not confirmed here") || strings.Contains(e.Also, "NOT in iCloud") {
+		t.Errorf("also %q, %v", e.Also, err)
+	}
+}
+
+func TestAnUploadThatIsNotWaitedForIsNotConfirmed(t *testing.T) {
+	for name, c := range map[string]struct {
+		synced     bool
+		wait, left time.Duration
+	}{
+		"a calendar only on this Mac": {false, time.Second, time.Hour},
+		"no wait":                     {true, 0, time.Hour},
+		"a call about to run out":     {true, time.Second, uploadMargin - time.Second},
+	} {
+		f, s := uploading(c.synced, sent)
+		s.uploadWait = c.wait
+		ctx, cancel := context.WithTimeout(t.Context(), c.left)
+		e, err := s.AddFiles(ctx, "e", nil, "", []string{"/s/ticket.pdf"}, Guests{})
+		cancel()
+		if err != nil || !strings.Contains(e.Also, "not confirmed here") || slices.Contains(f.ops, "uploads") {
+			t.Errorf("%s: also %q after %v, %v", name, e.Also, f.ops, err)
+		}
+	}
+}
+
+func TestAFileTheSyncCannotReadIsNamedBeforeTheResult(t *testing.T) {
+	f, s := uploading(true, sent)
+	f.replies["attachments"] = strings.Replace(f.replies["attachments"], `"synced"`, `"protected":[{"name":"ticket.pdf","error":13}],"synced"`, 1)
+	e, err := s.AddFiles(t.Context(), "e", nil, "", []string{"/s/ticket.pdf"}, Guests{})
+	told, result := strings.Index(e.Also, `NOT made ready for the upload, so tell the owner: "ticket.pdf"`), strings.Index(e.Also, "iCloud has the files")
+	if err != nil || told < 0 || result < told || !strings.Contains(e.Also, "(error 13)") {
+		t.Errorf("also %q, %v", e.Also, err)
+	}
+}
+
+// macCopy lays out the calendar's folder of attachments, with files as macOS's own copy of one attachment.
+func macCopy(t *testing.T, files ...string) (root, dir string) {
+	t.Helper()
+	root = t.TempDir()
+	dir = filepath.Join(root, "account", "ID-1")
+	for _, d := range []string{dir, filepath.Join(root, "another", "ID-2")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("macOS's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, dir
+}
+
+// original is the file that was attached, whose text says which of the two a copy came from.
+func original(t *testing.T, text string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "ticket.pdf")
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func unprotect(t *testing.T, root, uuid, from string, always bool) int {
+	t.Helper()
+	body, _ := json.Marshal(request{Op: "unprotect", Args: map[string]any{"root": root, "uuid": uuid, "from": from, "always": always}})
+	var out struct{ Result struct{ Error *int } }
+	if raw := nativeInvoke(string(body)); json.Unmarshal([]byte(raw), &out) != nil || out.Result.Error == nil {
+		t.Fatalf("answer %s", raw)
+	}
+	return *out.Result.Error
+}
+
+// held is what a folder holds, by name.
+func held(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, x := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, x.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[x.Name()] = string(b)
+	}
+	return out
+}
+
+func TestTheCopyOfMacOSIsReplacedUnderItsOwnName(t *testing.T) {
+	const name = "Caf\u00e9 №2.pdf"
+	root, dir := macCopy(t, name)
+	from := original(t, "owner's")
+	if n := unprotect(t, root, "ID-1", from, true); n != 0 {
+		t.Fatalf("error %d", n)
+	}
+	if got := held(t, dir); !maps.Equal(got, map[string]string{name: "owner's"}) {
+		t.Errorf("holds %q", got)
+	}
+	if is, err := os.Stat(filepath.Join(dir, name)); err != nil || is.Mode() != 0o600 {
+		t.Errorf("mode %v, %v", is.Mode(), err)
+	}
+	if b, err := os.ReadFile(from); err != nil || string(b) != "owner's" {
+		t.Errorf("the original changed: %q, %v", b, err)
+	}
+}
+
+func TestACopyClosedWhileTheMacIsLockedIsOpenedUp(t *testing.T) {
+	const protectedUnlessOpen = 2
+	root, dir := macCopy(t, "ticket.pdf")
+	copied := filepath.Join(dir, "ticket.pdf")
+	class := func(set int) int {
+		t.Helper()
+		f, err := os.Open(copied)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if set != 0 {
+			if _, err := unix.FcntlInt(f.Fd(), unix.F_SETPROTECTIONCLASS, set); err != nil {
+				t.Skipf("this disk has no data protection: %v", err)
+			}
+		}
+		is, err := unix.FcntlInt(f.Fd(), unix.F_GETPROTECTIONCLASS, 0)
+		if err != nil {
+			t.Skipf("this disk has no data protection: %v", err)
+		}
+		return is
+	}
+	if is := class(protectedUnlessOpen); is != protectedUnlessOpen {
+		t.Skipf("this disk keeps class %d", is)
+	}
+	if n := unprotect(t, root, "ID-1", original(t, "owner's"), false); n != 0 {
+		t.Fatalf("error %d", n)
+	}
+	if is := class(0); is == 1 || is == protectedUnlessOpen {
+		t.Errorf("still of class %d", is)
+	}
+	if got := held(t, dir); !maps.Equal(got, map[string]string{"ticket.pdf": "owner's"}) {
+		t.Errorf("holds %q", got)
+	}
+}
+
+func TestACopyThatCanBeReadIsLeftAlone(t *testing.T) {
+	root, dir := macCopy(t, "ticket.pdf")
+	before, err := os.Stat(filepath.Join(dir, "ticket.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := unprotect(t, root, "ID-1", original(t, "owner's"), false); n != 0 {
+		t.Fatalf("error %d", n)
+	}
+	if after, err := os.Stat(filepath.Join(dir, "ticket.pdf")); err != nil || !os.SameFile(before, after) {
+		t.Errorf("it was replaced, %v", err)
+	}
+}
+
+func TestNothingButTheCopyOfTheFileIsReplaced(t *testing.T) {
+	for name, c := range map[string]struct {
+		files      []string
+		uuid, text string
+	}{
+		"another size": {[]string{"ticket.pdf"}, "ID-1", "longer than it"},
+		"no such id":   {[]string{"ticket.pdf"}, "ID-3", "owner's"},
+		"two files":    {[]string{"ticket.pdf", "other.pdf"}, "ID-1", "owner's"},
+	} {
+		root, dir := macCopy(t, c.files...)
+		before := held(t, dir)
+		if n := unprotect(t, root, c.uuid, original(t, c.text), true); n == 0 {
+			t.Errorf("%s: no error", name)
+		}
+		if after := held(t, dir); !maps.Equal(before, after) {
+			t.Errorf("%s: holds %q", name, after)
+		}
 	}
 }
 

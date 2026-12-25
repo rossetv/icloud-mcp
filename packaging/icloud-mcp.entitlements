@@ -30,6 +30,7 @@
 		<string>/Library/Mobile Documents/com~apple~CloudDocs/</string>
 		<string>/Desktop/</string>
 		<string>/Documents/</string>
+		<string>/Library/Group Containers/group.com.apple.calendar/Attachments/</string>
 	</array>
 	<key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
 	<array>

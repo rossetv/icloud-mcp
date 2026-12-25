@@ -41,10 +41,23 @@ func (e *PermissionError) MissingPermission() string { return e.Permission }
 type Store struct {
 	invoke func(request string) string
 	slot   chan struct{} // holds a token while a call is in the event store: one at a time
+
+	uploadWait time.Duration // how long to wait for iCloud to have a new attachment; 0 is not at all
+	uploadPoll time.Duration
 }
 
+const (
+	uploadWait   = 30 * time.Second
+	uploadPoll   = time.Second
+	uploadMargin = 5 * time.Second // left of a call's time after the wait, to answer in
+)
+
 // New returns a Store backed by the real EventKit store.
-func New() *Store { return newStore(nativeInvoke) }
+func New() *Store {
+	s := newStore(nativeInvoke)
+	s.uploadWait, s.uploadPoll = uploadWait, uploadPoll
+	return s
+}
 
 func newStore(invoke func(request string) string) *Store {
 	return &Store{invoke: invoke, slot: make(chan struct{}, 1)}
