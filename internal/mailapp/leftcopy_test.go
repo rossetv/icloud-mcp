@@ -190,10 +190,12 @@ func TestOnlyTheCopyOfTheMailJustSentIsMovedAfterTwoLooks(t *testing.T) {
 		"seen on the 8th, gone on the 9th":     {looks: later(7, rows(copyOf(10)), nothing), state: CopyNone, looked: 9},
 		"seen on the 8th, the 9th fails":       {looks: later(7, rows(copyOf(10)), broken), state: CopyUnsure, ids: []int64{10}, looked: 9},
 		"another id on the last look":          {looks: append(later(6, rows(copyOf(10))), rows(copyOf(11))), state: CopyUnsure, ids: []int64{11}, looked: 8},
-		"the first look fails":                 {looks: []any{broken}, state: CopyUnchecked, looked: 1},
-		"a later look fails":                   {looks: []any{nothing, broken}, state: CopyUnchecked, looked: 2},
-		"a look fails after a sighting":        {looks: []any{rows(copyOf(10)), broken}, state: CopyUnsure, ids: []int64{10}, looked: 2},
-		"a look fails after it is gone":        {looks: []any{rows(copyOf(10)), nothing, broken}, state: CopyNone, looked: 3},
+		"every look fails":                     {looks: []any{broken}, state: CopyUnchecked, looked: 8},
+		"a failure, then a copy":               {looks: []any{broken, rows(copyOf(10))}, state: CopyTrashed, ids: []int64{10}, moved: []int64{10}, looked: 3},
+		"a failure between two sightings":      {looks: []any{rows(copyOf(10)), broken, rows(copyOf(10))}, state: CopyTrashed, ids: []int64{10}, moved: []int64{10}, looked: 4},
+		"a later look fails":                   {looks: []any{nothing, broken}, state: CopyNone, looked: 8},
+		"a look fails after a sighting":        {looks: []any{rows(copyOf(10)), broken}, state: CopyUnsure, ids: []int64{10}, looked: 8},
+		"a look fails after it is gone":        {looks: []any{rows(copyOf(10)), nothing, broken}, state: CopyNone, looked: 8},
 		"Drafts unreadable before":             {looks: []any{rows(copyOf(10))}, before: []any{nil}, state: CopyUnchecked},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -272,7 +274,7 @@ func TestACallThatEndsDuringTheLooksStillReportsTheSend(t *testing.T) {
 		state CopyState
 		ids   []int64
 	}{
-		"nothing seen": {nothing, CopyUnchecked, nil},
+		"nothing seen": {nothing, CopyNone, nil},
 		"a copy seen":  {rows(copyOf(10)), CopyUnsure, []int64{10}},
 	} {
 		t.Run(name, func(t *testing.T) {
