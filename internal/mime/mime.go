@@ -329,7 +329,8 @@ type walker struct {
 	hit                   *hit
 	// shown, when set, is given every HTML part a mail program shows as the body,
 	// and nothing else is collected.
-	shown func(params map[string]string, cte string, body []byte)
+	shown    func(params map[string]string, cte string, body []byte)
+	attached int // attached mails that shown was not given
 }
 
 func (w *walker) done() bool { return w.target != "" && w.hit != nil }
@@ -352,7 +353,8 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 		w.multipart(params["boundary"], body, path, depth)
 	case ct == "message/rfc822":
 		if w.shown != nil {
-			return // an attached mail is not this mail's body
+			w.attached++ // an attached mail is not this mail's body
+			return
 		}
 		data := decode(body, h.Get("Content-Transfer-Encoding"))
 		if !w.lim.TextOnly || w.target != "" {
@@ -461,6 +463,10 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 		// A mail program shows an HTML part as the body even when it has a name.
 		if ct == "text/html" && disp != "attachment" {
 			w.shown(params, cte, body)
+		}
+		// The internationalised form of an attached mail, read as a plain part.
+		if ct == "message/global" {
+			w.attached++
 		}
 		return
 	}

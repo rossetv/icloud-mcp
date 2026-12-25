@@ -131,6 +131,13 @@ func TestInspectLeavesOutAttachedFilesAndAttachedMail(t *testing.T) {
 	if len(got.Links) != 1 || got.Links[0].URL != "https://example.com/body" || got.LinksCut {
 		t.Errorf("links = %+v, cut %v", got.Links, got.LinksCut)
 	}
+	// The mail attached is not looked into, and that is said.
+	if got.Attached != 1 {
+		t.Errorf("attached mails = %d", got.Attached)
+	}
+	if got = Inspect([]byte("Content-Type: message/global\r\n\r\nSubject: x\r\n")); got.Attached != 1 || got.LinksCut {
+		t.Errorf("a whole body that is a mail: %d, cut %v", got.Attached, got.LinksCut)
+	}
 }
 
 func TestInspectCutsHeadersByWholeEntriesAndMarksALongValue(t *testing.T) {

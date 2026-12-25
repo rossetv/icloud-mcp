@@ -58,6 +58,7 @@ type Inspection struct {
 	LinksCut   bool
 	Images     []string // remote images, each once
 	ImagesCut  bool
+	Attached   int // mails attached to the message, which are not looked into
 }
 
 // Inspect reads every header line of the raw message data, in order, and the
@@ -77,6 +78,7 @@ func Inspect(data []byte) Inspection {
 	w := &walker{lim: lim, msg: &Message{}, keep: -1, shown: s.part}
 	h, body, _ := w.split(data)
 	w.entity(h, body, "1", 0)
+	in.Attached = w.attached
 	missed := over || w.msg.Incomplete
 	in.LinksCut = in.LinksCut || missed
 	in.ImagesCut = in.ImagesCut || missed
