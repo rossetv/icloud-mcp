@@ -681,6 +681,10 @@ func (m *mailTools) wholeOriginal(ctx context.Context, id int64) ([]byte, error)
 	data, err := m.store.Original(ctx, id)
 	var why string
 	switch {
+	case errors.Is(err, mail.ErrTooLarge):
+		why = "is too large to be read whole, so its original cannot be attached"
+	case errors.Is(err, mail.ErrCutShort):
+		why = "is cut short on the server, so its original cannot be attached whole"
 	case errors.Is(err, mail.ErrPartial):
 		why = "is only partly downloaded on the server, so its original cannot be attached whole"
 	case errors.Is(err, mail.ErrNotDownloaded):

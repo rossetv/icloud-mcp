@@ -41,8 +41,8 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 	}{
 		1: {stored: true, complete: true},
 		2: {stored: true, err: ErrPartial},
-		3: {stored: true, err: ErrPartial},
-		4: {stored: true, err: ErrPartial},
+		3: {stored: true, err: ErrCutShort},
+		4: {stored: true, err: ErrTooLarge},
 		7: {err: ErrNotDownloaded},
 	} {
 		in, err := s.Inspect(ctx, id)
@@ -61,7 +61,7 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 			t.Errorf("message %d: inspected cut %v %v, read cut %v", id, in.LinksCut, in.ImagesCut, m.LinksCut)
 		}
 		raw, err := s.Original(ctx, id)
-		if !errors.Is(err, c.err) {
+		if !errors.Is(err, c.err) || id == 2 && (errors.Is(err, ErrCutShort) || errors.Is(err, ErrTooLarge)) || c.stored && !c.complete && !errors.Is(err, ErrPartial) {
 			t.Errorf("Original(%d): %v, want %v", id, err, c.err)
 		}
 		if want := map[bool]string{true: rawMail}[c.complete]; string(raw) != want {

@@ -36,10 +36,11 @@ type fakeMailStore struct {
 	noFile  bool // Inspect finds no file of the message
 	inPart  bool // and here, only part of it
 
-	partialIDs []int64
-	noFileIDs  []int64
-	rawFails   int // Raw fails this many times before it answers
-	rawReads   int
+	partialIDs  []int64
+	noFileIDs   []int64
+	originalErr map[int64]error
+	rawFails    int // Raw fails this many times before it answers
+	rawReads    int
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
 	newest     int64 // the highest message id the database holds
@@ -93,6 +94,9 @@ func (f *fakeMailStore) Thread(context.Context, int64) ([]mail.Summary, error) {
 }
 
 func (f *fakeMailStore) Original(ctx context.Context, id int64) ([]byte, error) {
+	if err := f.originalErr[id]; err != nil {
+		return nil, err
+	}
 	switch {
 	case slices.Contains(f.partialIDs, id):
 		return nil, mail.ErrPartial
@@ -1348,6 +1352,8 @@ func TestMailAttachMessageRefusesTheWholeCallBeforeMailIsAsked(t *testing.T) {
 		"eleven files":            {eleven, "at most 10"},
 		"too large":               {[]int{7, 7}, "too large"},
 		"partly downloaded":       {[]int{5, 12}, "message 12 is only partly downloaded"},
+		"cut short":               {[]int{5, 14}, "message 14 is cut short on the server"},
+		"over the size limit":     {[]int{5, 15}, "message 15 is too large to be read whole"},
 		"not downloaded":          {[]int{5, 13}, "message 13 is not downloaded"},
 		"no such message":         {[]int{5, 99}, "message 99 was not found"},
 		"a good file beside it":   {[]int{12}, "nothing was saved or sent"},
@@ -1356,6 +1362,7 @@ func TestMailAttachMessageRefusesTheWholeCallBeforeMailIsAsked(t *testing.T) {
 		r := newMailRig(t)
 		r.store.raw = map[int64][]byte{5: rfc822(mailOriginal), 7: big, 12: rfc822(mailOriginal)}
 		r.store.partialIDs, r.store.noFileIDs = []int64{12}, []int64{13}
+		r.store.originalErr = map[int64]error{14: mail.ErrCutShort, 15: mail.ErrTooLarge}
 		res := r.call(t, "mail_send_new", map[string]any{"to": []string{"a@example.org"}, "attach_message": c.ids,
 			"attachments": []map[string]any{{"name": "a.txt", "data_base64": "YQ=="}}})
 		if !res.IsError || !strings.Contains(res.text(), c.want) {

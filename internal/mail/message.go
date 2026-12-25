@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -329,6 +330,12 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 // message in its partial form, or the file is cut short or over the size limit.
 var ErrPartial = errors.New("message is only partly downloaded")
 
+// The two ways a file of a message can stop short of it; both are ErrPartial.
+var (
+	ErrCutShort = fmt.Errorf("%w: its file is cut short", ErrPartial)
+	ErrTooLarge = fmt.Errorf("%w: it is over the size limit", ErrPartial)
+)
+
 // Inspection is where one message came from and where it leads.
 type Inspection struct {
 	Mailbox  string
@@ -357,11 +364,15 @@ func (s *Store) Inspect(ctx context.Context, id int64) (Inspection, error) {
 // than a copy that is not the whole message.
 func (s *Store) Original(ctx context.Context, id int64) ([]byte, error) {
 	_, data, cut, partial, err := s.stored(ctx, id)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	if cut || partial {
+	case partial:
 		return nil, ErrPartial
+	case cut && len(data) >= mime.DefaultLimits().MaxMessageBytes:
+		return nil, ErrTooLarge
+	case cut:
+		return nil, ErrCutShort
 	}
 	return data, nil
 }
