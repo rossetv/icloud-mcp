@@ -44,6 +44,7 @@ type Config struct {
 	UploadLocalRoutes map[string]string `json:"upload_local_routes"`
 	UploadJPEG        map[string]JPEG   `json:"upload_jpeg"`
 	DropSecretFile    string            `json:"drop_secret_file"`
+	UploadSecretFile  string            `json:"upload_secret_file"`
 	Limits            Limits            `json:"-"`
 	RawLimits         limitsFile        `json:"limits"`
 
@@ -51,6 +52,8 @@ type Config struct {
 	GatewaySecret Secret `json:"-"`
 	// DropSecret is empty when no drop secret file is configured.
 	DropSecret Secret `json:"-"`
+	// UploadSecret is empty when no upload secret file is configured.
+	UploadSecret Secret `json:"-"`
 }
 
 // JPEG says that an app gets a HEIC photo as a JPEG, and how large it may be. A
@@ -69,6 +72,9 @@ func (c Config) JPEGFor(prefix string) (JPEG, bool) {
 
 // OwnDropLink is what a link to this app's own /drop starts with.
 func (c Config) OwnDropLink() string { return "https://" + c.PublicHost + "/drop#" }
+
+// UploadURL is where Claude uploads a file from its own sandbox.
+func (c Config) UploadURL() string { return "https://" + c.PublicHost + "/upload" }
 
 // Auth selects exactly one way of proving who is calling.
 type Auth struct {
@@ -171,6 +177,21 @@ func load(path string, fc fileCheck) (Config, error) {
 		}
 		cfg.DropSecret = s
 	}
+	if cfg.UploadSecretFile != "" && filepath.IsAbs(cfg.UploadSecretFile) {
+		s, err := fc.readSecretIn(cfg.UploadSecretFile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("upload_secret_file: %w", err))
+		}
+		for _, other := range []struct {
+			name   string
+			secret Secret
+		}{{"gateway_secret_file", cfg.GatewaySecret}, {"auth.token_file", cfg.Auth.Token}, {"drop_secret_file", cfg.DropSecret}} {
+			if s.IsSet() && s == other.secret {
+				errs = append(errs, fmt.Errorf("upload_secret_file: must not hold the same secret as %s", other.name))
+			}
+		}
+		cfg.UploadSecret = s
+	}
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
@@ -205,6 +226,10 @@ func (c *Config) validate() []error {
 
 	if c.DropSecretFile != "" && !filepath.IsAbs(c.DropSecretFile) {
 		bad("drop_secret_file: must be an absolute path")
+	}
+
+	if c.UploadSecretFile != "" && !filepath.IsAbs(c.UploadSecretFile) {
+		bad("upload_secret_file: must be an absolute path")
 	}
 
 	if c.TranscribeURL != "" {

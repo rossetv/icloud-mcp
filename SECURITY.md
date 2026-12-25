@@ -4,7 +4,7 @@
 
 ## What a request to /mcp must pass
 
-![Seven checks for a request to /mcp, in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop, when it is set, has its own checks: host, no Origin, the drop secret, a one-time code, size and rate.](docs/images/checks.svg)
+![Seven checks for a request to /mcp, in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop and /upload, when set, have their own checks: host, no Origin, a secret each, a one-time code, size and rate.](docs/images/checks.svg)
 
 The program does not trust the proxy to have signed you in. It checks the Cloudflare Access token itself: signature,
 issuer, expiry, audience and your email. A wrong sign-in or proxy secret waits a second for its answer, four at a time,
@@ -20,28 +20,49 @@ The secret proves only that the caller knows it. You give it to your proxy, and 
 `upload_local_routes` is sent it. Whoever holds it and a live code chooses the file, its name, which app it says it
 comes from and since when, and the question repeats that.
 
-Before `mail_send_handed_files` or `messages_send_handed_file` sends such a file, the question in the chat is written by
-this app from the file and recipient themselves, and the yes is tied to them (for a group, to exactly who is in it),
-works once and is void after a restart. Its limits:
+## Files Claude uploads
+
+With `upload_secret_file` set there is one more way in, `POST /upload`, for a file from Claude's own sandbox. It has no
+sign-in and runs no tool, and it is made to be reached from the internet, so two things guard it.
+
+This app takes a file only with the path, your `public_host`, no `Origin`, the upload secret and a one-time code from
+`create_upload_link`, which must be used within 5 minutes. The code is for one file, whose size and SHA-256 Claude gave
+beforehand: anything else is refused or deleted. A request without a live code is refused before its body is read, and
+cannot use up the two uploads at a time and 60 a minute that real ones get.
+
+Your proxy does the rest: [it says who may call, and how often](docs/connect.md#files-claude-uploads). The upload secret
+proves only that a request came through that proxy. If the proxy lets in Anthropic's addresses, remember that every
+Claude user shares them.
+
+The code stands in Claude's chat. Whoever reads it there within those minutes can upload only that same file, or use the
+code up.
+
+## Before a waiting file is sent
+
+Before `mail_send_handed_files` or `messages_send_handed_file` sends a file handed over or uploaded, the question in the
+chat is written by this app from the file and recipient themselves, and the yes is tied to them (for a group, to exactly
+who is in it), works once and is void after a restart. Its limits:
 
 - The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
-- The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and what cannot be seen
-  in it is replaced with `_` when it arrives, so no hidden character goes out in it. The question shows quote marks in
-  it as plain apostrophes, and only the first 80 characters and the ending of a name over 100; the file is sent under
-  its whole name.
+- For a file Claude uploaded, the question says "uploaded by Claude, from none of your apps". It may be one you put in the
+  chat, or one Claude made or fetched: this app cannot tell which.
+- The file's name was chosen by whoever made the file, or by Claude for its upload, and can mislead. It is shown in
+  quotes, and what cannot be seen in it is replaced with `_` when it arrives, so no hidden character goes out in it. The
+  question shows quote marks in it as plain apostrophes, and only the first 80 characters and the ending of a name over
+  100; the file is sent under its whole name.
 - Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
   read them before you say yes.
 - `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow in the connector's settings:
   the question shows the files, the recipients and the message, and nothing goes without Submit. The answer still comes through the Claude app, which this server has to trust.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
-  `mail_send_reply` is one of them, and can attach a handed-over file. The call names each such file, and this app
-  refuses it unless that is the name the file waits under (quote marks in it may be plain apostrophes), so an approval
-  that shows the call shows the real name. As above, that name can mislead.
-- `calendar_add_attachments`, which can put a handed-over file on an event, asks nothing itself either. As for a file
-  from mail or iCloud Drive, this app's only guard is that an event with guests takes none until the call says
+  `mail_send_reply` is one of them, and can attach a handed-over or uploaded file. The call names each such file, and
+  this app refuses it unless that is the name the file waits under (quote marks in it may be plain apostrophes), so an
+  approval that shows the call shows the real name. As above, that name can mislead.
+- `calendar_add_attachments`, which can put a handed-over or uploaded file on an event, asks nothing itself either. As
+  for a file from mail or iCloud Drive, this app's only guard is that an event with guests takes none until the call says
   [how many there are](#what-it-does-not-protect-you-from).
-- `mail_draft_reply`, `drive_create_file` and `drive_replace_file` take a handed-over file like any other content, and
-  ask nothing themselves.
+- `mail_draft_reply`, `drive_create_file` and `drive_replace_file` take a handed-over or uploaded file like any other
+  content, and ask nothing themselves.
 - Once a file is on a draft, the other send tools treat it like any attachment and do not name it: read the draft in Mail
   before you approve sending it.
 
@@ -68,7 +89,7 @@ entitlements than your checkout does, and signs it again with your local identit
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
   connector's settings is; `mail_send_handed_files` and `messages_send_handed_file` ask you themselves. If you list apps in
-  `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
+  `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since a copy does not ask you first. A copy goes nowhere else: only root can
   change that list. Nothing checks whose account made the link. Such text could also ask for a file on an event that
   strangers see. An event with guests takes a file only from a call that says how many there are. That protects you only
   when a person approves the call and sees the number: without approval, Claude can fill it in itself. People a calendar

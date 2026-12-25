@@ -3,11 +3,14 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +28,10 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
-const testOwnLink = "https://mcp.example.com/drop#"
+const (
+	testOwnLink   = "https://mcp.example.com/drop#"
+	testUploadURL = "https://mcp.example.com/upload"
+)
 
 func testWaiting(t *testing.T) *waiting.Store {
 	t.Helper()
@@ -103,7 +109,7 @@ func newHandedRig(t *testing.T) *handedRig {
 func (r *handedRig) start(t *testing.T) {
 	t.Helper()
 	book := added.Open(r.path)
-	d := testDeps(r.audit, ContactTools(r.people, book), HandedTools(r.store, testOwnLink, r.mail, r.chats, r.sender,
+	d := testDeps(r.audit, ContactTools(r.people, book), HandedTools(r.store, testOwnLink, testUploadURL, r.mail, r.chats, r.sender,
 		func(context.Context) (NameOf, error) {
 			r.reads++
 			return func(h string) (string, []string, error) {
@@ -637,6 +643,83 @@ func TestHandedQuestionReadsTheContactsOnceForAllItNames(t *testing.T) {
 		r.reads = 0
 		if r.ask(t, tool, args); r.reads != 1 {
 			t.Errorf("%s: the contacts were read %d times", tool, r.reads)
+		}
+	}
+}
+
+func uploadArgs(name, content string) m {
+	return m{"filename": name, "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content))), "size": len(content)}
+}
+
+func TestAnUploadedFileIsSentOnlyAfterAQuestionThatSaysClaudeUploadedIt(t *testing.T) {
+	r := newHandedRig(t)
+	res := r.call(t, uploadLinkTool, uploadArgs("plan'; rm x.pdf", pdf), "", "")
+	var out uploadLinkOut
+	if err := json.Unmarshal(res.StructuredContent, &out); err != nil || res.IsError {
+		t.Fatalf("%v: %s", err, res.text())
+	}
+	if left := out.Expires.Sub(out.UploadBy); left != waiting.TTL-waiting.UploadBy {
+		t.Errorf("the command stops working %v before the file does", left)
+	}
+	token := regexp.MustCompile(`^curl -sS --fail-with-body -w '\\n%\{http_code\}\\n' -X POST -H 'X-Upload-Token: ([A-Za-z0-9_-]{43})' --data-binary '@FILE' 'https://mcp\.example\.com/upload'$`).FindStringSubmatch(out.Command)
+	if token == nil {
+		t.Fatalf("command %q", out.Command)
+	}
+	if _, err := r.store.TakeUpload(token[1], strings.NewReader(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	args := m{"file_id": out.FileID, "to": "+15555550123"}
+	words, state := r.ask(t, handedMessagesTool, args)
+	has(t, words, "‘plan'; rm x.pdf’ (PDF, 17 bytes, uploaded by Claude, from none of your apps)")
+	r.nothingSent(t)
+	if res := r.call(t, handedMessagesTool, args, state, "accept"); res.IsError || len(r.sender.sent) != 1 {
+		t.Fatalf("sent %v: %s", r.sender.sent, res.text())
+	}
+	var tools []string
+	for _, e := range r.audit.all() {
+		if slices.Contains(e.ItemIDs, out.FileID) {
+			tools = append(tools, e.Tool)
+		}
+	}
+	if !slices.Contains(tools, uploadLinkTool) || !slices.Contains(tools, handedMessagesTool) {
+		t.Errorf("the file_id is in the audit lines of %v only", tools)
+	}
+}
+
+func TestAnUploadLinkIsMadeOnlyForAFileThatCanBeTaken(t *testing.T) {
+	r := newHandedRig(t)
+	for want, change := range map[string]m{
+		"filename": {"filename": " "}, "255": {"filename": strings.Repeat("n", 256)},
+		"sha256": {"sha256": strings.Repeat("a", 62)}, "64 hex": {"sha256": strings.Repeat("g", 64)},
+		"1 to 31457280": {"size": 0}, "larger": {"size": waiting.MaxFileBytes + 1},
+	} {
+		args := uploadArgs("a.pdf", pdf)
+		for k, v := range change {
+			args[k] = v
+		}
+		res := r.call(t, uploadLinkTool, args, "", "")
+		if !res.IsError {
+			t.Errorf("%v: a link was made", change)
+		}
+		has(t, res.text(), "no link was made", want)
+	}
+}
+
+func TestEachDoorBringsOnlyItsOwnLinkTool(t *testing.T) {
+	for _, c := range []struct {
+		link, upload string
+	}{{testOwnLink, ""}, {"", testUploadURL}, {testOwnLink, testUploadURL}} {
+		var names []string
+		for _, tool := range listTools(t, HandedTools(testWaiting(t), c.link, c.upload, &fakeMailApp{}, &fakeChats{}, &fakeSender{}, noName, testBook(t))) {
+			names = append(names, tool.Name)
+			for name, open := range map[string]bool{handedLinkTool: c.link != "", uploadLinkTool: c.upload != ""} {
+				if !open && strings.Contains(tool.Description, name) {
+					t.Errorf("%s names %s, which is not there", tool.Name, name)
+				}
+			}
+		}
+		if slices.Contains(names, handedLinkTool) != (c.link != "") || slices.Contains(names, uploadLinkTool) != (c.upload != "") || !slices.Contains(names, handedMailTool) {
+			t.Errorf("link %q, upload %q: %v", c.link, c.upload, names)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -282,6 +283,8 @@ func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
 		PublicHost: "mcp.example.com",
 		Auth:       config.Auth{Mode: config.ModeToken, Token: config.NewSecret(strings.Repeat("example-", 5))},
 		AuditLog:   auditLog,
+		// Alone, without the drop secret: each door opens by itself.
+		UploadSecret: config.NewSecret(strings.Repeat("upload--", 5)),
 		Limits: config.Limits{MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20,
 			CallTimeoutSeconds: 60, RequestsPerMinute: 60},
 	}
@@ -323,6 +326,23 @@ func TestServeStartsInItsOwnTemporaryFolderAndAsksForPermissions(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Error("removed a folder that is not ours")
+	}
+	for path, want := range map[string]string{"/upload": "create_upload_link", "/drop": `{"error":"not found"}`} {
+		req, err := http.NewRequest(http.MethodPost, "http://"+listen+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = cfg.PublicHost
+		req.Header.Set("X-Upload-Secret", cfg.UploadSecret.Reveal())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), want) {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
 	}
 	cancel()
 	if err := <-done; err != nil {

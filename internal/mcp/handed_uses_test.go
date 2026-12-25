@@ -349,7 +349,7 @@ func TestOnlyAServerThatTakesHandedOverFilesOffersThemToDriveAndReplies(t *testi
 			if !slices.Contains(takes, tool.Name) {
 				continue
 			}
-			if n++; strings.Contains(tool.Description, handedLinkTool) != (store != nil) {
+			if n++; strings.Contains(tool.Description, "one-time link") != (store != nil) || strings.Contains(tool.Description, handedLinkTool) || strings.Contains(tool.Description, "upload") {
 				t.Errorf("with a store %t: %s: %q", store != nil, tool.Name, tool.Description)
 			}
 		}

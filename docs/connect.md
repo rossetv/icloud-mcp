@@ -71,6 +71,7 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `upload_local_routes` | `{}` | optional; the same apps, reached on this Mac; see [Upload links](#upload-links) |
 | `upload_jpeg` | `{}` | optional; apps that get a HEIC photo as a JPEG; see [Upload links](#upload-links) |
 | `drop_secret_file` | `""` | optional; lets other apps hand files over; see [Handed-over files](#handed-over-files) |
+| `upload_secret_file` | `""` | optional; lets Claude upload files from the chat; see [Files Claude uploads](#files-claude-uploads) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |
@@ -148,8 +149,9 @@ or proxies you trust with it.
 
 ## Handed-over files
 
-To [send a file that another app holds, put it on an event or save it in iCloud Drive](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
-secret, different from the gateway's and, in token mode, from the token:
+To [send a file that another app holds, put it on an event or in a mail reply, or save it in iCloud
+Drive](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a secret, different from the gateway's
+and, in token mode, from the token:
 
 ```
 cd "/Library/Application Support/icloud-mcp"
@@ -202,3 +204,51 @@ reverse_proxy 127.0.0.1:8765 {
 ```
 
 A proxy that lets your apps in must set `X-Drop-From` itself, from which app called, never from what the caller sent.
+
+## Files Claude uploads
+
+To let Claude [use a file from the chat in the same ways](tools.md#files-between-apps), such as a picture or a PDF, this
+app takes it in at `POST /upload`. Claude's sandbox calls that address from the internet and cannot sign in, so set this
+up only behind a proxy of your own that can do all of the list below. A Cloudflare Tunnel straight to this app cannot:
+leave the setting out there.
+
+Make a secret, different from every other one:
+
+```
+cd "/Library/Application Support/icloud-mcp"
+sudo install -m 0600 -o "$(id -un)" -g wheel /dev/null upload-secret
+openssl rand -hex 32 | sudo tee upload-secret >/dev/null
+```
+
+```json
+"upload_secret_file": "/Library/Application Support/icloud-mcp/upload-secret"
+```
+
+Then restart the app as above. Versions that do not know this setting do not start with it, so take it out before you go
+back to one.
+
+**The proxy must guard `/upload` itself.** The secret proves to this app only that a request came through your proxy, not
+who sent it. For exactly `/upload`, with no query, the proxy must:
+
+- let in only the addresses you list, such as those Anthropic publishes and your own. Judge by the connection itself, or by
+  a header that only a service in front of your proxy, such as Cloudflare, can set, never by one the caller can write.
+  Every Claude user shares Anthropic's addresses, so the list alone proves nothing;
+- take only a `POST` with one `X-Upload-Token` of 43 letters, digits, `-` or `_`, and a `Content-Length` of at most
+  31457280 (30 MiB);
+- limit how many requests come in a minute and at once, for each address and for all together;
+- remove `X-Upload-Secret` and every `X-Drop-*` header that comes from outside, then add the secret itself;
+- pass the body on as it arrives, without storing it first, and allow it 10 minutes;
+- ask for no sign-in here, and still ask for it at `/mcp`.
+
+What it passes on to `http://127.0.0.1:8765/upload`:
+
+| Header | |
+|---|---|
+| `Host` | your `public_host` |
+| `X-Upload-Secret` | the secret |
+| `X-Upload-Token` | as Claude sent it |
+| `Content-Length` | as Claude sent it |
+
+The body is the file. An answer of 201 means it waits; otherwise `{"error": "..."}` says what Claude should do next.
+
+In Claude's settings, under Capabilities, network egress must be on and must let the sandbox reach your `public_host`.

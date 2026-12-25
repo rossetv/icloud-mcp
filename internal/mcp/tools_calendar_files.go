@@ -36,7 +36,7 @@ type eventFileIn struct {
 	Path      string `json:"path,omitempty" jsonschema:"a file in iCloud Drive, as drive_list and drive_search give it"`
 	MessageID int64  `json:"message_id,omitempty" jsonschema:"or a mail, with index"`
 	Index     int    `json:"index,omitempty" jsonschema:"attachment index from mail_read"`
-	FileID    string `json:"file_id,omitempty" jsonschema:"or a handed-over file that has arrived"`
+	FileID    string `json:"file_id,omitempty" jsonschema:"or a handed-over or uploaded file that has arrived"`
 }
 
 type addEventFilesIn struct {
@@ -77,9 +77,9 @@ const wholeRepeat = " A repeating event has one set of attachments for every occ
 func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 	from, handedHelp := "from iCloud Drive or from a mail", ""
 	if files.Handed != nil {
-		from = "from iCloud Drive, from a mail, or handed over by another app (see " + handedLinkTool + ")"
-		handedHelp = "When the call is refused or fails, a handed-over file waits on until its time is up: call again with the same file_id. " +
-			"When it succeeds the file_id is used up, even if the answer says a file was not kept: to attach the file again, or to another event, get a new link and hand it over again. "
+		from = "from iCloud Drive, from a mail, or " + handedFrom
+		handedHelp = "When the call is refused or fails, such a file waits on until its time is up: call again with the same file_id. " +
+			"When it succeeds the file_id is used up, even if the answer says a file was not kept: to attach the file again, or to another event, get a new link and bring it here again. "
 	}
 	Destructive(ts, Tool{Name: "calendar_add_attachments", OpenWorld: true,
 		Description: "Attach files to an existing event, " + from + ". The original stays where it is, and nothing is downloaded or copied by you. " + handedHelp +

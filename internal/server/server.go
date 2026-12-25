@@ -1,6 +1,7 @@
 // Package server is the HTTP front: it refuses everything that is not a
 // well-formed, authenticated request to /mcp before the MCP handler sees it,
-// or a file handed to /drop by an app that knows the drop secret.
+// a file handed to /drop by an app that knows the drop secret, or one Claude
+// uploads to /upload through a proxy that knows the upload secret.
 package server
 
 import (
@@ -62,7 +63,10 @@ type Options struct {
 	// DropSecret opens POST /drop, which puts files into Drop. Without it
 	// there is no such path.
 	DropSecret []byte
-	Drop       *waiting.Store
+	// UploadSecret opens POST /upload, which puts files into Drop too. Without it
+	// there is no such path.
+	UploadSecret []byte
+	Drop         *waiting.Store
 
 	MaxRequestBytes  int64
 	MaxResponseBytes int64
@@ -112,8 +116,9 @@ type front struct {
 	bound    int64
 	wake     chan struct{} // closed and replaced each time weight is released
 
-	rate, dropRate bucket
-	drops          chan struct{} // holds one entry for each file being taken in
+	rate, dropRate, uploadRate bucket
+	// Each holds one entry for each file being taken in.
+	drops, uploads chan struct{}
 }
 
 // bucket is a token bucket refilled over a minute.
@@ -141,6 +146,8 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		return nil, errors.New("server: limits must be positive")
 	case opts.DropSecret != nil && (opts.Drop == nil || len(opts.DropSecret) < minTokenBytes || equal(opts.DropSecret, opts.GatewaySecret) || equal(opts.DropSecret, opts.Token)):
 		return nil, fmt.Errorf("server: the drop secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
+	case opts.UploadSecret != nil && (opts.Drop == nil || len(opts.UploadSecret) < minTokenBytes || equal(opts.UploadSecret, opts.GatewaySecret) || equal(opts.UploadSecret, opts.Token) || equal(opts.UploadSecret, opts.DropSecret)):
+		return nil, fmt.Errorf("server: the upload secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
 	case opts.MaxRequestBytes > math.MaxInt64/(2*bodyCost):
 		return nil, errors.New("server: request limit too large")
 	}
@@ -162,13 +169,15 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 	}
 	return &front{
 		opts: opts, mcp: mcp, log: log,
-		host:     strings.ToLower(opts.PublicHost),
-		rate:     newBucket(opts.RequestsPerMinute, opts.now()),
-		dropRate: newBucket(dropsPerMinute, opts.now()),
-		drops:    make(chan struct{}, dropsAtOnce),
-		fails:    make(chan struct{}, failSlots),
-		wake:     make(chan struct{}),
-		bound:    flightBound(opts.MaxRequestBytes, opts.MemoryLimit),
+		host:       strings.ToLower(opts.PublicHost),
+		rate:       newBucket(opts.RequestsPerMinute, opts.now()),
+		dropRate:   newBucket(dropsPerMinute, opts.now()),
+		uploadRate: newBucket(uploadsPerMinute, opts.now()),
+		drops:      make(chan struct{}, dropsAtOnce),
+		uploads:    make(chan struct{}, uploadsAtOnce),
+		fails:      make(chan struct{}, failSlots),
+		wake:       make(chan struct{}),
+		bound:      flightBound(opts.MaxRequestBytes, opts.MemoryLimit),
 	}, nil
 }
 
@@ -333,6 +342,10 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		f.serveDrop(rec, req)
 		return
 	}
+	if f.opts.UploadSecret != nil && req.URL.Path == uploadPath {
+		f.serveUpload(rec, req)
+		return
+	}
 	if !f.check(rec, req) {
 		return
 	}
@@ -470,9 +483,9 @@ func (f *front) release(weight int64) {
 	f.flightMu.Unlock()
 }
 
-// quietKinds are refusals any local process can cause before it signs in; only a
+// quietKinds are refusals that need no secret of the caller's own; only a
 // few of them a second are logged, so they cannot fill the log.
-var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "method": true, "content_type": true}
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "method": true, "content_type": true}
 
 const refusedLogsPerSecond = 5
 

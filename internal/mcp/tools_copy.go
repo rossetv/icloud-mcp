@@ -33,25 +33,28 @@ const maxHEICSide = 4096
 type Copies struct {
 	uploads *upload.Client
 	jpeg    func(prefix string) (config.JPEG, bool)
-	own     string         // what a link to this app's own /drop starts with
-	store   *waiting.Store // where such a file waits; nil when this app takes none
+	own     string         // what a link to this app's own /drop starts with; empty when there is no /drop
+	store   *waiting.Store // where files wait for a use; nil when this app takes none
 	turns   chan struct{}  // holds one entry for each copy under way
 }
 
 // NewCopies copies to the apps uploads accepts, and to this app's own waiting
-// store when there is one.
+// store when there is one and it has a /drop, whose links start with ownLink.
 func NewCopies(uploads *upload.Client, jpeg func(prefix string) (config.JPEG, bool), ownLink string, store *waiting.Store) *Copies {
+	if store == nil {
+		ownLink = ""
+	}
 	return &Copies{uploads: uploads, jpeg: jpeg, own: ownLink, store: store, turns: make(chan struct{}, maxUploads)}
 }
 
 func (c *Copies) offered() bool {
-	return c != nil && (c.store != nil || len(c.uploads.Prefixes()) > 0)
+	return c != nil && (c.own != "" || len(c.uploads.Prefixes()) > 0)
 }
 
 // prefixes are what an accepted link starts with.
 func (c *Copies) prefixes() []string {
 	p := c.uploads.Prefixes()
-	if c.store != nil {
+	if c.own != "" {
 		p = append(p[:len(p):len(p)], c.own)
 	}
 	return p
@@ -68,7 +71,7 @@ func (c *Copies) pointer(to, tool string) string {
 // describe is what the descriptions of the copy tools say alike.
 func (c *Copies) describe() string {
 	own := ""
-	if c.store != nil {
+	if c.own != "" {
 		own = "To send it to a person by email or iMessage, to put a file from Messages on a calendar event, or to save one from mail or Messages in iCloud Drive, get the link with create_handed_file_link instead: the file then waits on this Mac, and nothing is sent yet. "
 	}
 	return "Its bytes go from this Mac straight to that app, so never copy them yourself. " +
@@ -123,7 +126,7 @@ func (c *Copies) copyTo(ctx context.Context, link, place string, read func(conte
 	if err != nil {
 		return copiedOut{}, errors.Join(Problem("nothing was sent: "+message(err, false)+"; if you cannot put that right, skip this file and report it"), err)
 	}
-	if c.store != nil {
+	if c.own != "" {
 		if code, ok := strings.CutPrefix(link, c.own); ok {
 			return c.keep(code, place, f)
 		}

@@ -15,7 +15,8 @@ connector's settings in Claude; `mail_send_handed_files` and `messages_send_hand
 
 If your other apps take or hand out one-time file links, a file can also go between them without passing through Claude,
 and a file they hand over can go by email or iMessage after a question in the chat, or on a calendar event, in a mail
-reply or into iCloud Drive: [files between apps](docs/tools.md#files-between-apps).
+reply or into iCloud Drive: [files between apps](docs/tools.md#files-between-apps). With one more setting, Claude can
+[upload a file from the chat](docs/connect.md#files-claude-uploads), such as a picture, to use it the same way.
 
 ## Install
 

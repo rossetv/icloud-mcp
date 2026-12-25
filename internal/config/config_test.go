@@ -44,12 +44,13 @@ func (e env) cf(over map[string]string) string {
 		"routes":     `{}`,
 		"jpeg":       `{}`,
 		"drop":       `""`,
+		"upload":     `""`,
 	}
 	for k, v := range over {
 		m[k] = v
 	}
-	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s,"upload_local_routes":%s,"upload_jpeg":%s,"drop_secret_file":%s}`,
-		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"], m["routes"], m["jpeg"], m["drop"])
+	return fmt.Sprintf(`{"listen":%s,"allow_non_loopback":%s,"public_host":%s,"auth":%s,"gateway_secret_file":%s,"audit_log":%s,"limits":%s,"transcribe_url":%s,"upload_links":%s,"upload_local_routes":%s,"upload_jpeg":%s,"drop_secret_file":%s,"upload_secret_file":%s}`,
+		m["listen"], m["allow"], m["host"], m["auth"], m["gateway"], m["audit"], m["limits"], m["transcribe"], m["uploads"], m["routes"], m["jpeg"], m["drop"], m["upload"])
 }
 
 func (e env) load(t *testing.T, body string) (Config, error) {
@@ -136,6 +137,7 @@ func TestLoadRefusals(t *testing.T) {
 		{"transcribe url without path", map[string]string{"transcribe": `"http://127.0.0.1:8178"`}, "transcribe_url"},
 		{"gateway file relative", map[string]string{"gateway": `"gw"`}, "gateway_secret_file"},
 		{"drop file relative", map[string]string{"drop": `"drop"`}, "drop_secret_file"},
+		{"upload file relative", map[string]string{"upload": `"upload"`}, "upload_secret_file"},
 		{"limit zero", map[string]string{"limits": `{"requests_per_minute":0}`}, "requests_per_minute"},
 		{"limit negative", map[string]string{"limits": `{"call_timeout_seconds":-1}`}, "call_timeout_seconds"},
 		{"limit too big", map[string]string{"limits": `{"max_request_bytes":99999999999}`}, "max_request_bytes"},
@@ -383,6 +385,29 @@ func TestLoadTakesADropSecretOfItsOwn(t *testing.T) {
 	}
 	if _, err := e.load(t, e.cf(map[string]string{"drop": fmt.Sprintf("%q", outside)})); err == nil || !strings.Contains(err.Error(), "must be inside") {
 		t.Errorf("outside the secret folder: %v", err)
+	}
+}
+
+func TestLoadTakesAnUploadSecretThatIsNoOther(t *testing.T) {
+	e := newEnv(t)
+	drop, upload := filepath.Join(e.dir, "drop"), filepath.Join(e.dir, "upload")
+	const dropped, own = "drop-secret-0123456789abcdef0123456789", "upload-secret-0123456789abcdef0123456789"
+	load := func(secret string) (Config, error) {
+		for file, s := range map[string]string{drop: dropped, upload: secret} {
+			if err := os.WriteFile(file, []byte(s+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e.load(t, e.cf(map[string]string{"auth": fmt.Sprintf(`{"mode":"token","token_file":%q}`, e.tokenFile),
+			"drop": fmt.Sprintf("%q", drop), "upload": fmt.Sprintf("%q", upload)}))
+	}
+	if cfg, err := load(own); err != nil || cfg.UploadSecret.Reveal() != own || cfg.UploadURL() != "https://icloud.example.com/upload" {
+		t.Errorf("got %v", err)
+	}
+	for other, secret := range map[string]string{"gateway_secret_file": secretB, "auth.token_file": secretA, "drop_secret_file": dropped, "at least": "short"} {
+		if _, err := load(secret); err == nil || !strings.Contains(err.Error(), "upload_secret_file: ") || !strings.Contains(err.Error(), other) || strings.Contains(err.Error(), secret+"\n") {
+			t.Errorf("%s: got %v", other, err)
+		}
 	}
 }
 
