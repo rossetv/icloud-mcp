@@ -130,7 +130,7 @@ type driveWriteIn struct {
 	Path   string  `json:"path" jsonschema:"where to save the file, relative to iCloud Drive; the folder must exist"`
 	Text   *string `json:"text,omitempty" jsonschema:"the file's content as text; give this, base64 or file_id"`
 	Base64 *string `json:"base64,omitempty" jsonschema:"the file's content as base64, for binary files; give this, text or file_id"`
-	FileID string  `json:"file_id,omitempty" jsonschema:"a handed-over file that has arrived; give this, text or base64"`
+	FileID string  `json:"file_id,omitempty" jsonschema:"a handed-over or uploaded file that has arrived; give this, text or base64"`
 }
 
 func (in driveWriteIn) AuditTargets() []string {
@@ -192,7 +192,7 @@ func DriveTools(d DriveStore, copies *Copies) Register {
 		handed := copies.handed()
 		from, help := "", ""
 		if handed != nil {
-			from, help = ", or from a handed-over file (see "+handedLinkTool+")", handedHelp
+			from, help = ", or from a file "+handedFrom, handedHelp
 		}
 
 		Read(ts, Tool{
@@ -352,7 +352,7 @@ func writeDriveFile(ctx context.Context, d DriveStore, handed *waiting.Store, in
 		}
 		defer func() { settleHanded(handed, files, saved, 0) }()
 		if data, err = os.ReadFile(files[0].Path); err != nil {
-			return driveWriteOut{}, errors.Join(Problem("nothing was saved: the handed-over file could not be read"), err)
+			return driveWriteOut{}, errors.Join(Problem("nothing was saved: the waiting file could not be read"), err)
 		}
 	}
 	w, err := d.Write(ctx, in.Path, data, overwrite)

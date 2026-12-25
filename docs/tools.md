@@ -33,7 +33,8 @@ anything to anybody, though people you share a calendar or folder with see what 
 `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
 which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
 Claude app, which this server has to trust. Keep every other "Asks you first" tool on needs approval: it has no
-question of its own.
+question of its own. Once a file is on a draft, the tools that send do not name it: read the draft in Mail before you
+approve sending it.
 
 If several people use an app you copy to, know that the link says whose account takes the file: a message that steers
 Claude could have it filed in another person's. Keep the copy tools on needs approval if that matters.
@@ -61,8 +62,8 @@ another app or Messages on an event, in a mail reply or in iCloud Drive:
    file waits on, unless it was a reply that may have been sent: that uses the file up too.
 
 For a file Claude has itself, such as a picture or PDF from the chat, `create_upload_link` takes the place of steps 1
-and 2. Claude gives the file's name, size and SHA-256 and gets a `file_id` and a command, which it runs in its sandbox
-within 5 minutes. The command uploads that one file, once.
+and 2; step 3 is the same. Claude gives the file's name, size and SHA-256 and gets a `file_id` and a command, which it
+runs in its sandbox within 5 minutes. The command uploads that one file, once.
 
 A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 

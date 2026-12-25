@@ -47,17 +47,17 @@ who is in it), works once and is void after a restart. Its limits:
 - For a file Claude uploaded, the question says "uploaded by Claude, from none of your apps". It may be one you put in the
   chat, or one Claude made or fetched: this app cannot tell which.
 - The file's name was chosen by whoever made the file, or by Claude for its upload, and can mislead. It is shown in
-  quotes, and what cannot be seen in it is replaced with `_` when it arrives, so no hidden character goes out in it. The question
-  shows quote marks in it as plain apostrophes, and only the first 80 characters and the ending of a name over 100; the
-  file is sent under its whole name.
+  quotes, and what cannot be seen in it is replaced with `_` when it arrives, so no hidden character goes out in it. The
+  question shows quote marks in it as plain apostrophes, and only the first 80 characters and the ending of a name over
+  100; the file is sent under its whole name.
 - Claude writes the subject and message. It can type into them, or into any ordinary send, text it has read elsewhere:
   read them before you say yes.
 - `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow in the connector's settings:
   the question shows the files, the recipients and the message, and nothing goes without Submit. The answer still comes through the Claude app, which this server has to trust.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
-  `mail_send_reply` is one of them, and can attach a waiting file. The call names each such file, and this app
-  refuses it unless that is the name the file waits under (quote marks in it may be plain apostrophes), so an approval
-  that shows the call shows the real name. As above, that name can mislead.
+  `mail_send_reply` is one of them, and can attach a handed-over or uploaded file. The call names each such file, and
+  this app refuses it unless that is the name the file waits under (quote marks in it may be plain apostrophes), so an
+  approval that shows the call shows the real name. As above, that name can mislead.
 - `calendar_add_attachments`, which can put a handed-over or uploaded file on an event, asks nothing itself either. As
   for a file from mail or iCloud Drive, this app's only guard is that an event with guests takes none until the call says
   [how many there are](#what-it-does-not-protect-you-from).

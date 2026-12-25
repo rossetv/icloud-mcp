@@ -1,5 +1,5 @@
-// Package waiting keeps a file another app has handed over, or Claude has uploaded, until it is sent, attached or
-// dropped, or its time is up.
+// Package waiting keeps a file another app has handed over, or Claude has uploaded, until it is sent, attached,
+// saved or dropped, or its time is up.
 //
 // The one-time code is kept only as its SHA-256. No error names a code, a file or a path.
 package waiting
@@ -43,15 +43,15 @@ const (
 
 // What a caller is told when refused.
 var (
-	ErrTooMany   = errors.New("too many files are already waiting; send or drop one, or try again later")
-	ErrNoRoom    = errors.New("the files already waiting leave no room for this one; send or drop one, or try again later")
+	ErrTooMany   = errors.New("too many files are already waiting; use one of them, or try again later")
+	ErrNoRoom    = errors.New("the files already waiting leave no room for this one; use one of them, or try again later")
 	ErrNoLink    = errors.New("this link does not work: it is unknown, already used or expired")
 	ErrTooLarge  = errors.New("the file is too large: 30 MiB at most")
 	ErrBroken    = errors.New("the file did not arrive whole; make a new link")
 	ErrNotSaid   = errors.New("the bytes are not those of the file the link was made for; make a new link")
 	ErrBadSource = errors.New("the file does not say which app it comes from")
-	ErrNotHere   = errors.New("a file is not waiting: it has not arrived, has expired, or was already sent, attached or dropped")
-	ErrChanged   = errors.New("a file changed while it waited, so it was deleted; hand it over again")
+	ErrNotHere   = errors.New("a file is not waiting: it has not arrived, has expired, is in use by another call, or was already sent, attached, saved or dropped")
+	ErrChanged   = errors.New("a file changed while it waited, so it was deleted; bring it here again with a new link")
 
 	errStore = errors.New("the file could not be kept")
 )
@@ -60,9 +60,9 @@ var (
 type Status int
 
 const (
-	NotThere Status = iota // never made, sent, attached, dropped or failed to arrive: make a new link
+	NotThere Status = iota // never made, sent, attached, saved, dropped or failed to arrive: make a new link
 	Waiting                // the link is made and the file has not arrived
-	Here                   // the file can be sent or attached
+	Here                   // the file can be sent, attached or saved
 	Expired                // its time is up: make a new link
 )
 
@@ -83,7 +83,7 @@ type Upload struct {
 	SHA256 [sha256.Size]byte
 }
 
-// File is what is known of a handed-over file.
+// File is what is known of a waiting file.
 type File struct {
 	ID      string
 	Expires time.Time
@@ -140,7 +140,7 @@ type Store struct {
 func New(dir string) (*Store, error) {
 	folder := filepath.Join(dir, folderName)
 	if os.RemoveAll(folder) != nil || os.Mkdir(folder, 0o700) != nil {
-		return nil, errors.New("the folder for handed-over files cannot be prepared")
+		return nil, errors.New("the folder for waiting files cannot be prepared")
 	}
 	return &Store{folder: folder, files: map[string]*entry{}, codes: map[[sha256.Size]byte]*entry{}}, nil
 }

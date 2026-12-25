@@ -149,8 +149,9 @@ or proxies you trust with it.
 
 ## Handed-over files
 
-To [send a file that another app holds, put it on an event or save it in iCloud Drive](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a
-secret, different from the gateway's and, in token mode, from the token:
+To [send a file that another app holds, put it on an event or in a mail reply, or save it in iCloud
+Drive](tools.md#files-between-apps), this app takes it in at `POST /drop`. Make a secret, different from the gateway's
+and, in token mode, from the token:
 
 ```
 cd "/Library/Application Support/icloud-mcp"
@@ -206,10 +207,10 @@ A proxy that lets your apps in must set `X-Drop-From` itself, from which app cal
 
 ## Files Claude uploads
 
-To let Claude [use a file from the chat](tools.md#files-between-apps), such as a picture or a PDF, this app takes it in
-at `POST /upload`. Claude's sandbox calls that address from the internet and cannot sign in, so set this up only behind a
-proxy of your own that can do all of the list below. A Cloudflare Tunnel straight to this app cannot: leave the setting
-out there.
+To let Claude [use a file from the chat in the same ways](tools.md#files-between-apps), such as a picture or a PDF, this
+app takes it in at `POST /upload`. Claude's sandbox calls that address from the internet and cannot sign in, so set this
+up only behind a proxy of your own that can do all of the list below. A Cloudflare Tunnel straight to this app cannot:
+leave the setting out there.
 
 Make a secret, different from every other one:
 

@@ -40,7 +40,7 @@ const (
 	// Claude's command prints no headers, so the words say how long to wait.
 	uploadBusy     = "too many files are being uploaded at once. Nothing was kept, and the command still works until its upload_by time: wait for your other uploads to finish, or 5 seconds if you have none, then run it once more; if that fails too, stop and report it"
 	uploadTooOften = "too many uploads this minute. Nothing was kept, and the command still works until its upload_by time: wait %d seconds, then run it once more; if that fails too, stop and report it"
-	uploadNoRoom   = "nothing was kept: the files already waiting leave no room. Send or use one of them, then call create_upload_link again; if you cannot, stop and report it"
+	uploadNoRoom   = "nothing was kept: the files already waiting leave no room. Use one of them, then call create_upload_link again; if you cannot, stop and report it"
 	uploadFailed   = "the file could not be kept. Stop and report it"
 )
 
