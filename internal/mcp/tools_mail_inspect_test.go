@@ -172,3 +172,18 @@ func TestMailSyncSaysItOnlyAsked(t *testing.T) {
 		t.Errorf("%s", res.text())
 	}
 }
+
+func TestMailInspectSaysThatAnAttachedMailWasNotInspected(t *testing.T) {
+	attached := "--b\nContent-Type: message/rfc822\n\nContent-Type: text/html\n\n<a href=\"https://example.com/inner\">i</a>\n"
+	mail := "Content-Type: multipart/mixed; boundary=b\n\n" + attached
+	out, text := inspectRig(t, mail+"--b--\n").inspected(t)
+	if out.Note != "1 attached mail was not inspected; its links are not listed" || out.LinksCut || len(out.Links) != 0 {
+		t.Errorf("one: %s", text)
+	}
+	r := inspectRig(t, mail+attached+"--b--\n")
+	r.store.inPart = true
+	out, text = r.inspected(t)
+	if !strings.Contains(out.Note, "only in part") || !strings.HasSuffix(out.Note, ". 2 attached mails were not inspected; their links are not listed") {
+		t.Errorf("two, of a message held in part: %s", text)
+	}
+}

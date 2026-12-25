@@ -1,6 +1,9 @@
 package mcp
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 const inspectDescription = "Show where one message came from and where it leads: every header line as written and in order, " +
 	"every link in the HTML part with its text and exact address, and the addresses of remote images. " +
@@ -72,6 +75,16 @@ func (m *mailTools) inspect(ctx context.Context, in mailIdIn) (mailInspectOut, e
 		out.Note = "Mail on the server has not downloaded this message, so there is nothing to show"
 	case !got.Complete:
 		out.Note = "Mail on the server holds this message only in part, so something may be missing here, and its original cannot be attached"
+	}
+	if n := got.Attached; n > 0 {
+		said := "1 attached mail was not inspected; its links are not listed"
+		if n > 1 {
+			said = fmt.Sprintf("%d attached mails were not inspected; their links are not listed", n)
+		}
+		if out.Note != "" {
+			said = out.Note + ". " + said
+		}
+		out.Note = said
 	}
 	return out, nil
 }
