@@ -157,7 +157,7 @@ func notHere(status waiting.Status) string {
 	case waiting.Expired:
 		return "that file's time is up; get a new link with " + handedLinkTool + " and copy it again"
 	}
-	return "no file is waiting under that file_id: it was sent or attached, dropped after a no, or did not arrive. " +
+	return "no file is waiting under that file_id: it was sent or attached, dropped after a no, did not arrive, or is in use by another call just now. " +
 		"If it may have been sent or attached, look before handing it over again with a new link"
 }
 

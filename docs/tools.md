@@ -42,14 +42,17 @@ Claude could have it filed in another person's. Keep the copy tools on needs app
 `mail_copy_attachment_to_app`, `drive_copy_file_to_app` and `messages_copy_attachment_to_app` copy one file into another
 of your apps. They send nothing to anyone and do not ask you first, so a scheduled run can use them.
 
-To send a person a file that another app holds, or one from mail, iCloud Drive or Messages here, or to put it on an
-event:
+To send a person a file that another app holds, or one from mail, iCloud Drive or Messages here, or to put a file from
+another app or Messages on an event:
 
 1. `create_handed_file_link` gives a one-time link and a `file_id`.
 2. The app that has the file copies it to the link.
 3. `mail_send_handed_files` (up to 10 files) or `messages_send_handed_file` (one) asks you in the chat, and sends only
    on your yes. Or `calendar_add_attachments` puts it on an event (up to 10 files at once). That tool asks nothing
-   itself; an event with guests takes no file until Claude says how many there are.
+   itself; an event with guests takes no file until Claude says how many there are. Once it has worked, the `file_id` is
+   used up: another event needs a new link.
+
+A file from mail or iCloud Drive needs no link to go on an event: `calendar_add_attachments` takes it from there.
 
 For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
 sends the file.

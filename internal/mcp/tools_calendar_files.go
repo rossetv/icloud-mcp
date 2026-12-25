@@ -78,7 +78,8 @@ func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 	from, handedHelp := "from iCloud Drive or from a mail", ""
 	if files.Handed != nil {
 		from = "from iCloud Drive, from a mail, or handed over by another app (see " + handedLinkTool + ")"
-		handedHelp = "When nothing was attached, a handed-over file waits on until its time is up: call again with the same file_id. "
+		handedHelp = "When the call is refused or fails, a handed-over file waits on until its time is up: call again with the same file_id. " +
+			"When it succeeds the file_id is used up, even if the answer says a file was not kept: to attach the file again, or to another event, get a new link and hand it over again. "
 	}
 	Destructive(ts, Tool{Name: "calendar_add_attachments", OpenWorld: true,
 		Description: "Attach files to an existing event, " + from + ". The original stays where it is, and nothing is downloaded or copied by you. " + handedHelp +
@@ -176,7 +177,7 @@ func (f EventFiles) claim(in []eventFileIn) (handed map[string]waiting.File, roo
 	return handed, room, nil
 }
 
-// settle deletes the handed-over files once they are attached; otherwise they wait on.
+// settle deletes the handed-over files once the attach succeeded; otherwise they wait on.
 func (f EventFiles) settle(handed map[string]waiting.File, attached bool) {
 	for id := range handed {
 		if attached {
