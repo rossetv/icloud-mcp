@@ -409,6 +409,7 @@ var driveErrors = []plainError{
 	{drive.ErrNotAFolder, "that is a file, not a folder"},
 	{drive.ErrIntoItself, "a folder cannot be moved into itself"},
 	{drive.ErrNoName, "give part of a name to look for"},
+	{drive.ErrNoTrashFolder, "iCloud Drive has no Trash folder on this Mac, so nothing was changed; ask the owner to move the file to the Trash in Finder"},
 	{drive.ErrNoTrash, "the old file could not be moved to the Trash, so nothing was changed; save under another name with drive_create_file, " +
 		"or ask the owner to move the old file to the Trash in Finder"},
 	{drive.ErrTrashRefused, "macOS refused to move that to the Trash, so nothing was changed; ask the owner to move it to the Trash in Finder"},

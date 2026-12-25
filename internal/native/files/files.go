@@ -8,6 +8,12 @@ package files
 #include <stdlib.h>
 #include <string.h>
 
+// plain is e in macOS's words without the file's name, which only its userInfo holds.
+static char *plain(NSError *e) {
+	NSError *bare = [NSError errorWithDomain:e.domain ?: @"none" code:e.code userInfo:nil];
+	return strdup([NSString stringWithFormat:@"%@ %ld: %@", bare.domain, (long)bare.code, bare.localizedDescription].UTF8String);
+}
+
 // kind: 0 ok, 1 refused, 2 other.
 static int trashPath(const char *p, char **out, char **msg) {
 	@autoreleasepool {
@@ -19,7 +25,7 @@ static int trashPath(const char *p, char **out, char **msg) {
 				*out = strdup(res.path.UTF8String ?: "");
 				return 0;
 			}
-			*msg = strdup(e.localizedDescription.UTF8String ?: "trash failed");
+			*msg = plain(e);
 			return e.code == NSFileWriteNoPermissionError && [e.domain isEqualToString:NSCocoaErrorDomain] ? 1 : 2;
 		} @catch (NSException *ex) {
 			*msg = strdup("trash failed");
@@ -32,6 +38,7 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"unsafe"
@@ -68,7 +75,7 @@ func Trash(path string) (string, error) {
 	case 0:
 		return C.GoString(out), nil
 	case 1:
-		return "", ErrRefused
+		return "", fmt.Errorf("%w: %s", ErrRefused, C.GoString(msg))
 	}
 	return "", &Error{Msg: C.GoString(msg)}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -521,6 +522,88 @@ func TestAFileNothingCanTrashStaysAndNoPermissionIsBlamed(t *testing.T) {
 	noTemp(t, e)
 }
 
+func TestAFileSwappedWhileMacOSRefusesItIsNotTrashed(t *testing.T) {
+	for name, call := range map[string]func(*Drive) error{
+		"trash":   func(d *Drive) error { _, err := d.Delete(ctx, "a.txt"); return err },
+		"replace": func(d *Drive) error { _, err := d.Write(ctx, "a.txt", []byte("mine"), true); return err },
+	} {
+		e := newEnv(t, false)
+		trash := refuseTrash(t, e)
+		p := filepath.Join(e.base, "a.txt")
+		write(t, p, "checked")
+		e.d.trash = func(string) (string, error) {
+			write(t, p+".new", "newer")
+			return "", errors.Join(files.ErrRefused, os.Rename(p+".new", p))
+		}
+		if err := call(e.d); !errors.Is(err, ErrChanged) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		holds(t, p, "newer")
+		if left, _ := os.ReadDir(trash); len(left) != 0 {
+			t.Errorf("%s: %v went to the Trash", name, left)
+		}
+	}
+}
+
+func TestAFileGoneWhileMacOSRefusesItIsNotFound(t *testing.T) {
+	e := newEnv(t, false)
+	refuseTrash(t, e)
+	p := filepath.Join(e.base, "a.txt")
+	write(t, p, "x")
+	e.d.trash = func(string) (string, error) { return "", errors.Join(files.ErrRefused, os.Remove(p)) }
+	if _, err := e.d.Delete(ctx, "a.txt"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAMissingTrashFolderIsSaid(t *testing.T) {
+	e := newEnv(t, false)
+	if err := os.Remove(refuseTrash(t, e)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(e.base, "a.txt"), "x")
+	if _, err := e.d.Delete(ctx, "a.txt"); !errors.Is(err, ErrNoTrashFolder) {
+		t.Errorf("got %v", err)
+	}
+	holds(t, filepath.Join(e.base, "a.txt"), "x")
+}
+
+func TestTheLongestNameStillGetsANumberInTheTrash(t *testing.T) {
+	e := newEnv(t, false)
+	trash := refuseTrash(t, e)
+	name := strings.Repeat("a", 248) + "éb.txt" // 255 bytes; making room for the number cuts into é
+	for _, v := range []string{"first", "second"} {
+		write(t, filepath.Join(e.base, name), v)
+		if _, err := e.d.Delete(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holds(t, filepath.Join(trash, name), "first")
+	holds(t, filepath.Join(trash, strings.Repeat("a", 248)+" 2.txt"), "second")
+}
+
+func TestARefusedTrashIsLoggedInMacOSsWordsWithoutThePath(t *testing.T) {
+	var logs bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	e := newEnv(t, false)
+	trash := refuseTrash(t, e)
+	t.Cleanup(func() { _ = os.Chmod(trash, 0o700) })
+	e.d.trash = func(string) (string, error) { return "", fmt.Errorf("%w: Example 513", files.ErrRefused) }
+	for _, mode := range []fs.FileMode{0o700, 0o500} { // the move works, then fails
+		if err := os.Chmod(trash, mode); err != nil {
+			t.Fatal(err)
+		}
+		logs.Reset()
+		write(t, filepath.Join(e.base, "private.txt"), "x")
+		_, err := e.d.Delete(ctx, "private.txt")
+		if (err == nil) != (mode == 0o700) || !strings.Contains(logs.String(), "Example 513") || strings.Contains(logs.String(), "private") {
+			t.Errorf("mode %o: %v, logged %q", mode, err, logs.String())
+		}
+	}
+}
+
 // trashRule is what the app's entitlements add to its sandbox about the Trash.
 func trashRule(t *testing.T) string {
 	t.Helper()
@@ -557,6 +640,9 @@ func TestTheAppsSandboxLetsAFileIntoTheTrashAndNothingElse(t *testing.T) {
 		if _, err := d.Delete(ctx, "dir"); err != nil {
 			t.Errorf("trash a folder: %v", err)
 		}
+		if got, err := d.Delete(ctx, "old.txt"); err != nil || filepath.Base(got.TrashedTo) != "old 2.txt" {
+			t.Errorf("trash a name that is taken: %+v, %v", got, err)
+		}
 		old := filepath.Join(home, "Library", "Mobile Documents", ".Trash", "old.txt")
 		if _, err := os.ReadFile(old); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("could read what was in the Trash: %v", err)
@@ -577,6 +663,7 @@ func TestTheAppsSandboxLetsAFileIntoTheTrashAndNothingElse(t *testing.T) {
 	write(t, filepath.Join(docs, ".Trash", "old.txt"), "old")
 	write(t, filepath.Join(docs, "com~apple~CloudDocs", "a.txt"), "a")
 	write(t, filepath.Join(docs, "com~apple~CloudDocs", "dir", "b.txt"), "b")
+	write(t, filepath.Join(docs, "com~apple~CloudDocs", "old.txt"), "newer")
 	profile := fmt.Sprintf(`(version 1)
 (allow default)
 (define (home-subpath p) (subpath (string-append %q p)))
@@ -592,6 +679,7 @@ func TestTheAppsSandboxLetsAFileIntoTheTrashAndNothingElse(t *testing.T) {
 	holds(t, filepath.Join(docs, ".Trash", "a.txt"), "a")
 	holds(t, filepath.Join(docs, ".Trash", "dir", "b.txt"), "b")
 	holds(t, filepath.Join(docs, ".Trash", "old.txt"), "old")
+	holds(t, filepath.Join(docs, ".Trash", "old 2.txt"), "newer")
 }
 
 func TestReplaceNeverOverwritesWhatAppearedMeanwhile(t *testing.T) {
