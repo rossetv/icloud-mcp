@@ -104,6 +104,10 @@ func (m lazyMail) Raw(ctx context.Context, id int64) ([]byte, error) {
 	return use(m.lazy, func(s *mail.Store) ([]byte, error) { return s.Raw(ctx, id) })
 }
 
+func (m lazyMail) Original(ctx context.Context, id int64) ([]byte, error) {
+	return use(m.lazy, func(s *mail.Store) ([]byte, error) { return s.Original(ctx, id) })
+}
+
 func (m lazyMail) Attachment(ctx context.Context, id int64, index int) (attach.Result, error) {
 	return use(m.lazy, func(s *mail.Store) (attach.Result, error) { return s.Attachment(ctx, id, index) })
 }
