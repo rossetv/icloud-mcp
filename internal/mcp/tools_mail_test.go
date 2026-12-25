@@ -712,6 +712,16 @@ func TestMailReplyQuotesTheOriginalAndDefaultsTheFromAddress(t *testing.T) {
 	}
 }
 
+func TestAReplyToOnesOwnMailCountsTheAddressItAnswers(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822("From: me@example.com\nTo: other@example.com\nSubject: Note to self\n\nMilk.")}
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", Addresses: []string{"other@example.com", "me@example.com"}}}
+	res := r.call(t, "mail_draft_reply", map[string]any{"id": 5, "body": "x"})
+	if res.IsError || !strings.Contains(res.text(), `"recipients":1`) {
+		t.Errorf("got %q", res.text())
+	}
+}
+
 func TestMailForwardIncludesTheOriginalAndItsAttachmentsUnlessSkipped(t *testing.T) {
 	r := newMailRig(t)
 	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}

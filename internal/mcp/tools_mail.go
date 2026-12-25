@@ -715,7 +715,7 @@ type mailDraftOut struct {
 	ID         int64  `json:"id,omitempty"`
 	Subject    string `json:"subject"`
 	Mailbox    string `json:"mailbox,omitempty"`
-	Recipients int    `json:"recipients"`
+	Recipients int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply this is worked out from the original, as Mail itself picks them"`
 
 	handed []string // file_ids of the handed-over files on it
 }
@@ -728,7 +728,7 @@ func (o mailDraftOut) Audit() audit.Entry {
 type mailSentOut struct {
 	Sent         bool   `json:"sent"`
 	Subject      string `json:"subject"`
-	Recipients   int    `json:"recipients"`
+	Recipients   int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply this is worked out from the original, as Mail itself picks them"`
 	DraftRemoved *bool  `json:"draft_removed,omitempty"`
 	Note         string `json:"note,omitempty"`
 
@@ -845,24 +845,26 @@ func mailAddressedTo(msg *mime.Message, own map[string]string) string {
 	return ""
 }
 
-// mailRepliedTo counts the people a reply goes to: the sender, and with all the others on it.
+// mailRepliedTo counts the people a reply goes to: whoever the original asks to answer, and
+// with all the others on it. Mail picks them, and answers an own address when the original
+// came from one; the own addresses among the others are taken to be left out.
 func mailRepliedTo(msg *mime.Message, own map[string]string, all bool) int {
 	who := map[string]bool{}
-	add := func(as []mime.Address) {
+	add := func(as []mime.Address, ownToo bool) {
 		for _, a := range as {
-			if k := strings.ToLower(a.Address); k != "" && own[k] == "" {
+			if k := strings.ToLower(a.Address); k != "" && (ownToo || own[k] == "") {
 				who[k] = true
 			}
 		}
 	}
 	if len(msg.ReplyTo) > 0 {
-		add(msg.ReplyTo)
+		add(msg.ReplyTo, true)
 	} else {
-		add(msg.From)
+		add(msg.From, true)
 	}
 	if all {
-		add(msg.To)
-		add(msg.Cc)
+		add(msg.To, false)
+		add(msg.Cc, false)
 	}
 	return len(who)
 }
