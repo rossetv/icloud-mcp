@@ -3,14 +3,19 @@ package mcp
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 // fakeFiles stands for iCloud Drive, the mail store and the staging folder at once.
@@ -19,6 +24,8 @@ type fakeFiles struct {
 	name   string
 	err    error
 	staged []string
+	copied []string // what the staged files hold
+	handed *waiting.Store
 }
 
 func (f *fakeFiles) File(context.Context, string) ([]byte, string, error) {
@@ -32,13 +39,13 @@ func (f *fakeFiles) AttachmentBytes(_ context.Context, id int64, index int) ([]b
 	return f.data, f.name, f.err
 }
 
-func (f *fakeFiles) stage(name string, _ []byte) (string, func(), error) {
-	f.staged = append(f.staged, name)
+func (f *fakeFiles) stage(name string, data []byte) (string, func(), error) {
+	f.staged, f.copied = append(f.staged, name), append(f.copied, string(data))
 	return "/staged/" + name, func() { panic("a file was removed while Calendar may still read it") }, nil
 }
 
 func (f *fakeFiles) tools(s CalendarStore) Register {
-	return CalendarTools(s, noPlaces, EventFiles{Drive: f, Mail: f, Stage: f.stage})
+	return CalendarTools(s, noPlaces, EventFiles{Drive: f, Mail: f, Handed: f.handed, Stage: f.stage})
 }
 
 func TestFilesOfDriveAndMailReachTheEventUnderTheirNames(t *testing.T) {
@@ -78,8 +85,9 @@ func TestNoFileIsAttachedWhenOneCannotBeRead(t *testing.T) {
 		"a link":         {fakeFiles{err: drive.ErrLinks}, one, "link"},
 		"outside":        {fakeFiles{err: drive.ErrBadPath}, one, "path"},
 		"no such part":   {fakeFiles{}, []map[string]any{{"message_id": 8}}, "no such attachment"},
-		"neither":        {fakeFiles{}, []map[string]any{{"index": 1}}, "either"},
-		"both":           {fakeFiles{}, []map[string]any{{"path": "a", "message_id": 7}}, "either"},
+		"neither":        {fakeFiles{}, []map[string]any{{"index": 1}}, "exactly one"},
+		"both":           {fakeFiles{}, []map[string]any{{"path": "a", "message_id": 7}}, "exactly one"},
+		"all three":      {fakeFiles{}, []map[string]any{{"path": "a", "message_id": 7, "file_id": "x"}}, "exactly one"},
 		"too big in all": {fakeFiles{data: make([]byte, maxEventBytes/2+1), name: "a"}, slices.Repeat(one, 2), "20 MB"},
 		"too many":       {fakeFiles{}, slices.Repeat(one, 11), "1 to 10"},
 		"none":           {fakeFiles{}, []map[string]any{}, "1 to 10"},
@@ -102,6 +110,121 @@ func TestAnEventWithGuestsTakesNoFileUntilTheCallSaysHowMany(t *testing.T) {
 		for _, w := range want {
 			if !res.IsError || !strings.Contains(res.text(), w) || entries[0].Outcome != audit.OutcomeRefused {
 				t.Errorf("%+v: result %q, audit %+v", g, res.text(), entries)
+			}
+		}
+	}
+}
+
+func standing(store *waiting.Store, id string) waiting.Status {
+	_, status := store.Lookup(id)
+	return status
+}
+
+func TestAHandedOverFileIsAttachedBesideOneFromDriveAndThenGone(t *testing.T) {
+	dir := t.TempDir()
+	store, err := waiting.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeFiles{data: []byte("x"), name: "map.pdf", handed: store}
+	id := hand(t, store, "ticket|1.pdf", pdf, longAgo)
+	s := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}}
+	res, _ := callWith(t, f.tools(s), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": id}, {"path": "map.pdf"}}})
+	if res.IsError || !slices.Equal(s.gotFiles, []string{"/staged/ticket_1.pdf", "/staged/map.pdf"}) || !slices.Equal(f.copied, []string{pdf, "x"}) {
+		t.Errorf("result %q, attached %q holding %q", res.text(), s.gotFiles, f.copied)
+	}
+	left, err := filepath.Glob(filepath.Join(dir, "*", id))
+	if got := standing(store, id); got != waiting.NotThere || err != nil || len(left) != 0 {
+		t.Errorf("status afterwards %v, on disk %q, %v", got, left, err)
+	}
+}
+
+func TestAHandedOverFileWaitsOnWhenNothingWasAttached(t *testing.T) {
+	f := &fakeFiles{data: []byte("x"), name: "map.pdf", handed: testWaiting(t)}
+	id := hand(t, f.handed, "a.pdf", pdf, longAgo)
+	s := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}}
+	args := m{"id": "ev1", "files": []m{{"file_id": id}, {"path": "map.pdf"}}}
+	for name, c := range map[string]struct{ drive, calendar error }{
+		"the Drive file cannot be read": {drive: drive.ErrDownload},
+		"the event has guests":          {calendar: eventkit.Guests{Known: 4}},
+		"Calendar fails":                {calendar: errors.New("boom")},
+	} {
+		f.err, s.err = c.drive, c.calendar
+		res, entries := callWith(t, f.tools(s), "calendar_add_attachments", args)
+		if got := standing(f.handed, id); !res.IsError || got != waiting.Here {
+			t.Errorf("%s: result %q, status %v", name, res.text(), got)
+		}
+		if !slices.Equal(entries[0].ItemIDs, []string{"ev1", id}) {
+			t.Errorf("%s: audit %+v", name, entries)
+		}
+	}
+	f.err, s.err = nil, nil
+	args["guests"] = 4
+	if res, _ := callWith(t, f.tools(s), "calendar_add_attachments", args); res.IsError || standing(f.handed, id) != waiting.NotThere {
+		t.Errorf("the call after the refusals: %q", res.text())
+	}
+}
+
+func TestAHandedOverFileThatCannotBeTakenIsRefusedInWords(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeFiles{handed: testWaiting(t)}
+		expired := hand(t, f.handed, "old.pdf", pdf, longAgo)
+		time.Sleep(waiting.TTL)
+		here := hand(t, f.handed, "a.pdf", pdf, longAgo)
+		_, awaited, _, err := f.handed.Create()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[string]string{awaited: "has not arrived yet", expired: "time is up", "nothing": "sent or attached", here: "named twice"} {
+			s := &fakeCalendar{}
+			res, _ := callWith(t, f.tools(s), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": here}, {"file_id": id}}})
+			has(t, res.text(), "nothing was attached: file 2: ", want)
+			if s.gotID != "" || standing(f.handed, here) != waiting.Here {
+				t.Errorf("%s: store reached %q, the other file %v", want, s.gotID, standing(f.handed, here))
+			}
+		}
+	})
+}
+
+func TestHandedOverFilesTooLargeForAnEventAreRefusedUnread(t *testing.T) {
+	dir := t.TempDir()
+	store, err := waiting.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := strings.Repeat("x", maxEventBytes/2+1)
+	f := &fakeFiles{data: []byte(half), name: "map.pdf", handed: store}
+	a, b := hand(t, store, "a.txt", half, longAgo), hand(t, store, "b.txt", half, longAgo)
+	refused := func(files ...m) {
+		t.Helper()
+		res, _ := callWith(t, f.tools(&fakeCalendar{}), "calendar_add_attachments", m{"id": "ev1", "files": files})
+		has(t, res.text(), "20 MB")
+		if standing(store, a) != waiting.Here || standing(store, b) != waiting.Here {
+			t.Errorf("status %v and %v", standing(store, a), standing(store, b))
+		}
+	}
+	refused(m{"file_id": a}, m{"path": "map.pdf"})
+
+	// A claim would read this changed file and delete it.
+	found, err := filepath.Glob(filepath.Join(dir, "*", a, "a.txt"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("found %q, %v", found, err)
+	}
+	if err := os.WriteFile(found[0], []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused(m{"file_id": a}, m{"file_id": b})
+}
+
+func TestAServerThatTakesNoHandedOverFilesSaysSo(t *testing.T) {
+	f := &fakeFiles{}
+	res, _ := callWith(t, f.tools(&fakeCalendar{}), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": "x"}}})
+	has(t, res.text(), "nothing was attached: file 1: ", "takes no handed-over files")
+	for _, store := range []*waiting.Store{nil, testWaiting(t)} {
+		f.handed = store
+		for _, tool := range listTools(t, f.tools(&fakeCalendar{})) {
+			if tool.Name == "calendar_add_attachments" && strings.Contains(tool.Description, handedLinkTool) != (store != nil) {
+				t.Errorf("with a store %t: %q", store != nil, tool.Description)
 			}
 		}
 	}

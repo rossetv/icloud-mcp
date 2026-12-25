@@ -69,7 +69,7 @@ func (c *Copies) pointer(to, tool string) string {
 func (c *Copies) describe() string {
 	own := ""
 	if c.store != nil {
-		own = "To send it to a person by email or iMessage, get the link with create_handed_file_link instead: the file then waits on this Mac, and nothing is sent yet. "
+		own = "To send it to a person by email or iMessage, or to put a file from Messages on a calendar event, get the link with create_handed_file_link instead: the file then waits on this Mac, and nothing is sent yet. "
 	}
 	return "Its bytes go from this Mac straight to that app, so never copy them yourself. " +
 		"First ask that app's own connector for an upload link, then pass the link here unchanged. " + own +
@@ -175,7 +175,7 @@ func (c *Copies) keep(code, place string, f copyFile) (copiedOut, error) {
 	}
 	return copiedOut{Taken: true, Name: kept.Name, Size: int(kept.Size), FileID: kept.ID, Expires: kept.Expires,
 		Note: "The file now waits on this Mac, and nothing has been sent to anybody yet. " +
-			"Next, before it expires, call mail_send_handed_files or messages_send_handed_file with this file_id."}, nil
+			"Next, before it expires, call mail_send_handed_files, messages_send_handed_file or calendar_add_attachments with this file_id."}, nil
 }
 
 type driveCopyIn struct {
