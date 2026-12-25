@@ -22,6 +22,7 @@ const allowed = `{"result":{"events":3,"reminders":3}}`
 type fakeBridge struct {
 	status  string
 	replies map[string]string
+	first   map[string][]string // what an operation answers before its reply, one a call
 	ops     []string
 	args    map[string]map[string]any
 }
@@ -42,6 +43,10 @@ func (f *fakeBridge) invoke(raw string) string {
 	}
 	f.ops = append(f.ops, r.Op)
 	f.args[r.Op] = r.Args
+	if early := f.first[r.Op]; len(early) > 0 {
+		f.first[r.Op] = early[1:]
+		return early[0]
+	}
 	if out, ok := f.replies[r.Op]; ok {
 		return out
 	}

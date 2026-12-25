@@ -99,7 +99,7 @@ type Attachment struct {
 	Name     string `json:"name"`
 	Type     string `json:"type,omitempty"`
 	Size     int64  `json:"size,omitempty"`
-	Uploaded bool   `json:"uploaded" jsonschema:"false while the calendar's server is not known to have it"`
+	Uploaded bool   `json:"uploaded" jsonschema:"false while the calendar's server does not have it; on a calendar that syncs, one that stays false for some minutes was probably not sent: remove it and attach it again"`
 }
 
 type wireParticipant struct {
@@ -142,7 +142,15 @@ type wireEvent struct {
 	Unread            bool     // it was saved, but could not be read back
 	EncodedURL        string   // the url that was given, as NSURL writes it
 	Had               []string // the names of the attachments before
+	HadIDs            []string // and their ids
+	Synced            bool     // its calendar syncs to a server
 	Also              []string // fixed words of the bridge
+
+	// the files whose copy the sync still cannot read while this Mac is locked, with the errno
+	Protected []struct {
+		Name  string
+		Error int
+	}
 }
 
 func (w wireEvent) event() (Event, error) {
@@ -790,12 +798,77 @@ func (s *Store) AddFiles(ctx context.Context, id string, occurrenceStart *time.T
 			lost = append(lost, "the file "+strconv.Quote(name))
 		}
 	}
+	if len(w.Protected) > 0 {
+		var names []string
+		for _, p := range w.Protected {
+			names = append(names, strconv.Quote(p.Name))
+		}
+		e.say("NOT made ready for the upload, so tell the owner: " + strings.Join(names, ", ") +
+			": the program could not check or change the copy macOS keeps, which its sync cannot read while this Mac is locked (error " + strconv.Itoa(w.Protected[0].Error) + ")")
+	}
 	if len(lost) > 0 {
 		e.say(notKept + strings.Join(lost, ", "))
 	} else if !w.Unread {
-		e.say("the files are on the event on this Mac; whether iCloud gets them is not confirmed here: calendar_read_event shows uploaded true once it is known to have one")
+		s.awaitUpload(ctx, &e, w, eventArgs{ID: id, Occurrence: occurrenceArg(occurrenceStart)})
 	}
 	return e, nil
+}
+
+// awaitUpload waits for iCloud to have the files just attached to e, which read reads again, and says whether it has.
+func (s *Store) awaitUpload(ctx context.Context, e *Event, w wireEvent, read eventArgs) {
+	const unconfirmed = "the files are on the event on this Mac; whether iCloud gets them is not confirmed here: calendar_read_event shows uploaded true once it is known to have one"
+	wait := s.uploadWait
+	if end, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(end)-uploadMargin)
+	}
+	if !w.Synced || wait <= 0 {
+		e.say(unconfirmed)
+		return
+	}
+	// look counts the new attachments and names those iCloud does not have; an older one that was never sent does not count.
+	look := func() (listed int, pending []string) {
+		for _, a := range e.Attachments {
+			if slices.Contains(w.HadIDs, a.ID) {
+				continue
+			}
+			listed++
+			if !a.Uploaded {
+				pending = append(pending, strconv.Quote(a.Name))
+			}
+		}
+		return listed, pending
+	}
+	need, _ := look()
+	seen := false // whether any read of the event succeeded
+	waiting, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		listed, pending := look()
+		if len(pending) == 0 && listed >= need {
+			e.say("iCloud has the files")
+			return
+		}
+		select {
+		case <-time.After(s.uploadPoll):
+		case <-waiting.Done():
+			if ctx.Err() != nil || !seen { // the call was given up, so the wait was cut short, or nothing was learnt in it
+				e.say(unconfirmed)
+				return
+			}
+			after := " in iCloud after " + strconv.Itoa(int(wait.Seconds())) + " seconds"
+			if len(pending) == 0 {
+				e.say("NOT confirmed" + after + ": the event no longer lists every file that was attached, so tell the owner, and read the event again")
+				return
+			}
+			e.say("NOT" + after + ", though on the event on this Mac, so tell the owner: " + strings.Join(pending, ", ") +
+				". Read the event again in a few minutes; one that still shows uploaded false then was probably not sent: remove it and attach it again")
+			return
+		}
+		var now struct{ Attachments []Attachment }
+		if err := s.do(waiting, permCalendars, "uploads", read, &now); err == nil {
+			e.Attachments, seen = now.Attachments, true
+		}
+	}
 }
 
 // RemoveFile takes an attachment off an event.

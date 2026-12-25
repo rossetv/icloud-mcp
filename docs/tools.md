@@ -107,8 +107,8 @@ them, those of a single changed occurrence too, so an event with guests takes no
 A repeat that was cut in two before can have guests nobody could count: Claude then has to ask you about that as well.
 People the calendar is shared with can also see the files. An event that someone else organises takes none.
 
-What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time, privacy and files is not
-confirmed; an attachment shows `uploaded` once iCloud is known to have it.
+What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time and privacy is not confirmed.
+After attaching files, the answer says whether iCloud has them.
 
 Apple documents no way to invite, to attach files, or to set travel time and privacy, so a macOS update may break any of
 these; the tool then says so and changes nothing.

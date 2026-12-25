@@ -2,6 +2,12 @@
 #import <EventKit/EventKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#include <copyfile.h>
+#include <fcntl.h>
+#include <pwd.h>
+#include <sys/attr.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "bridge.h"
 
 static const NSTimeInterval kFetchTimeout = 30;
@@ -1273,8 +1279,73 @@ static void needAttachments(EKEvent *e, SEL change) {
 	if (![(id<EventExtras>)e supportsAddingAttachments]) fail(@"this calendar does not take attachments");
 }
 
-// addFiles attaches files by path. The limits are iCloud's own: https://support.apple.com/103188
-static void addFiles(EKEvent *e, NSArray *paths) {
+// The data-protection classes of a file. The first two cannot be opened while the Mac is locked.
+enum { kProtected = 1, kProtectedUnlessOpen = 2, kProtectedUntilFirstUnlock = 3 };
+
+static BOOL closedWhileLocked(int class) { return class == kProtected || class == kProtectedUnlessOpen; }
+
+// unprotect replaces macOS's own copy of an attached file by one that can be read at any time, and returns 0 or an errno.
+// macOS keeps that copy "protected unless open", so while the Mac is locked nothing can open it again, and the calendar's
+// sync sends a file only once, right after the save. always is for the tests: it replaces an unprotected copy too.
+static int unprotect(NSString *root, NSString *uuid, NSString *from, BOOL always) {
+	if (!uuid.length) return ENOENT;
+	NSFileManager *files = NSFileManager.defaultManager;
+	NSError *err = nil;
+	NSArray *folders = [files contentsOfDirectoryAtPath:root error:&err];
+	if (!folders) return (int)[err.userInfo[NSUnderlyingErrorKey] code] ?: ENOENT;
+	NSString *dir = nil, *name = nil;
+	for (NSString *folder in folders) {
+		dir = [[root stringByAppendingPathComponent:folder] stringByAppendingPathComponent:uuid];
+		NSArray *held = [files contentsOfDirectoryAtPath:dir error:nil];
+		if (held.count > 1) return ENOENT;
+		if ((name = held.firstObject)) break;
+	}
+	struct stat is, given;
+	const char *copy = [dir stringByAppendingPathComponent:name ?: @""].UTF8String;
+	if (!name || lstat(copy, &is) || !S_ISREG(is.st_mode)) return ENOENT;
+	if (stat(from.UTF8String, &given)) return errno;
+	if (given.st_size != is.st_size) return EINVAL;
+
+	struct attrlist want = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_DATA_PROTECT_FLAGS};
+	struct { uint32_t length, flags; } got = {0};
+	if (getattrlist(copy, &want, &got, sizeof got, FSOPT_NOFOLLOW)) return errno;
+	if (!always && !closedWhileLocked(got.flags & 0x1f)) return 0;
+
+	const char *fresh = [dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString].UTF8String;
+	int in = open(from.UTF8String, O_RDONLY | O_CLOEXEC);
+	if (in < 0) return errno;
+	int out = open(fresh, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600), failed = out < 0 ? errno : 0;
+	if (!failed) {
+		fcntl(out, F_SETPROTECTIONCLASS, kProtectedUntilFirstUnlock);
+		if (closedWhileLocked(fcntl(out, F_GETPROTECTIONCLASS))) failed = EPERM;
+		else if (fcopyfile(in, out, NULL, COPYFILE_DATA)) failed = errno;
+		if (close(out) && !failed) failed = errno;
+		if (!failed && rename(fresh, copy)) failed = errno;
+		if (failed) unlink(fresh);
+	}
+	close(in);
+	return failed;
+}
+
+// unprotectAll does so for the files that addFiles attached, and lists those it failed for. It never raises: they are attached already.
+static NSArray *unprotectAll(NSArray *made) {
+	struct passwd *me = getpwuid(getuid()); // NSHomeDirectory() is the sandbox's own folder
+	NSString *root = [(me ? @(me->pw_dir) : @"") stringByAppendingPathComponent:@"Library/Group Containers/group.com.apple.calendar/Attachments"];
+	NSMutableArray *out = [NSMutableArray new];
+	for (NSDictionary *x in made) {
+		int failed = EIO;
+		@try {
+			failed = unprotect(root, x[@"uuid"], x[@"path"], NO);
+		} @catch (NSException *ex) {
+			failed = EIO;
+		}
+		if (failed) [out addObject:@{@"name": [x[@"path"] lastPathComponent], @"error": @(failed)}];
+	}
+	return out;
+}
+
+// addFiles attaches files by path, and puts the id and path of each in made. The limits are iCloud's own: https://support.apple.com/103188
+static void addFiles(EKEvent *e, NSArray *paths, NSMutableArray *made) {
 	needAttachments(e, @selector(addAttachment:));
 	Class cls = NSClassFromString(@"EKAttachment");
 	if (!fits([cls instanceMethodSignatureForSelector:@selector(initWithFilepath:)], "@@") || !fits([cls instanceMethodSignatureForSelector:@selector(URLForPendingFileCopy)], "@")) fail(kNoAttachments);
@@ -1288,6 +1359,7 @@ static void addFiles(EKEvent *e, NSArray *paths) {
 		id<AttachmentExtras> x = [(id<AttachmentExtras>)[cls alloc] initWithFilepath:[NSURL fileURLWithPath:path isDirectory:NO]];
 		if (![x URLForPendingFileCopy]) fail(@"macOS could not read the file, so nothing was attached");
 		[(id<EventExtras>)e addAttachment:x];
+		[made addObject:@{@"uuid": (takes(x, @selector(UUID), "@") ? str([x UUID]) : nil) ?: @"", @"path": path}];
 	}
 }
 
@@ -1308,9 +1380,9 @@ static void removeFile(EKEvent *e, NSString *aid) {
 }
 
 // changeFiles adds or removes attachments, and turns what an undocumented part raises into plain words.
-static void changeFiles(EKEvent *e, NSDictionary *a) {
+static void changeFiles(EKEvent *e, NSDictionary *a, NSMutableArray *made) {
 	@try {
-		if (a[@"files"]) addFiles(e, a[@"files"]);
+		if (a[@"files"]) addFiles(e, a[@"files"], made);
 		else removeFile(e, str(a[@"attachmentId"]));
 	} @catch (NSException *ex) {
 		if ([ex.name isEqualToString:@"bridge"]) @throw;
@@ -1618,7 +1690,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		NSString *reach = step[@"id"] ? reachOf(e, step, series) : nil;
 		NSMutableArray *also = [NSMutableArray new];
 		NSArray *had = fileNames(e);
-		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step);
+		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step, nil);
 		else also = applyEvent(e, step);
 		if (full[@"foreign"]) addForeignToEvent(e);
 		if (step[@"read"]) tellFirst(e, step, series.found, also);
@@ -1760,13 +1832,27 @@ static id run(NSString *op, NSDictionary *a) {
 		wholeOnly(e, series, a);
 		needGuests(series, a);
 		NSArray *had = fileNames(e);
-		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a); });
+		NSMutableArray *hadIds = [NSMutableArray new], *made = [NSMutableArray new];
+		for (NSDictionary *x in attachmentDicts(e))
+			if (x[@"id"]) [hadIds addObject:x[@"id"]];
+		BOOL synced = e.calendar.source.sourceType != EKSourceTypeLocal;
+		changeAndSave(e, spanOf(a), ^{ changeFiles(e, a, made); });
+		NSArray *stillProtected = synced ? unprotectAll(made) : nil; // before all else: the sync comes for the files within a second
 		NSMutableArray *also = [NSMutableArray new];
 		tellGuests(a, e, series, also);
 		tellSharing(a, sharingOf(e.calendar), also);
 		NSMutableDictionary *d = savedEvent(e, a, also);
 		d[@"had"] = had;
+		d[@"hadIds"] = hadIds;
+		d[@"synced"] = @(synced);
+		d[@"protected"] = stillProtected;
 		return d;
+	}
+	if ([op isEqualToString:@"uploads"]) {
+		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
+		EKEvent *fresh = occurrenceIn([EKEventStore new], e.eventIdentifier, e.startDate); // the shared store may lag behind the sync
+		if (!fresh) fail(@"event not found");
+		return @{@"attachments": attachmentDicts(fresh)};
 	}
 	if ([op isEqualToString:@"addAttendees"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
@@ -1842,6 +1928,7 @@ static id run(NSString *op, NSDictionary *a) {
 	if ([op isEqualToString:@"draftSharing"]) return sharingOf([EKCalendar calendarForEntityType:EKEntityTypeEvent eventStore:store()]);
 	if ([op isEqualToString:@"draftEvent"]) return draftEvent(a);
 	if ([op isEqualToString:@"draftReminder"]) return draftReminder(a[@"steps"]);
+	if ([op isEqualToString:@"unprotect"]) return @{@"error": @(unprotect(str(a[@"root"]), str(a[@"uuid"]), str(a[@"from"]), [a[@"always"] boolValue]))}; // for the tests
 	if ([op isEqualToString:@"deleteReminder"]) {
 		EKReminder *r = findReminder(str(a[@"id"]));
 		NSDictionary *d = reminderDict(r);
