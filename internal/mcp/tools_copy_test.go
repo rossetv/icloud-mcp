@@ -202,6 +202,19 @@ func TestAFileForThisAppWaitsHereAndNeverGoesOnTheNetwork(t *testing.T) {
 	}
 }
 
+func TestAStoreWithNoDropLinksTakesNoCopiesYetItsFilesCanBeUsed(t *testing.T) {
+	store, d := testWaiting(t), &fakeDrive{}
+	c := NewCopies(upload.New(nil, nil), config.Config{}.JPEGFor, "", store)
+	if c.offered() {
+		t.Error("copies are offered although there is no link for them")
+	}
+	id := hand(t, store, "a.pdf", pdf, longAgo)
+	h := newHandler(t, testDeps(&fakeAudit{}, DriveTools(d, c)))
+	if res := callTool(t, h, "drive_create_file", m{"path": "a.pdf", "file_id": id}); res.IsError || standing(store, id) != waiting.NotThere {
+		t.Errorf("saving a waiting file: %q", res.text())
+	}
+}
+
 func TestThisAppsOwnLinkIsRefusedWhenItTakesNoFiles(t *testing.T) {
 	r := newCopyRig(t, nil, false)
 	r.drive.file = []byte("hello")

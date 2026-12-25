@@ -226,7 +226,7 @@ func TestAServerThatTakesNoHandedOverFilesSaysSo(t *testing.T) {
 	for _, store := range []*waiting.Store{nil, testWaiting(t)} {
 		f.handed = store
 		for _, tool := range listTools(t, f.tools(&fakeCalendar{})) {
-			if tool.Name == "calendar_add_attachments" && strings.Contains(tool.Description, handedLinkTool) != (store != nil) {
+			if tool.Name == "calendar_add_attachments" && strings.Contains(tool.Description, "one-time link") != (store != nil) {
 				t.Errorf("with a store %t: %q", store != nil, tool.Description)
 			}
 		}

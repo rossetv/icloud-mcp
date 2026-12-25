@@ -135,16 +135,23 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	if err := mailapp.ClearStale(stageDir); err != nil {
 		log.Warn("old temporary files could not be removed")
 	}
-	// Without the drop secret this app takes no file, and handed stays nil.
+	// Without a secret for either door this app takes no file, and handed stays nil.
 	var handed *waiting.Store
+	var dropLink, uploadURL string
 	if cfg.DropSecret.IsSet() {
+		dropLink = cfg.OwnDropLink()
+	}
+	if cfg.UploadSecret.IsSet() {
+		uploadURL = cfg.UploadURL()
+	}
+	if dropLink != "" || uploadURL != "" {
 		if handed, err = waiting.New(stageDir); err != nil {
 			return err
 		}
 		go handed.Run(ctx)
 	}
 	uploads := upload.New(cfg.UploadLinks, cfg.UploadLocalRoutes).WithDropSecret(cfg.DropSecret)
-	copies := mcp.NewCopies(uploads, cfg.JPEGFor, cfg.OwnDropLink(), handed)
+	copies := mcp.NewCopies(uploads, cfg.JPEGFor, dropLink, handed)
 	mailer := mailapp.New(mailScript)
 
 	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
@@ -162,7 +169,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			mcp.NoteTools(notes.New(notesScript)),
 			mcp.DriveTools(driveStore, copies),
 			mcp.MessageTools(messageStore, sender, markers, stage, copies),
-			mcp.HandedTools(handed, cfg.OwnDropLink(), mailer, messageStore, sender, contacts.Names, contactsByClaude),
+			mcp.HandedTools(handed, dropLink, uploadURL, mailer, messageStore, sender, contacts.Names, contactsByClaude),
 		},
 	})
 	if err != nil {
@@ -191,8 +198,12 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			return err
 		}
 	}
-	if handed != nil {
-		opts.DropSecret, opts.Drop = []byte(cfg.DropSecret.Reveal()), handed
+	opts.Drop = handed
+	if cfg.DropSecret.IsSet() {
+		opts.DropSecret = []byte(cfg.DropSecret.Reveal())
+	}
+	if cfg.UploadSecret.IsSet() {
+		opts.UploadSecret = []byte(cfg.UploadSecret.Reveal())
 	}
 	front, err := server.New(opts, handler)
 	if err != nil {
