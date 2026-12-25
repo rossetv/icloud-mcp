@@ -43,16 +43,23 @@ Claude could have it filed in another person's. Keep the copy tools on needs app
 of your apps. They send nothing to anyone and do not ask you first, so a scheduled run can use them.
 
 To send a person a file that another app holds, or one from mail, iCloud Drive or Messages here, or to put a file from
-another app or Messages on an event:
+another app or Messages on an event, in a mail reply or in iCloud Drive:
 
 1. `create_handed_file_link` gives a one-time link and a `file_id`.
 2. The app that has the file copies it to the link.
 3. `mail_send_handed_files` (up to 10 files) or `messages_send_handed_file` (one) asks you in the chat, and sends only
-   on your yes. Or `calendar_add_attachments` puts it on an event (up to 10 files at once). That tool asks nothing
-   itself; an event with guests takes no file until Claude says how many there are. Once it has worked, the `file_id` is
-   used up: another event needs a new link.
+   on your yes. Or one of these uses the file, and asks nothing itself:
+   - `calendar_add_attachments` puts it on an event (up to 10 files at once). An event with guests takes no file until
+     Claude says how many there are.
+   - `mail_draft_reply` and `mail_send_reply` attach it to a reply, within the 10 files and 30 MiB of all its
+     attachments, and not in the last 2 minutes of the file's time. Claude has to give the file's real name with it, so
+     that you see the name when you approve the call.
+   - `drive_create_file` and `drive_replace_file` save it in iCloud Drive, under the name Claude gives.
 
-A file from mail or iCloud Drive needs no link to go on an event: `calendar_add_attachments` takes it from there.
+   Once such a call has worked, the `file_id` is used up: another use needs a new link. If it was refused or failed, the
+   file waits on, unless it was a reply that may have been sent: that uses the file up too.
+
+A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 
 For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
 sends the file.
@@ -132,7 +139,7 @@ changed, or ones with attachments, checklists, tables or drawings. Notes answers
 may stop before the oldest; it then says so, and Claude can go on from there. A locked note is found by its name only.
 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
-three. It saves files up to 10 MB. Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
+three. It saves files up to 10 MB, or 30 MiB when [handed over](#files-between-apps). Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
 
 **Messages**: `messages_send_file` sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice

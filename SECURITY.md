@@ -20,8 +20,9 @@ The secret proves only that the caller knows it. You give it to your proxy, and 
 `upload_local_routes` is sent it. Whoever holds it and a live code chooses the file, its name, which app it says it
 comes from and since when, and the question repeats that.
 
-Before such a file is sent, the question in the chat is written by this app from the file and recipient themselves, and
-the yes is tied to them (for a group, to exactly who is in it), works once and is void after a restart. Its limits:
+Before `mail_send_handed_files` or `messages_send_handed_file` sends such a file, the question in the chat is written by
+this app from the file and recipient themselves, and the yes is tied to them (for a group, to exactly who is in it),
+works once and is void after a restart. Its limits:
 
 - The Claude app shows the question and returns the answer. This app cannot check that a person gave it.
 - The file's name was chosen by whoever made the file, and can mislead. It is shown in quotes, and what cannot be seen
@@ -33,9 +34,16 @@ the yes is tied to them (for a group, to exactly who is in it), works once and i
 - `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow in the connector's settings:
   the question shows the files, the recipients and the message, and nothing goes without Submit. The answer still comes through the Claude app, which this server has to trust.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
+  `mail_send_reply` is one of them, and can attach a handed-over file. The call names each such file, and this app
+  refuses it unless that is the name the file waits under (quote marks in it may be plain apostrophes), so an approval
+  that shows the call shows the real name. As above, that name can mislead.
 - `calendar_add_attachments`, which can put a handed-over file on an event, asks nothing itself either. As for a file
   from mail or iCloud Drive, this app's only guard is that an event with guests takes none until the call says
   [how many there are](#what-it-does-not-protect-you-from).
+- `mail_draft_reply`, `drive_create_file` and `drive_replace_file` take a handed-over file like any other content, and
+  ask nothing themselves.
+- Once a file is on a draft, the other send tools treat it like any attachment and do not name it: read the draft in Mail
+  before you approve sending it.
 
 ## What the program can touch
 
@@ -59,7 +67,7 @@ entitlements than your checkout does, and signs it again with your local identit
 
 - **Text that tries to steer Claude.** A mail, message, note, file or event can hold instructions. Tool descriptions
   tell Claude to ignore them, which is not a security control. Requiring approval for the "asks you first" tools in the
-  connector's settings is; the two that send a handed-over file ask you themselves. If you list apps in
+  connector's settings is; `mail_send_handed_files` and `messages_send_handed_file` ask you themselves. If you list apps in
   `upload_links`, such text could get a wrong file, from mail, iCloud Drive or Messages, filed in one of them, since an upload does not ask you first. An upload goes nowhere else: only root can
   change that list. Nothing checks whose account made the link. Such text could also ask for a file on an event that
   strangers see. An event with guests takes a file only from a call that says how many there are. That protects you only

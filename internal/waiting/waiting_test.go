@@ -414,6 +414,9 @@ func TestANameIsMadeSafeBeforeItIsKept(t *testing.T) {
 		"a\nb\u202efdp.exe": "a_b_fdp.exe",
 		"":                  "file.pdf",
 		" .. ":              "file.pdf",
+		". .":               "file.pdf",
+		". draft.pdf":       "draft.pdf",
+		strings.Repeat("n", 254) + " " + strings.Repeat("m", 9): strings.Repeat("n", 254), // the cut falls after the space
 		// Nothing unseen is kept: tag letters, a zero-width space, a soft hyphen, fillers, a blank.
 		"a\U000E0053\U000E0045\u200b\u00ad.pdf":               "a____.pdf",
 		"a\u3164\u115f\u1160\uffa0\u2800\U000E0100\ufe00.pdf": "a_______.pdf",

@@ -3,7 +3,9 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/attach"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 // DriveStore is the iCloud Drive folder as the drive tools use it; *drive.Drive is one.
@@ -125,11 +128,17 @@ func (f openedFile) Content() []sdk.Content {
 
 type driveWriteIn struct {
 	Path   string  `json:"path" jsonschema:"where to save the file, relative to iCloud Drive; the folder must exist"`
-	Text   *string `json:"text,omitempty" jsonschema:"the file's content as text; give this or base64"`
-	Base64 *string `json:"base64,omitempty" jsonschema:"the file's content as base64, for binary files; give this or text"`
+	Text   *string `json:"text,omitempty" jsonschema:"the file's content as text; give this, base64 or file_id"`
+	Base64 *string `json:"base64,omitempty" jsonschema:"the file's content as base64, for binary files; give this, text or file_id"`
+	FileID string  `json:"file_id,omitempty" jsonschema:"a handed-over file that has arrived; give this, text or base64"`
 }
 
-func (in driveWriteIn) AuditTargets() []string { return []string{in.Path} }
+func (in driveWriteIn) AuditTargets() []string {
+	if in.FileID == "" {
+		return []string{in.Path}
+	}
+	return []string{in.Path, in.FileID}
+}
 
 type driveWriteOut struct {
 	Path     string `json:"path"`
@@ -138,10 +147,12 @@ type driveWriteOut struct {
 	// TrashedTo and Note say where the old version of a replaced file went.
 	TrashedTo string `json:"trashed_to,omitempty"`
 	Note      string `json:"note,omitempty"`
+
+	targets []string
 }
 
 func (o driveWriteOut) Audit() audit.Entry {
-	return audit.Entry{ItemIDs: []string{o.Path}, Deleted: o.Replaced}
+	return audit.Entry{ItemIDs: o.targets, Deleted: o.Replaced}
 }
 
 type driveFolderOut struct {
@@ -178,6 +189,12 @@ func (o driveTrashOut) Audit() audit.Entry {
 // DriveTools registers the iCloud Drive tools.
 func DriveTools(d DriveStore, copies *Copies) Register {
 	return func(ts *Toolset) {
+		handed := copies.handed()
+		from, help := "", ""
+		if handed != nil {
+			from, help = ", or from a handed-over file (see "+handedLinkTool+")", handedHelp
+		}
+
 		Read(ts, Tool{
 			Name: "drive_list",
 			Description: "List the files and folders in an iCloud Drive folder, in pages. " +
@@ -247,17 +264,17 @@ func DriveTools(d DriveStore, copies *Copies) Register {
 
 		Write(ts, Tool{
 			Name:        "drive_create_file",
-			Description: "Save a new file in iCloud Drive, from text or base64 content up to 10 MB. Refused if a file or folder is already there; use drive_replace_file to overwrite.",
+			Description: "Save a new file in iCloud Drive, from text or base64 content up to 10 MB" + from + ". Refused if a file or folder is already there; use drive_replace_file to overwrite." + help,
 		}, func(ctx context.Context, in driveWriteIn) (driveWriteOut, error) {
-			return writeDriveFile(ctx, d, in, false)
+			return writeDriveFile(ctx, d, handed, in, false)
 		})
 
 		Destructive(ts, Tool{
 			Name: "drive_replace_file",
-			Description: "Replace a file in iCloud Drive with new text or base64 content up to 10 MB. " +
-				"The old version is moved to iCloud Drive's Trash first, so it can be put back from there; if it cannot be moved, nothing is changed.",
+			Description: "Replace a file in iCloud Drive with new text or base64 content up to 10 MB" + from + ". " +
+				"The old version is moved to iCloud Drive's Trash first, so it can be put back from there; if it cannot be moved, nothing is changed." + help,
 		}, func(ctx context.Context, in driveWriteIn) (driveWriteOut, error) {
-			return writeDriveFile(ctx, d, in, true)
+			return writeDriveFile(ctx, d, handed, in, true)
 		})
 
 		Write(ts, Tool{
@@ -302,14 +319,22 @@ func DriveTools(d DriveStore, copies *Copies) Register {
 	}
 }
 
-func writeDriveFile(ctx context.Context, d DriveStore, in driveWriteIn, overwrite bool) (driveWriteOut, error) {
+func writeDriveFile(ctx context.Context, d DriveStore, handed *waiting.Store, in driveWriteIn, overwrite bool) (driveWriteOut, error) {
 	if err := needPath(in.Path); err != nil {
 		return driveWriteOut{}, err
 	}
+	given := 0
+	for _, g := range []bool{in.Text != nil, in.Base64 != nil, in.FileID != ""} {
+		if g {
+			given++
+		}
+	}
+	if given != 1 {
+		return driveWriteOut{}, Problem("give the content as exactly one of text, base64 and file_id")
+	}
 	var data []byte
+	saved := false
 	switch {
-	case in.Text != nil && in.Base64 != nil:
-		return driveWriteOut{}, Problem("give text or base64, not both")
 	case in.Text != nil:
 		if len(*in.Text) > maxUploadBytes {
 			return driveWriteOut{}, errTooLarge
@@ -321,13 +346,22 @@ func writeDriveFile(ctx context.Context, d DriveStore, in driveWriteIn, overwrit
 			return driveWriteOut{}, err
 		}
 	default:
-		return driveWriteOut{}, Problem("give the content as text or base64")
+		files, err := claimHanded(handed, []string{in.FileID}, nil, waiting.MaxFileBytes, 0, "nothing was saved: ")
+		if err != nil {
+			return driveWriteOut{}, err
+		}
+		defer func() { settleHanded(handed, files, saved, 0) }()
+		if data, err = os.ReadFile(files[0].Path); err != nil {
+			return driveWriteOut{}, errors.Join(Problem("nothing was saved: the handed-over file could not be read"), err)
+		}
 	}
 	w, err := d.Write(ctx, in.Path, data, overwrite)
 	if err != nil {
 		return driveWriteOut{}, err
 	}
-	out := driveWriteOut{Path: w.Path, Size: w.Size, Replaced: w.Replaced, TrashedTo: w.TrashedTo}
+	saved = true
+	in.Path = w.Path
+	out := driveWriteOut{Path: w.Path, Size: w.Size, Replaced: w.Replaced, TrashedTo: w.TrashedTo, targets: in.AuditTargets()}
 	if w.Replaced {
 		out.Note = "the old version is in the Trash"
 	}

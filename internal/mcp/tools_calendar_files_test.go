@@ -178,7 +178,7 @@ func TestAHandedOverFileThatCannotBeTakenIsRefusedInWords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for id, want := range map[string]string{awaited: "has not arrived yet", expired: "time is up", "nothing": "sent or attached", here: "named twice"} {
+		for id, want := range map[string]string{awaited: "has not arrived yet", expired: "time is up", "nothing": "sent, attached or saved", here: "named twice"} {
 			s := &fakeCalendar{}
 			res, _ := callWith(t, f.tools(s), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": here}, {"file_id": id}}})
 			has(t, res.text(), "nothing was attached: file 2: ", want)
