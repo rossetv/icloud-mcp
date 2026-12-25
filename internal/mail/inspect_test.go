@@ -69,3 +69,25 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageReadCountsLinksNotShownAndKeepsItsText(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, raw: "Content-Type: multipart/alternative; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain\r\n\r\nNothing to see, https://example.com/ok\r\n" +
+		"--b\r\nContent-Type: text/html\r\n\r\n<a href=\"https://example.net/r?c=1001\">Verify</a>" +
+		"<a href=\"https://example.net/r?c=1001\">again</a><a href=\" https://example.com/ok \">ok</a>\r\n--b--\r\n"})
+	f.add(msg{id: 2, body: "Hello."})
+	s := f.open()
+	for id, want := range map[int64]struct {
+		text  string
+		count int
+	}{1: {"Nothing to see, https://example.com/ok", 1}, 2: {"Hello.", 0}} {
+		m, err := s.Message(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Text != want.text || m.LinksNotShown != want.count {
+			t.Errorf("Message(%d) = %q, %d not shown", id, m.Text, m.LinksNotShown)
+		}
+	}
+}

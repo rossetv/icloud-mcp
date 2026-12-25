@@ -40,6 +40,7 @@ type Message struct {
 	Truncated     bool
 	BodyAvailable bool // the message file is stored locally
 	Attachments   []AttachmentInfo
+	LinksNotShown int // addresses in the HTML part that Text does not hold
 }
 
 const (
@@ -197,15 +198,6 @@ func readEMLX(path string) ([]byte, error) {
 	return mime.EMLX(f, mime.Limits{})
 }
 
-func parseEMLX(path string) (*mime.Message, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return mime.ParseEMLX(f, mime.Limits{})
-}
-
 func addrStrings(as []mime.Address) []string {
 	var out []string
 	for _, a := range as {
@@ -252,12 +244,17 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	if err != nil {
 		return out, nil
 	}
-	msg, err := parseEMLX(path)
+	data, err := readEMLX(path)
+	if err != nil {
+		return out, nil
+	}
+	msg, err := mime.ParseBytes(data, mime.Limits{})
 	if err != nil {
 		return out, nil
 	}
 	out.BodyAvailable = true
 	out.Text, out.Truncated = msg.Text, msg.Truncated
+	out.LinksNotShown = mime.Inspect(data).LinksNotShown(msg.Text)
 	out.MessageID, out.InReplyTo = msg.MessageID, msg.InReplyTo
 	if len(msg.To) > 0 {
 		out.To = addrStrings(msg.To)

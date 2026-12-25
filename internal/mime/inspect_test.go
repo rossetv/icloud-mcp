@@ -191,6 +191,16 @@ func TestInspectCutsImagesByWholeEntriesAndMarksALongOne(t *testing.T) {
 	}
 }
 
+func TestLinksNotShownCountsAShortenedAddressAndEachOtherOnce(t *testing.T) {
+	in := Inspection{Links: []Link{
+		{URL: "https://example.com/a"}, {URL: " https://example.com/a"}, {URL: "https://example.com/b"},
+		{URL: "https://example.com/long", Cut: true},
+	}}
+	if got := in.LinksNotShown("see https://example.com/b and https://example.com/long"); got != 2 {
+		t.Errorf("got %d, want 2", got)
+	}
+}
+
 func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
 	link := `<a href="https://example.com/">x</a>`
 	big := Inspect(htmlMail(strings.Repeat("<div>", maxHTMLBytes/5) + link))

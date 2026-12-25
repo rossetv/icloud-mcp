@@ -80,6 +80,24 @@ func Inspect(data []byte) Inspection {
 	return in
 }
 
+// LinksNotShown counts the different addresses among the listed links that text
+// does not hold. A shortened address cannot be looked for, so it counts.
+func (in Inspection) LinksNotShown(text string) int {
+	seen := map[string]bool{}
+	n := 0
+	for _, l := range in.Links {
+		url := strings.TrimSpace(l.URL)
+		if seen[url] {
+			continue
+		}
+		seen[url] = true
+		if l.Cut || !strings.Contains(text, url) {
+			n++
+		}
+	}
+	return n
+}
+
 var unfold = strings.NewReplacer("\r\n", "", "\n", "")
 
 func (in *Inspection) readHeaders(hdr []byte) {
