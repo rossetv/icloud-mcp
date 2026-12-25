@@ -42,6 +42,8 @@ works once and is void after a restart. Its limits:
   [how many there are](#what-it-does-not-protect-you-from).
 - `mail_draft_reply`, `drive_create_file` and `drive_replace_file` take a handed-over file like any other content, and
   ask nothing themselves.
+- Once a file is on a draft, the other send tools treat it like any attachment and do not name it: read the draft in Mail
+  before you approve sending it.
 
 ## What the program can touch
 

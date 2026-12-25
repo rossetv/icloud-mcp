@@ -57,7 +57,7 @@ another app or Messages on an event, in a mail reply or in iCloud Drive:
    - `drive_create_file` and `drive_replace_file` save it in iCloud Drive, under the name Claude gives.
 
    Once such a call has worked, the `file_id` is used up: another use needs a new link. If it was refused or failed, the
-   file waits on.
+   file waits on, unless it was a reply that may have been sent: that uses the file up too.
 
 A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 
