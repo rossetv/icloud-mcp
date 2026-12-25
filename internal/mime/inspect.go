@@ -212,12 +212,70 @@ func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
 		}
 	}
+	w.settleHTML(h)
 	// A body whose type is not one that is scanned would be passed over unsaid.
 	if ct, _ := parseType(h.Get("Content-Type")); start >= 0 && ct != "text/html" &&
 		!strings.HasPrefix(ct, "multipart/") && markup.Match(body) {
 		w.msg.Incomplete = true
 	}
 	return h, body, complete
+}
+
+// settleHTML marks headers a mail program might read otherwise than here, where
+// HTML or parts are at stake, and has what one of them calls HTML scanned.
+func (w *walker) settleHTML(h textproto.MIMEHeader) {
+	htmlType, atStake := "", false
+	for _, v := range h.Values("Content-Type") {
+		t, _ := parseType(v)
+		if strings.HasPrefix(t, "text/html") {
+			htmlType, atStake = v, true
+		}
+		atStake = atStake || strings.HasPrefix(t, "multipart/")
+	}
+	if !atStake {
+		return
+	}
+	if differ(h.Values("Content-Type"), func(v string) string {
+		t, p := parseType(v)
+		return t + "\n" + strings.ToLower(p["charset"]) + "\n" + p["boundary"]
+	}) || differ(h.Values("Content-Transfer-Encoding"), func(v string) string {
+		switch e := strings.ToLower(encodingName(v)); e {
+		case "7bit", "8bit", "binary":
+			return "" // all leave the bytes as they are
+		default:
+			return e
+		}
+	}) || differ(h.Values("Content-Disposition"), func(v string) string {
+		t, _ := parseType(v)
+		return t
+	}) {
+		w.msg.Incomplete = true
+	}
+	if first, _ := parseType(h.Get("Content-Type")); htmlType != "" && first != "text/html" && !strings.HasPrefix(first, "multipart/") {
+		if t, _ := parseType(htmlType); t != "text/html" {
+			htmlType, w.msg.Incomplete = "text/html", true
+		}
+		h.Set("Content-Type", htmlType)
+	}
+}
+
+// differ says that not every value reads as the first does.
+func differ(values []string, read func(string) string) bool {
+	for _, v := range values {
+		if read(v) != read(values[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// encodingName is the first word of a Content-Transfer-Encoding, which alone
+// names the encoding.
+func encodingName(cte string) string {
+	if f := strings.FieldsFunc(cte, func(r rune) bool { return r == ';' || unicode.IsSpace(r) }); len(f) > 0 {
+		return f[0]
+	}
+	return cte
 }
 
 func (in *Inspection) readHeaders(hdr []byte) {
@@ -282,10 +340,7 @@ type openLink struct {
 }
 
 func (s *scanner) part(params map[string]string, cte string, body []byte) {
-	// Only the first word names the encoding, and an unknown one is none.
-	if f := strings.FieldsFunc(cte, func(r rune) bool { return r == ';' || unicode.IsSpace(r) }); len(f) > 0 {
-		cte = f[0]
-	}
+	cte = encodingName(cte) // an unknown one is none
 	var text string
 	unread := false
 	if s.left > 0 {

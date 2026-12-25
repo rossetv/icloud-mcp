@@ -352,3 +352,29 @@ func TestInspectReadsHTMLTheStrictDecodersGiveUpOn(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectSaysWhenHeadersDisagreeAboutTheBody(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	const html = "Content-Type: text/html\r\n"
+	const b64 = "Content-Transfer-Encoding: base64\r\n"
+	for name, c := range map[string]struct {
+		headers string
+		listed  bool
+		cut     bool
+	}{
+		"plain then html":          {"Content-Type: text/plain\r\n" + html, true, true},
+		"html then plain":          {html + "Content-Type: text/plain\r\n", true, true},
+		"two encodings":            {html + "Content-Transfer-Encoding: 7bit\r\n" + b64, true, true},
+		"two dispositions":         {html + "Content-Disposition: inline\r\nContent-Disposition: attachment\r\n", true, true},
+		"no semicolon":             {"Content-Type: text/html charset=utf-8\r\n", true, true},
+		"the same twice":           {html + "Content-Type: TEXT/HTML\r\nContent-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: 7BIT\r\n", true, false},
+		"two identity encodings":   {html + "Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: 8bit\r\n", true, false},
+		"two file names":           {html + "Content-Disposition: inline; filename=a\r\nContent-Disposition: inline; filename=b\r\n", true, false},
+		"no HTML to disagree over": {"Content-Type: text/plain\r\nContent-Type: image/png\r\n" + b64 + "Content-Transfer-Encoding: 7bit\r\n", false, false},
+	} {
+		got := Inspect([]byte(c.headers + "\r\n" + link))
+		if (len(got.Links) == 1) != c.listed || got.LinksCut != c.cut || got.ImagesCut != c.cut {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
+		}
+	}
+}
