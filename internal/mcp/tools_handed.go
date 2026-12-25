@@ -73,8 +73,8 @@ func HandedTools(store *waiting.Store, link string, mail MailApp, chats HandedMe
 			return
 		}
 		h.now = ts.deps.Now
-		Write(ts, Tool{Name: handedLinkTool, Description: "Get a one-time link for one file that is to be sent to a person by email or iMessage, or put on a calendar event, and is held by another app, or by mail, iCloud Drive or Messages here. " +
-			"Pass the link unchanged to the copy tool of the app that has the file; afterwards pass the file_id to " + handedMailTool + ", " + handedMessagesTool + " or calendar_add_attachments, which takes a file in mail or iCloud Drive here without a link. " +
+		Write(ts, Tool{Name: handedLinkTool, Description: "Get a one-time link for one file that is to be sent to a person by email or iMessage, put on a calendar event or saved in iCloud Drive, and is held by another app, or by mail, iCloud Drive or Messages here. " +
+			"Pass the link unchanged to the copy tool of the app that has the file; afterwards pass the file_id to " + handedUses + ". calendar_add_attachments takes a file in mail or iCloud Drive here without a link, and the reply tools one in mail. " +
 			"Getting a link and copying a file to it send nothing to anyone. Get one link for each file; a file waits some minutes."}, h.createLink)
 
 		const asks = " This app asks the person in the chat itself and sends only on their yes, so call it straight away and do not ask them separately. " +
@@ -95,7 +95,7 @@ func (h *handedTools) drop(ids ...string) {
 
 type handedLinkOut struct {
 	Link    string    `json:"link" jsonschema:"give it to the copy tool of the app that has the file, unchanged"`
-	FileID  string    `json:"file_id" jsonschema:"afterwards, give it to the tool that sends or attaches"`
+	FileID  string    `json:"file_id" jsonschema:"afterwards, give it to the tool that sends, attaches or saves it"`
 	Expires time.Time `json:"expires" jsonschema:"until when the link and the file last"`
 }
 
@@ -157,8 +157,8 @@ func notHere(status waiting.Status) string {
 	case waiting.Expired:
 		return "that file's time is up; get a new link with " + handedLinkTool + " and copy it again"
 	}
-	return "no file is waiting under that file_id: it was sent or attached, dropped after a no, did not arrive, or is in use by another call just now. " +
-		"If it may have been sent or attached, look before handing it over again with a new link"
+	return "no file is waiting under that file_id: it was sent, attached or saved, dropped after a no, did not arrive, or is in use by another call just now. " +
+		"If it may have been sent, attached or saved, look before handing it over again with a new link"
 }
 
 // bound is what a yes is tied to for these files, whatever the words leave out.

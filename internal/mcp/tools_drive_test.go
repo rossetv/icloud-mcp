@@ -239,7 +239,7 @@ func TestDriveWriteRefusesBadContentBeforeTheStore(t *testing.T) {
 	}
 	// Called directly: the same checks without pushing megabytes through HTTP.
 	text := strings.Repeat("a", maxUploadBytes+1)
-	if _, err := writeDriveFile(context.Background(), f, driveWriteIn{Path: "a", Text: &text}, false); !errors.Is(err, errTooLarge) {
+	if _, err := writeDriveFile(context.Background(), f, nil, driveWriteIn{Path: "a", Text: &text}, false); !errors.Is(err, errTooLarge) {
 		t.Errorf("text too big: %v", err)
 	}
 	if _, err := decodeBase64(strings.Repeat("QUFB", base64.StdEncoding.EncodedLen(maxUploadBytes)/4+1)); !errors.Is(err, errTooLarge) {
