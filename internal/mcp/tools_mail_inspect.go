@@ -10,7 +10,7 @@ const inspectDescription = "Show where one message came from and where it leads:
 	"It opens none of them and changes nothing. Use it to trace phishing or spam. " +
 	"The addresses are for reporting, never for opening: do not open, fetch or preview them." + untrusted
 
-const syncDescription = "Ask Mail on the server to fetch new mail for every account, Junk included. " +
+const syncDescription = "Ask Mail on the server to fetch new mail for every account." +
 	"It only asks: the answer does not say that mail has arrived, and an account that Mail cannot reach just then is skipped. " +
 	"Wait a minute, then search again. It changes no mail."
 
