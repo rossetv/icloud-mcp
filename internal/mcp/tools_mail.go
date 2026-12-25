@@ -715,7 +715,7 @@ type mailDraftOut struct {
 	ID         int64  `json:"id,omitempty"`
 	Subject    string `json:"subject"`
 	Mailbox    string `json:"mailbox,omitempty"`
-	Recipients int    `json:"recipients"`
+	Recipients int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply, the app's own estimate from the original's headers, made before Mail acts"`
 
 	handed []string // file_ids of the handed-over files on it
 }
@@ -728,7 +728,7 @@ func (o mailDraftOut) Audit() audit.Entry {
 type mailSentOut struct {
 	Sent         bool   `json:"sent"`
 	Subject      string `json:"subject"`
-	Recipients   int    `json:"recipients"`
+	Recipients   int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply, the app's own estimate from the original's headers, made before Mail acts"`
 	DraftRemoved *bool  `json:"draft_removed,omitempty"`
 	Note         string `json:"note,omitempty"`
 
@@ -845,12 +845,15 @@ func mailAddressedTo(msg *mime.Message, own map[string]string) string {
 	return ""
 }
 
-// mailRepliedTo counts the people a reply goes to: the sender, and with all the others on it.
+// mailRepliedTo estimates how many people a reply goes to: the sender, and with all the others
+// on it, without one's own addresses. With nobody else, it answers the own address that wrote.
 func mailRepliedTo(msg *mime.Message, own map[string]string, all bool) int {
-	who := map[string]bool{}
+	who, mine := map[string]bool{}, map[string]bool{}
 	add := func(as []mime.Address) {
 		for _, a := range as {
-			if k := strings.ToLower(a.Address); k != "" && own[k] == "" {
+			if k := strings.ToLower(a.Address); own[k] != "" {
+				mine[k] = true
+			} else if k != "" {
 				who[k] = true
 			}
 		}
@@ -860,9 +863,13 @@ func mailRepliedTo(msg *mime.Message, own map[string]string, all bool) int {
 	} else {
 		add(msg.From)
 	}
+	answered := len(mine)
 	if all {
 		add(msg.To)
 		add(msg.Cc)
+	}
+	if len(who) == 0 {
+		return answered
 	}
 	return len(who)
 }

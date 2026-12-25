@@ -712,6 +712,21 @@ func TestMailReplyQuotesTheOriginalAndDefaultsTheFromAddress(t *testing.T) {
 	}
 }
 
+func TestAReplyToOnesOwnMailCountsTheAnsweredAddressOnlyWhenThereIsNobodyElse(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{
+		5: rfc822("From: me@example.com\nTo: other@example.com\nSubject: Note to self\n\nMilk."),
+		6: rfc822("From: me@example.com\nTo: sam@example.net\nSubject: Hello\n\nHi."),
+	}
+	r.app.accounts = []mailapp.Account{{Name: "iCloud", Addresses: []string{"other@example.com", "me@example.com"}}}
+	for _, id := range []int{5, 6} {
+		res := r.call(t, "mail_draft_reply", map[string]any{"id": id, "body": "x", "all": true})
+		if res.IsError || !strings.Contains(res.text(), `"recipients":1`) {
+			t.Errorf("%d: got %q", id, res.text())
+		}
+	}
+}
+
 func TestMailForwardIncludesTheOriginalAndItsAttachmentsUnlessSkipped(t *testing.T) {
 	r := newMailRig(t)
 	r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}

@@ -72,6 +72,7 @@ who is in it), works once and is void after a restart. Its limits:
 |---|---|
 | Reads | the Mail and Messages stores, its own settings |
 | Reads and writes | iCloud Drive, Desktop and Documents; its logs and its own sandbox folder; the Calendar's folder of attachments, only so that the calendar's sync can read a file it has just attached while the Mac is locked |
+| Only adds to | iCloud Drive's Trash and the folders in it: files, folders and links; it cannot list, read, change or delete what is there |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
 | Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`, or their stand-ins on this Mac in `upload_local_routes`; nothing else |
 | Starts | no other program: the sandbox forbids it |
