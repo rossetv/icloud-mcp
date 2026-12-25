@@ -176,6 +176,19 @@ func TestInspectLeavesOutAttachedFilesAndAttachedMail(t *testing.T) {
 	}
 }
 
+func TestInspectCountsAMailAttachedAsAFile(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=Old.EML\r\n\r\nSubject: x\r\n" +
+		"--b\r\nContent-Type: text/plain; name=two.eml\r\n\r\nSubject: y\r\n" +
+		"--b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=three.eml\r\n\r\nSubject: z\r\n" +
+		"--b\r\nContent-Type: message/global; name=four.eml\r\n\r\nSubject: z\r\n" +
+		"--b\r\nContent-Type: text/html; name=body.eml\r\n\r\n<p>read as the body</p>\r\n" +
+		"--b--\r\n"
+	if got := Inspect([]byte(raw)); got.Attached != 4 {
+		t.Errorf("attached mails = %d, want 4", got.Attached)
+	}
+}
+
 func TestInspectCutsHeadersByWholeEntriesAndMarksALongValue(t *testing.T) {
 	got := Inspect([]byte("A: " + strings.Repeat("é", maxHeaderValue) + "\r\n\r\n"))
 	if h := got.Headers[0]; !h.Cut || !got.HeadersCut || len(h.Value) > maxHeaderValue || !strings.HasSuffix(h.Value, "é") {

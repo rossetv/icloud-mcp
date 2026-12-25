@@ -215,12 +215,27 @@ func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 		}
 	}
 	w.settleHTML(h)
+	if isMailFile(h) {
+		w.attached++
+	}
 	// A body whose type is not one that is scanned would be passed over unsaid.
 	if ct, _ := parseType(h.Get("Content-Type")); start >= 0 && ct != "text/html" &&
 		!strings.HasPrefix(ct, "multipart/") && markup.Match(body) {
 		w.msg.Incomplete = true
 	}
 	return h, body, complete
+}
+
+// isMailFile says that a part is a mail attached as a file of another type, and
+// one neither counted by its type nor read as the body or for its parts.
+func isMailFile(h textproto.MIMEHeader) bool {
+	if !strings.HasSuffix(strings.ToLower(filename(h)), ".eml") {
+		return false
+	}
+	ct, _ := parseType(h.Get("Content-Type"))
+	disp, _ := parseType(h.Get("Content-Disposition"))
+	return ct != "message/rfc822" && ct != "message/global" && !strings.HasPrefix(ct, "multipart/") &&
+		(ct != "text/html" || disp == "attachment")
 }
 
 // settleHTML marks headers a mail program might read otherwise than here, where
