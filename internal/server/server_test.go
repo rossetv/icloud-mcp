@@ -166,6 +166,19 @@ func TestNewValidates(t *testing.T) {
 		"the token as drop secret": func(o *Options) {
 			o.DropSecret, o.Drop = o.Token, &waiting.Store{}
 		},
+		"the token as upload secret": func(o *Options) {
+			o.UploadSecret, o.Drop = o.Token, &waiting.Store{}
+		},
+		"the gateway's as upload secret": func(o *Options) {
+			o.GatewaySecret = []byte(uploadSecret)
+			o.UploadSecret, o.Drop = []byte(uploadSecret), &waiting.Store{}
+		},
+		"the drop secret as upload secret": func(o *Options) {
+			o.DropSecret, o.UploadSecret, o.Drop = []byte(dropSecret), []byte(dropSecret), &waiting.Store{}
+		},
+		"a short upload secret": func(o *Options) {
+			o.UploadSecret, o.Drop = []byte("short"), &waiting.Store{}
+		},
 	}
 	for name, mod := range tests {
 		t.Run(name, func(t *testing.T) {
