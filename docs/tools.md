@@ -111,7 +111,9 @@ an account Mail cannot reach just then is skipped, and whether it brings Junk in
 To trace phishing or spam, `mail_inspect` shows one mail's header lines as written, each link in its HTML part with its
 text and address, hidden ones too, and the addresses of its remote images. It opens none of them; they are for
 reporting. It lists up to 500 headers, 500 links and 200 images, and says when it left some out, shortened one, or the
-mail is not all there. `mail_read` counts the links that its text does not show.
+mail is not all there. It also marks links and images as possibly incomplete when the mail's headers disagree about its
+body, or its HTML does not fully decode. It does not look into a mail attached to this one; it says how many there
+were. `mail_read` counts the links that its text does not show, not those inside an attached mail.
 
 `mail_send_new` and `mail_draft_new` can attach a mail whole, as an `.eml` file (`attach_message`), within the 10 files
 and 30 MiB of the attachments. It carries every header, your address that received it among them. A mail that Mail
