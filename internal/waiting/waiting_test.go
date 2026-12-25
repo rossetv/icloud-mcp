@@ -3,6 +3,7 @@ package waiting
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"io/fs"
@@ -375,6 +376,121 @@ func TestOnlyTwentyFilesWaitAtOnce(t *testing.T) {
 	}
 	s.Drop(last)
 	create(t, s)
+}
+
+func announce(t *testing.T, s *Store, u Upload) (code, id string) {
+	t.Helper()
+	code, id, _, err := s.CreateUpload(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, id
+}
+
+var announced = Upload{Name: "a.pdf", Size: int64(len(pdf)), SHA256: sha256.Sum256([]byte(pdf))}
+
+func TestOnlyTheFileThatWasAnnouncedIsKept(t *testing.T) {
+	for name, content := range map[string]string{"other bytes": strings.ToUpper(pdf), "a byte more": pdf + "x", "a byte less": pdf[1:]} {
+		s := newStore(t)
+		u := announced
+		if name != "other bytes" { // so that the size alone is wrong
+			u.SHA256 = sha256.Sum256([]byte(content))
+		}
+		code, id := announce(t, s, u)
+		if _, err := s.TakeUpload(code, strings.NewReader(content)); !errors.Is(err, ErrNotSaid) || status(s, id) != NotThere || len(onDisk(t, s)) != 0 || s.kept != 0 {
+			t.Errorf("%s: %v, status %v, on disk %d", name, err, status(s, id), len(onDisk(t, s)))
+		}
+	}
+	s := newStore(t)
+	code, id := announce(t, s, announced)
+	if f, err := s.TakeUpload(code, strings.NewReader(pdf)); err != nil || f.ID != id || f.From != (Source{App: Claude}) || status(s, id) != Here {
+		t.Errorf("the announced file: %+v, %v", f, err)
+	}
+}
+
+func TestACodeOpensOnlyItsOwnDoorAndStaysGoodAtTheOther(t *testing.T) {
+	s := newStore(t)
+	handed, _ := create(t, s)
+	upload, _ := announce(t, s, announced)
+	if _, err := s.TakeUpload(handed, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
+		t.Errorf("a handed code as an upload: %v", err)
+	}
+	if _, err := s.Take(upload, "a.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
+		t.Errorf("an upload code as a handed file: %v", err)
+	}
+	if _, ok := s.UploadSize(handed); ok {
+		t.Error("a handed code has the size of an upload")
+	}
+	if _, err := s.Take(handed, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
+		t.Errorf("the handed code afterwards: %v", err)
+	}
+	if _, err := s.TakeUpload(upload, strings.NewReader(pdf)); err != nil {
+		t.Errorf("the upload code afterwards: %v", err)
+	}
+}
+
+func TestAnotherAppCannotSayAFileIsFromClaude(t *testing.T) {
+	s := newStore(t)
+	code, _ := create(t, s)
+	if _, err := s.Take(code, "a.pdf", Source{App: Claude}, strings.NewReader(pdf)); !errors.Is(err, ErrBadSource) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAnUploadNotStartedInFiveMinutesFreesItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStore(t)
+		var code, id string
+		for range maxWaiting {
+			code, id = announce(t, s, announced)
+		}
+		wait(UploadBy - time.Second)
+		if _, ok := s.UploadSize(code); !ok || status(s, id) != Waiting {
+			t.Fatal("gone early")
+		}
+		wait(time.Second)
+		if _, err := s.TakeUpload(code, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
+			t.Errorf("late: %v", err)
+		}
+		s.sweep()
+		if status(s, id) != Expired || len(s.codes) != 0 {
+			t.Errorf("status %v, %d codes left", status(s, id), len(s.codes))
+		}
+		create(t, s)
+	})
+}
+
+func TestAnUploadedFileWaitsAsLongAsAnyOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStore(t)
+		run(t, s)
+		code, id := announce(t, s, announced)
+		wait(UploadBy - time.Second)
+		slow := readerFunc(func(p []byte) (int, error) {
+			time.Sleep(time.Minute)
+			return copy(p, pdf), io.EOF
+		})
+		if _, err := s.TakeUpload(code, slow); err != nil {
+			t.Fatalf("started in time: %v", err)
+		}
+		wait(TTL - UploadBy - time.Minute)
+		if status(s, id) != Here {
+			t.Fatalf("status %v before its time", status(s, id))
+		}
+		wait(sweepInterval + time.Second)
+		if status(s, id) != Expired || len(onDisk(t, s)) != 0 {
+			t.Fatalf("status %v after its time", status(s, id))
+		}
+
+		code, id = announce(t, s, announced)
+		tooSlow := readerFunc(func(p []byte) (int, error) {
+			time.Sleep(TTL)
+			return copy(p, pdf), io.EOF
+		})
+		if _, err := s.TakeUpload(code, tooSlow); !errors.Is(err, ErrNoLink) || len(onDisk(t, s)) != 0 {
+			t.Fatalf("whole only after its time: %v, status %v", err, status(s, id))
+		}
+	})
 }
 
 func TestTooLargeAFileAndTooMuchKeptAreRefused(t *testing.T) {

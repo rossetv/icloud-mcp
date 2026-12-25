@@ -1,4 +1,5 @@
-// Package waiting keeps a file another app has handed over until it is sent, attached or dropped, or its time is up.
+// Package waiting keeps a file another app has handed over, or Claude has uploaded, until it is sent, attached or
+// dropped, or its time is up.
 //
 // The one-time code is kept only as its SHA-256. No error names a code, a file or a path.
 package waiting
@@ -26,6 +27,8 @@ import (
 const (
 	// TTL is how long after its link is made a file may wait.
 	TTL = 15 * time.Minute
+	// UploadBy is how long after its link is made an upload may start.
+	UploadBy = 5 * time.Minute
 	// MaxFileBytes is the largest file taken in, the same as the largest read from iCloud Drive.
 	MaxFileBytes = 30 << 20
 
@@ -45,6 +48,7 @@ var (
 	ErrNoLink    = errors.New("this link does not work: it is unknown, already used or expired")
 	ErrTooLarge  = errors.New("the file is too large: 30 MiB at most")
 	ErrBroken    = errors.New("the file did not arrive whole; make a new link")
+	ErrNotSaid   = errors.New("the bytes are not those of the file the link was made for; make a new link")
 	ErrBadSource = errors.New("the file does not say which app it comes from")
 	ErrNotHere   = errors.New("a file is not waiting: it has not arrived, has expired, or was already sent, attached or dropped")
 	ErrChanged   = errors.New("a file changed while it waited, so it was deleted; hand it over again")
@@ -64,9 +68,19 @@ const (
 
 // Source is where a file comes from.
 type Source struct {
-	App   string    // "whatsapp", "archive", "budget" or "icloud"
+	App   string    // "whatsapp", "archive", "budget" or "icloud", or Claude for its own upload
 	Place string    // "mail", "drive" or "messages" when App is "icloud", else empty
 	Since time.Time // when the file came into that app; zero when not known
+}
+
+// Claude is the Source.App of a file Claude uploaded itself, from none of the owner's apps.
+const Claude = "claude"
+
+// Upload is what Claude says of a file before it uploads it. Only that file is taken.
+type Upload struct {
+	Name   string
+	Size   int64
+	SHA256 [sha256.Size]byte
 }
 
 // File is what is known of a handed-over file.
@@ -97,8 +111,18 @@ type entry struct {
 	File
 	state    state
 	code     [sha256.Size]byte
+	useBy    time.Time // of the code
+	upload   *Upload   // nil for a file another app hands over
 	deleteAt time.Time // of a sent file
 	kept     int64     // bytes of it counted in Store.kept
+}
+
+// end is when e's time is up; an unused code may have less than a file.
+func (e *entry) end() time.Time {
+	if e.state == awaiting {
+		return e.useBy
+	}
+	return e.Expires
 }
 
 // Store holds the waiting files. It is safe for concurrent use.
@@ -137,6 +161,15 @@ func (s *Store) Run(ctx context.Context) {
 
 // Create makes a one-time code for Take and the id by which the file is known afterwards.
 func (s *Store) Create() (code, id string, expires time.Time, err error) {
+	return s.create(TTL, nil)
+}
+
+// CreateUpload is Create for TakeUpload. The code must be used within UploadBy.
+func (s *Store) CreateUpload(u Upload) (code, id string, expires time.Time, err error) {
+	return s.create(UploadBy, &u)
+}
+
+func (s *Store) create(useWithin time.Duration, u *Upload) (code, id string, expires time.Time, err error) {
 	var raw [32 + 16]byte
 	_, _ = rand.Read(raw[:]) // never fails
 	code = base64.RawURLEncoding.EncodeToString(raw[:32])
@@ -147,14 +180,14 @@ func (s *Store) Create() (code, id string, expires time.Time, err error) {
 	now := time.Now()
 	n := 0
 	for _, e := range s.files {
-		if e.state == claimed || (e.state < claimed && now.Before(e.Expires)) {
+		if e.state == claimed || (e.state < claimed && now.Before(e.end())) {
 			n++
 		}
 	}
 	if n >= maxWaiting {
 		return "", "", time.Time{}, ErrTooMany
 	}
-	e := &entry{File: File{ID: id, Expires: now.Add(TTL)}, code: sha256.Sum256([]byte(code))}
+	e := &entry{File: File{ID: id, Expires: now.Add(TTL)}, code: sha256.Sum256([]byte(code)), useBy: now.Add(useWithin), upload: u}
 	s.files[id] = e
 	s.codes[e.code] = e
 	return code, id, e.Expires, nil
@@ -162,18 +195,46 @@ func (s *Store) Create() (code, id string, expires time.Time, err error) {
 
 // Take reads the file sent with code. The code works once, whether or not the file arrives whole.
 func (s *Store) Take(code, name string, from Source, r io.Reader) (File, error) {
-	e, err := s.use(sha256.Sum256([]byte(code)))
+	e, err := s.use(code, false)
 	if err != nil {
 		return File{}, err
 	}
-	var f File
-	switch {
-	case !from.valid():
-		err = ErrBadSource
-	default:
-		f, err = s.write(e, name, r)
+	if !from.valid() {
+		return s.settle(e, File{}, ErrBadSource)
 	}
+	f, err := s.write(e, name, r)
+	f.From = from
+	return s.settle(e, f, err)
+}
 
+// TakeUpload is Take for a code of CreateUpload. It keeps only the file that was announced.
+func (s *Store) TakeUpload(code string, r io.Reader) (File, error) {
+	e, err := s.use(code, true)
+	if err != nil {
+		return File{}, err
+	}
+	f, err := s.write(e, e.upload.Name, r)
+	if err == nil && (f.Size != e.upload.Size || f.SHA256 != e.upload.SHA256) {
+		err = ErrNotSaid
+	}
+	f.From = Source{App: Claude}
+	return s.settle(e, f, err)
+}
+
+// UploadSize gives the size an upload code was made for, and false for every code TakeUpload would
+// refuse. The code stays unused.
+func (s *Store) UploadSize(code string) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.unused(code, true)
+	if e == nil {
+		return 0, false
+	}
+	return e.upload.Size, true
+}
+
+// settle ends the arrival of a file: it waits, or nothing of it is left.
+func (s *Store) settle(e *entry, f File, err error) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -188,7 +249,6 @@ func (s *Store) Take(code, name string, from Source, r io.Reader) (File, error) 
 		s.remove(e)
 		delete(s.files, e.ID)
 	default:
-		f.From = from
 		e.File, e.state = f, here
 		f.Path = ""
 		return f, nil
@@ -196,16 +256,25 @@ func (s *Store) Take(code, name string, from Source, r io.Reader) (File, error) 
 	return File{}, err
 }
 
-func (s *Store) use(code [sha256.Size]byte) (*entry, error) {
+func (s *Store) use(code string, upload bool) (*entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.codes[code]
-	if e == nil || !time.Now().Before(e.Expires) {
+	e := s.unused(code, upload)
+	if e == nil {
 		return nil, ErrNoLink
 	}
-	delete(s.codes, code)
+	delete(s.codes, e.code)
 	e.state = receiving
 	return e, nil
+}
+
+// unused finds what a code still opens at one of the two doors, or nil. The caller holds s.mu.
+func (s *Store) unused(code string, upload bool) *entry {
+	e := s.codes[sha256.Sum256([]byte(code))]
+	if e == nil || (e.upload != nil) != upload || !time.Now().Before(e.useBy) {
+		return nil
+	}
+	return e
 }
 
 func (s Source) valid() bool {
@@ -220,7 +289,7 @@ func (s Source) valid() bool {
 
 func (s *Store) dir(id string) string { return filepath.Join(s.folder, id) }
 
-// write streams r to a file of e's own. Only Take's goroutine touches e.kept while e is receiving.
+// write streams r to a file of e's own. Only the goroutine that takes the file touches e.kept while e is receiving.
 func (s *Store) write(e *entry, name string, r io.Reader) (File, error) {
 	// MkdirAll: the system may clear an idle temporary folder away.
 	if os.MkdirAll(s.dir(e.ID), 0o700) != nil {
@@ -449,7 +518,7 @@ func (s *Store) Lookup(id string) (File, Status) {
 	switch {
 	case e == nil || e.state == claimed || e.state == sent:
 		return File{}, NotThere
-	case e.state == expired || !time.Now().Before(e.Expires):
+	case e.state == expired || !time.Now().Before(e.end()):
 		return File{ID: id, Expires: e.Expires}, Expired
 	case e.state == here:
 		f := e.File
@@ -579,7 +648,7 @@ func (s *Store) sweep() {
 		case e.state == sent && !now.Before(e.deleteAt):
 			s.remove(e)
 			delete(s.files, id)
-		case (e.state == awaiting || e.state == here) && !now.Before(e.Expires):
+		case (e.state == awaiting || e.state == here) && !now.Before(e.end()):
 			s.remove(e)
 			delete(s.codes, e.code)
 			e.state = expired
