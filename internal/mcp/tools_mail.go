@@ -97,10 +97,10 @@ func (m *mailTools) register(ts *Toolset) {
 	Write(ts, Tool{Name: "mail_draft_new", Description: "Save a new message in Drafts. Nothing is sent. attach_message attaches other messages whole, as .eml files."}, m.draftNew)
 	Write(ts, Tool{Name: "mail_draft_reply", Description: "Save a reply (or a reply to all) to a message in Drafts, with the original quoted. Nothing is sent." + onDraft}, m.draftReply)
 	Write(ts, Tool{Name: "mail_draft_forward", Description: "Save a forward of a message in Drafts, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. Nothing is sent."}, m.draftForward)
-	Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. attach_message attaches other messages whole, as .eml files. A sent message cannot be recalled."}, m.sendNew)
-	Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled." + onSend}, m.sendReply)
-	Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. A sent message cannot be recalled."}, m.sendForward)
-	Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, only with all its attachments downloaded and only if its sender is one of Mail's own addresses. The message is rebuilt from the draft's plain text, recipients and attachments, so rich formatting, inline images and reply threading headers are lost; to keep them, send from the Mail app. A sent message cannot be recalled."}, m.sendDraft)
+	Destructive(ts, Tool{Name: "mail_send_new", OpenWorld: true, Description: "SEND a new message now to the recipients given. attach_message attaches other messages whole, as .eml files. A sent message cannot be recalled." + copyClears}, m.sendNew)
+	Destructive(ts, Tool{Name: "mail_send_reply", OpenWorld: true, Description: "SEND a reply (or a reply to all) to a message now. A sent message cannot be recalled." + onSend + copyClears}, m.sendReply)
+	Destructive(ts, Tool{Name: "mail_send_forward", OpenWorld: true, Description: "SEND a forward of a message now to the recipients given, with the original's attachments unless skip_attachments is set; refused if one is not downloaded. A sent message cannot be recalled." + copyClears}, m.sendForward)
+	Destructive(ts, Tool{Name: "mail_send_draft", OpenWorld: true, Description: "SEND a draft now as a new message, then move the draft to Trash. Only a message in a drafts mailbox is sent, only with all its attachments downloaded and only if its sender is one of Mail's own addresses. The message is rebuilt from the draft's plain text, recipients and attachments, so rich formatting, inline images and reply threading headers are lost; to keep them, send from the Mail app. A sent message cannot be recalled." + copyClears}, m.sendDraft)
 
 	Write(ts, Tool{Name: "mail_mark_read", OpenWorld: true, Description: "Mark a message read or unread."}, m.markRead)
 	Write(ts, Tool{Name: "mail_flag", OpenWorld: true, Description: "Flag or unflag a message."}, m.flag)
@@ -783,6 +783,7 @@ type mailSentOut struct {
 	Recipients   int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply, the app's own estimate from the original's headers, made before Mail acts"`
 	DraftRemoved *bool  `json:"draft_removed,omitempty"`
 	Note         string `json:"note,omitempty"`
+	draftCopyOut
 
 	draftID int64
 	handed  []string // file_ids of the handed-over files on it
@@ -793,7 +794,46 @@ func (o mailSentOut) Audit() audit.Entry {
 	if o.DraftRemoved != nil && *o.DraftRemoved {
 		e.Deleted = true
 	}
+	o.audit(&e)
 	return e
+}
+
+// copyClears ends the description of every tool that sends a mail.
+const copyClears = " If Mail leaves its own copy of the sent mail in Drafts, that copy is moved to Trash and the answer says so."
+
+// draftCopyOut says what became of the copy Mail may have left in Drafts after a send.
+type draftCopyOut struct {
+	DraftCopy    string  `json:"draft_copy,omitempty"`
+	DraftCopyIDs []int64 `json:"draft_copy_ids,omitempty"`
+
+	trashed []int64
+}
+
+// leftCopy is the answer's fields and note for what the send found in Drafts.
+func leftCopy(c mailapp.LeftCopy) (draftCopyOut, string) {
+	switch c.State {
+	case mailapp.CopyTrashed:
+		return draftCopyOut{DraftCopy: "moved_to_trash", trashed: c.IDs}, "Mail had left a copy in Drafts; it is now in Trash"
+	case mailapp.CopyKept:
+		return draftCopyOut{DraftCopy: "still_in_drafts", DraftCopyIDs: c.IDs},
+			"Mail left a copy in Drafts that could not be moved; remove it yourself, and do not send it"
+	case mailapp.CopyUnsure:
+		return draftCopyOut{DraftCopy: "not_moved", DraftCopyIDs: c.IDs},
+			"Mail's own copy of this mail may be in Drafts, under the ids given; nothing was moved, so look before you send or remove one"
+	case mailapp.CopyUnchecked:
+		return draftCopyOut{}, "Drafts could not be checked for a copy"
+	}
+	return draftCopyOut{}, ""
+}
+
+// audit adds the copy that was moved to what the call acted on.
+func (o draftCopyOut) audit(e *audit.Entry) {
+	for _, id := range o.trashed {
+		e.ItemIDs = append(e.ItemIDs, mailIds(id)...)
+	}
+	if o.DraftCopy == "moved_to_trash" {
+		e.Deleted = true
+	}
 }
 
 func mailSaved(a mailapp.Acted, n int) mailDraftOut {
@@ -801,7 +841,9 @@ func mailSaved(a mailapp.Acted, n int) mailDraftOut {
 }
 
 func mailSent(a mailapp.Acted, n int) mailSentOut {
-	return mailSentOut{Sent: true, Subject: a.Subject, Recipients: n}
+	out := mailSentOut{Sent: true, Subject: a.Subject, Recipients: n}
+	out.draftCopyOut, out.Note = leftCopy(a.Copy)
+	return out
 }
 
 func (m *mailTools) compose(ctx context.Context, in mailComposeIn, send bool) (mailapp.Acted, int, error) {
@@ -1039,13 +1081,17 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 	}
 	out := mailSent(a, n)
 	out.draftID, out.DraftRemoved = in.ID, &removed
-	out.Note = "the draft is in Trash"
+	note := "the draft is in Trash"
 	if !removed {
-		out.Note = "sent, but the draft is still in Drafts; remove it yourself if it is not wanted"
+		note = "sent, but the draft is still in Drafts; remove it yourself if it is not wanted"
 	}
 	if !read {
-		out.Note += "; this draft could not be read before it was sent, so an attached mail, if it had one, may not have gone along: check the sent mail"
+		note += "; this draft could not be read before it was sent, so an attached mail, if it had one, may not have gone along: check the sent mail"
 	}
+	if out.Note != "" {
+		note += "; " + out.Note
+	}
+	out.Note = note
 	return out, nil
 }
 

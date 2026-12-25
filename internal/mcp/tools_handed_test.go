@@ -723,3 +723,82 @@ func TestEachDoorBringsOnlyItsOwnLinkTool(t *testing.T) {
 		}
 	}
 }
+
+// draftCopyStates is what each thing found in Drafts must say, and whether the audit names a moved copy.
+var draftCopyStates = []struct {
+	name        string
+	copy        mailapp.LeftCopy
+	says, lacks []string
+	moved       bool
+}{
+	{"none", mailapp.LeftCopy{}, nil, []string{"draft_copy", "Drafts could not"}, false},
+	{"trashed", mailapp.LeftCopy{State: mailapp.CopyTrashed, IDs: []int64{77}},
+		[]string{`"draft_copy":"moved_to_trash"`, "it is now in Trash"}, []string{"draft_copy_ids"}, true},
+	{"kept", mailapp.LeftCopy{State: mailapp.CopyKept, IDs: []int64{77}},
+		[]string{`"draft_copy":"still_in_drafts"`, `"draft_copy_ids":[77]`, "do not send it"}, nil, false},
+	{"unsure", mailapp.LeftCopy{State: mailapp.CopyUnsure, IDs: []int64{77, 78}},
+		[]string{`"draft_copy":"not_moved"`, `"draft_copy_ids":[77,78]`, "nothing was moved"}, nil, false},
+	{"unchecked", mailapp.LeftCopy{State: mailapp.CopyUnchecked},
+		[]string{"Drafts could not be checked for a copy"}, []string{`"draft_copy`}, false},
+}
+
+func TestEverySendSaysWhatBecameOfMailsCopy(t *testing.T) {
+	for _, c := range draftCopyStates {
+		check := func(tool, text string, e audit.Entry) {
+			t.Helper()
+			for _, s := range c.says {
+				if !strings.Contains(text, s) {
+					t.Errorf("%s, %s: %s lacks %s", tool, c.name, text, s)
+				}
+			}
+			for _, s := range c.lacks {
+				if strings.Contains(text, s) {
+					t.Errorf("%s, %s: %s says %s", tool, c.name, text, s)
+				}
+			}
+			// mail_send_draft deletes its own draft whatever became of the copy.
+			if slices.Contains(e.ItemIDs, "77") != c.moved || tool != "mail_send_draft" && e.Deleted != c.moved {
+				t.Errorf("%s, %s: audit %+v", tool, c.name, e)
+			}
+		}
+		for tool, args := range map[string]m{
+			"mail_send_new":     {"to": []string{"a@example.org"}},
+			"mail_send_reply":   {"id": 5, "body": "x"},
+			"mail_send_forward": {"id": 5, "to": []string{"a@example.org"}},
+			"mail_send_draft":   {"id": 5},
+		} {
+			r := newMailRig(t)
+			r.store.raw = map[int64][]byte{5: rfc822(mailOriginal)}
+			r.app.acted = mailapp.Acted{Copy: c.copy}
+			res := r.call(t, tool, args)
+			if res.IsError {
+				t.Fatalf("%s: %s", tool, res.text())
+			}
+			check(tool, res.text(), r.lastAudit(t))
+		}
+		h := newHandedRig(t)
+		h.mail.acted = mailapp.Acted{Copy: c.copy}
+		args := m{"file_ids": []string{h.hand(t, "a.pdf", pdf, longAgo)}, "to": []string{"a@example.org"}}
+		_, state := h.ask(t, handedMailTool, args)
+		res := h.call(t, handedMailTool, args, state, "accept")
+		if res.IsError {
+			t.Fatal(res.text())
+		}
+		check(handedMailTool, res.text(), h.audit.all()[1])
+	}
+}
+
+func TestEverySendingToolSaysItClearsMailsCopy(t *testing.T) {
+	n := 0
+	for _, tool := range listTools(t, allTools(t)...) {
+		if strings.HasPrefix(tool.Name, "mail_send_") {
+			n++
+			if !strings.Contains(tool.Description, copyClears) {
+				t.Errorf("%s does not say so", tool.Name)
+			}
+		}
+	}
+	if n != 5 {
+		t.Errorf("%d sending tools", n)
+	}
+}
