@@ -15,6 +15,8 @@ const (
 
 	// handedHelp is what the tools that ask no question of their own say of a file_id.
 	handedHelp = " Once the call succeeds the file_id is used up; if it is refused or fails, the file waits on, under the same file_id, until its time is up."
+	// handedSendHelp is handedHelp for a send, which may have gone out although it failed.
+	handedSendHelp = " Once the reply was sent, or may have been, the file_id is used up; if it surely was not, the file waits on, under the same file_id, until its time is up."
 )
 
 // handed is where the files handed over to this app wait, or nil when it takes none.

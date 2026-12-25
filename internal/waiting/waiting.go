@@ -414,8 +414,8 @@ func cleanName(name, contentType string) string {
 		return r
 	}, strings.ToValidUTF8(name, "_"))
 	// A question shows a run of spaces as one.
-	name = strings.Join(strings.Fields(name), " ")
-	if strings.TrimLeft(name, ".") == "" {
+	name = strings.TrimLeft(strings.Join(strings.Fields(name), " "), ". ")
+	if name == "" {
 		ending := endings[contentType]
 		if ending == "" {
 			ending = ".bin"
@@ -423,7 +423,7 @@ func cleanName(name, contentType string) string {
 		return "file" + ending
 	}
 	// Visible comes last: SafeName and the cut can take away what a joiner stood beside.
-	return Visible(cutName(mailapp.SafeName(name)), '_')
+	return Visible(strings.TrimRight(cutName(mailapp.SafeName(name)), " "), '_')
 }
 
 func cutName(name string) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/mime"
+	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
@@ -194,14 +195,15 @@ func TestAReplyTakesAHandedOverFileOnlyUnderItsRealName(t *testing.T) {
 func TestTheNameAReplyRefusalGivesWorksInTheNextCall(t *testing.T) {
 	store := testWaiting(t)
 	r := replyRig(t, store)
-	for _, name := range []string{"Sam’s “final” plan.pdf", "\U0001F468\u200d\U0001F469 " + strings.Repeat("é", 110) + ".pdf"} {
+	for _, name := range []string{"Sam’s “final” plan.pdf", ". draft.pdf", "\U0001F468\u200d\U0001F469 " + strings.Repeat("é", 110) + ".pdf"} {
 		id := hand(t, store, name, pdf, longAgo)
 		reply := func(name string) toolResult {
 			return r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": name}}})
 		}
 		_, rest, _ := strings.Cut(reply("").text(), "‘")
 		told, _, _ := strings.Cut(rest, "’")
-		if res := reply(told); res.IsError || r.app.staged[name] != pdf {
+		res := reply(told)
+		if res.IsError || !slices.Equal(slices.Collect(maps.Values(r.app.staged)), []string{pdf}) {
 			t.Errorf("%q, told %q: %q", name, told, res.text())
 		}
 	}
@@ -218,10 +220,10 @@ func (s *slowMail) AfterCall(_ context.Context, cleanup func()) { s.after = appe
 func TestNoOtherCallGetsAFileThatMailMayStillRead(t *testing.T) {
 	store := testWaiting(t)
 	r := replyRig(t, store)
-	r.app.err = mailapp.ErrSendUnknown
+	r.app.err = &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
 	app := &slowMail{fakeMailApp: r.app}
 	id := hand(t, store, "a.pdf", pdf, longAgo)
-	callWith(t, MailTools(r.store, app, r.markers, r.stage, copiesWith(store)), "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}})
+	callWith(t, MailTools(r.store, app, r.markers, r.stage, copiesWith(store)), "mail_draft_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}})
 	if standing(store, id) != waiting.NotThere {
 		t.Errorf("while Mail works: status %v", standing(store, id))
 	}
@@ -230,6 +232,44 @@ func TestNoOtherCallGetsAFileThatMailMayStillRead(t *testing.T) {
 	}
 	if standing(store, id) != waiting.Here {
 		t.Errorf("once Mail is done: status %v", standing(store, id))
+	}
+}
+
+func TestAReplyThatMayHaveGoneOutUsesItsHandedOverFilesUp(t *testing.T) {
+	timeout := &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
+	for _, c := range []struct {
+		tool string
+		err  error
+		want waiting.Status
+	}{
+		{"mail_send_reply", mailapp.ErrSendUnknown, waiting.NotThere},
+		{"mail_send_reply", mailapp.ErrSendFailed, waiting.NotThere},
+		{"mail_send_reply", mailapp.ErrNotSent, waiting.Here},
+		{"mail_send_reply", mailapp.ErrNotFound, waiting.Here},
+		{"mail_send_reply", &osa.Error{Kind: osa.KindPermission, App: "Mail"}, waiting.Here},
+		{"mail_draft_reply", timeout, waiting.Here},
+	} {
+		store := testWaiting(t)
+		r := replyRig(t, store)
+		r.app.err = c.err
+		id := hand(t, store, "a.pdf", pdf, longAgo)
+		res := r.call(t, c.tool, m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}})
+		if got := standing(store, id); !res.IsError || got != c.want {
+			t.Errorf("%s, %v: %q, status %v", c.tool, c.err, res.text(), got)
+		}
+		gone := c.want == waiting.NotThere
+		if strings.Contains(res.text(), "no longer wait") != gone {
+			t.Errorf("%s, %v: %q", c.tool, c.err, res.text())
+		}
+		if e := r.lastAudit(t); !slices.Equal(e.ItemIDs, []string{"5", id}) || gone && e.Outcome != audit.OutcomeError {
+			t.Errorf("%s, %v: audit %+v", c.tool, c.err, e)
+		}
+	}
+	// With no such file on it, the plain words stay.
+	r := replyRig(t, testWaiting(t))
+	r.app.err = mailapp.ErrSendUnknown
+	if res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x"}); strings.Contains(res.text(), "handed-over") {
+		t.Errorf("without a handed-over file: %q", res.text())
 	}
 }
 
