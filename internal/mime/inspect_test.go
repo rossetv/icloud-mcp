@@ -425,6 +425,8 @@ func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
 		"svg":                             `<svg><style><p>` + link + `<img src="` + image + `">`,
 		"math":                            `<math><style><p>` + link + `<img src="` + image + `">`,
 		"CDATA in an svg style":           link + `<svg><style><![CDATA[.a{background:url(` + image + `)}]]></style></svg>`,
+		"CDATA past a > and a line break": link + "<svg><style>\n<![CDATA[g>.a{background:url(" + image + ")}]]></style></svg>",
+		"HTML style inside an svg":        `<svg><foreignObject><section><style><![CDATA[</style>` + link + `<img src="` + image + `">`,
 		"a style once the svg is left":    `<svg><p>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a closed svg":      `<svg><g></g></svg>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a self-closed svg": `<svg/>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,

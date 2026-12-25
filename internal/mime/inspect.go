@@ -441,11 +441,15 @@ func (s *scanner) scan(doc string) {
 	inStyle := false
 	foreign := 0 // svg and math elements open, inside which no element's text is raw
 	s.sizes = s.sizes[:0]
+	var sheet strings.Builder // what the open style element has held so far
 	for {
-		z.AllowCDATA(foreign > 0 && inStyle)
 		tt := z.Next()
 		style := inStyle
 		inStyle = false
+		if style && tt != html.TextToken && tt != html.CommentToken {
+			s.styleSheet(sheet.String())
+			sheet.Reset()
+		}
 		switch tt {
 		case html.ErrorToken:
 			s.close(&s.a)
@@ -454,12 +458,22 @@ func (s *scanner) scan(doc string) {
 		case html.TextToken:
 			text := string(z.Text())
 			if style {
-				s.css(importOrFont.ReplaceAllString(text, ""))
+				sheet.WriteString(text)
+				inStyle = true
 			}
 			for _, l := range []*openLink{s.a, s.button} {
 				if l != nil && l.skipDepth == 0 && !s.zeroed() && !l.words.full() {
 					l.words.text(text)
 				}
+			}
+		case html.CommentToken:
+			// In an svg style a CDATA section reads as a comment up to its first ">".
+			// Letting the tokenizer read it whole would swallow HTML that follows.
+			if style {
+				if raw := z.Raw(); bytes.HasPrefix(raw, []byte("<![CDATA[")) {
+					sheet.Write(raw)
+				}
+				inStyle = true
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tok := z.Token()
@@ -731,6 +745,12 @@ var (
 	cssURL       = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
 	urlScheme    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 )
+
+// styleSheet is css for the text of a style element, whose imports and fonts are
+// no images.
+func (s *scanner) styleSheet(text string) {
+	s.css(importOrFont.ReplaceAllString(text, ""))
+}
 
 func (s *scanner) css(style string) {
 	for _, m := range cssURL.FindAllStringSubmatch(style, -1) {
