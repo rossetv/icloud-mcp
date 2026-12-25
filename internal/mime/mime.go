@@ -198,32 +198,38 @@ func EMLX(r io.Reader, lim Limits) ([]byte, error) {
 	return data, err
 }
 
-// emlxInto is EMLX reading into buf's storage when it is large enough. cut says
-// that the message is over the size limit, so data is only its start.
-func emlxInto(r io.Reader, lim Limits, buf []byte) (data []byte, cut bool, err error) {
+// WholeEMLX is EMLX, and says whether data is the whole message: the file holds
+// every byte its first line claims and the message is within the size limit.
+func WholeEMLX(r io.Reader, lim Limits) (data []byte, whole bool, err error) {
+	data, size, err := emlxInto(r, lim, nil)
+	return data, err == nil && len(data) == size, err
+}
+
+// emlxInto is EMLX reading into buf's storage when it is large enough. size is
+// the message's length as the file claims it; data is shorter when the file is
+// cut off or size is over the limit.
+func emlxInto(r io.Reader, lim Limits, buf []byte) (data []byte, size int, err error) {
 	lim = lim.withDefaults()
 	hint := sizeHint(r) // before the peek takes bytes off an in-memory reader
 	br := bufio.NewReaderSize(r, 64)
 	line, err := br.Peek(32)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return nil, false, err
+		return nil, 0, err
 	}
 	nl := bytes.IndexByte(line, '\n')
 	if nl < 0 {
-		return nil, false, ErrBadEMLX
+		return nil, 0, ErrBadEMLX
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(line[:nl])))
-	if err != nil || n < 0 {
-		return nil, false, ErrBadEMLX
+	size, err = strconv.Atoi(strings.TrimSpace(string(line[:nl])))
+	if err != nil || size < 0 {
+		return nil, 0, ErrBadEMLX
 	}
 	_, _ = br.Discard(nl + 1)
-	if n > lim.MaxMessageBytes {
-		n, cut = lim.MaxMessageBytes, true
-	}
+	n := min(size, lim.MaxMessageBytes)
 	// n is only what the file claims; the file's real size caps the buffer.
 	if buf == nil {
 		data, err = readlimit.ReadUpTo(br, int64(n)-1, min(int64(n), hint))
-		return data, cut, err
+		return data, size, err
 	}
 	lr := io.LimitReader(br, int64(n))
 	want := min(max(int(min(int64(n), hint)), 0)+1, n)
@@ -232,24 +238,24 @@ func emlxInto(r io.Reader, lim Limits, buf []byte) (data []byte, cut bool, err e
 	}
 	got, err := io.ReadFull(lr, buf[:want])
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return buf[:got], cut, nil
+		return buf[:got], size, nil
 	}
 	if err != nil {
-		return buf[:got], cut, err
+		return buf[:got], size, err
 	}
 	rest, err := io.ReadAll(lr)
-	return append(buf[:got], rest...), cut, err
+	return append(buf[:got], rest...), size, err
 }
 
 // ParseEMLX parses an Apple .emlx or .partial.emlx file. Parts whose body is
 // absent (partial files keep attachments elsewhere) are marked Missing.
 func ParseEMLX(r io.Reader, lim Limits) (*Message, error) {
 	lim = lim.withDefaults()
-	data, cut, err := emlxInto(r, lim, nil)
+	data, size, err := emlxInto(r, lim, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseEMLX(data, cut, lim)
+	return parseEMLX(data, size > lim.MaxMessageBytes, lim)
 }
 
 func parseEMLX(data []byte, cut bool, lim Limits) (*Message, error) {
@@ -268,14 +274,14 @@ func ParseEMLXReuse(r io.Reader, lim Limits, buf *[]byte) (*Message, error) {
 	if *buf == nil {
 		*buf = make([]byte, 0, 1)
 	}
-	data, cut, err := emlxInto(r, lim, *buf)
+	data, size, err := emlxInto(r, lim, *buf)
 	if cap(data) > cap(*buf) {
 		*buf = data[:0]
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseEMLX(data, cut, lim)
+	return parseEMLX(data, size > lim.MaxMessageBytes, lim)
 }
 
 // Attachment returns the decoded bytes of the part at indexPath of the raw
@@ -321,6 +327,9 @@ type walker struct {
 	target                string
 	keep                  int // ordinal of the part list entry whose bytes to keep; -1 none
 	hit                   *hit
+	// shown, when set, is given every HTML part a mail program shows as the body,
+	// and nothing else is collected.
+	shown func(params map[string]string, cte string, body []byte)
 }
 
 func (w *walker) done() bool { return w.target != "" && w.hit != nil }
@@ -342,6 +351,9 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	case strings.HasPrefix(ct, "multipart/") && params["boundary"] != "":
 		w.multipart(params["boundary"], body, path, depth)
 	case ct == "message/rfc822":
+		if w.shown != nil {
+			return // an attached mail is not this mail's body
+		}
 		data := decode(body, h.Get("Content-Transfer-Encoding"))
 		if !w.lim.TextOnly || w.target != "" {
 			p := w.partInfo(ct, h, path)
@@ -442,6 +454,13 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 	disp, _ := parseType(h.Get("Content-Disposition"))
 	isText := (ct == "text/plain" || ct == "text/html") && disp != "attachment" && p.Filename == ""
 	cte := h.Get("Content-Transfer-Encoding")
+	if w.shown != nil {
+		// A mail program shows an HTML part as the body even when it has a name.
+		if ct == "text/html" && disp != "attachment" {
+			w.shown(params, cte, body)
+		}
+		return
+	}
 	if !isText && w.target == "" {
 		// Only the size is wanted, so count the decoded bytes without keeping them.
 		if w.lim.TextOnly {
@@ -522,11 +541,10 @@ func cutRunes(s string, n int) string {
 	return s
 }
 
-// splitEntity splits an entity into header and body, reading at most
-// maxHeader bytes of header.
+// headerBlock cuts data at its first empty line into the header lines, without
+// the last one's line break, and the body.
 // complete is false when the data ends inside a header line.
-func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byte, complete bool) {
-	var hdr []byte
+func headerBlock(data []byte) (hdr, body []byte, complete bool) {
 	complete = true
 	switch {
 	case bytes.HasPrefix(data, []byte("\r\n")):
@@ -548,6 +566,14 @@ func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byt
 			complete = len(data) == 0 || bytes.HasSuffix(data, []byte("\n"))
 		}
 	}
+	return hdr, body, complete
+}
+
+// splitEntity splits an entity into header and body, reading at most
+// maxHeader bytes of header.
+// complete is false when the data ends inside a header line.
+func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byte, complete bool) {
+	hdr, body, complete := headerBlock(data)
 	if len(hdr) > maxHeader {
 		hdr = hdr[:maxHeader]
 	}

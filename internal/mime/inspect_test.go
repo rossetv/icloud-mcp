@@ -1,0 +1,212 @@
+package mime
+
+import (
+	"fmt"
+	"mime/quotedprintable"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func htmlMail(html string) []byte {
+	return []byte("Subject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + html)
+}
+
+func quoted(s string) string {
+	var b strings.Builder
+	w := quotedprintable.NewWriter(&b)
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
+	return b.String()
+}
+
+func TestInspectListsEveryHeaderLineInOrder(t *testing.T) {
+	raw := "From sender@example.com Tue Mar 10 12:00:00 2026\r\n" +
+		"Return-Path: <bounce@example.net>\r\n" +
+		"Received: from a.example.net (203.0.113.5)\r\n\tby mx.example.com; Tue, 10 Mar 2026 12:00:00 +0000\r\n" +
+		"Subject: =?utf-8?q?Caf=C3=A9?=\r\n" +
+		"Received: from b.example.org (198.51.100.7) by a.example.net\r\n" +
+		"X-Raw: \xff\r\n" +
+		"Empty:\r\n" +
+		"\r\nReceived: this is the body\r\n"
+	got := Inspect([]byte(raw))
+	want := []HeaderLine{
+		{Value: "From sender@example.com Tue Mar 10 12:00:00 2026"},
+		{Name: "Return-Path", Value: "<bounce@example.net>"},
+		{Name: "Received", Value: "from a.example.net (203.0.113.5)\tby mx.example.com; Tue, 10 Mar 2026 12:00:00 +0000"},
+		{Name: "Subject", Value: "=?utf-8?q?Caf=C3=A9?="},
+		{Name: "Received", Value: "from b.example.org (198.51.100.7) by a.example.net"},
+		{Name: "X-Raw", Value: "\uFFFD"},
+		{Name: "Empty"},
+	}
+	if !slices.Equal(got.Headers, want) || got.HeadersCut {
+		t.Errorf("headers = %+v, cut %v", got.Headers, got.HeadersCut)
+	}
+}
+
+func TestInspectFindsTheHiddenButtonOfTheHTMLPart(t *testing.T) {
+	html := `<p>Hello</p><a href="https://example.net/r?c=1001&amp;u=2"><span>Verify</span>
+	<div>now</div><span style="display:none">junk</span></a>
+	<div style="display:none"><a href="https://example.net/unseen">Unseen</a></div>
+	<a href="">Empty</a><a name="here">no address</a>
+	<!--[if mso]><a href="https://example.net/outlook">x</a><![endif]-->`
+	raw := "Content-Type: multipart/alternative; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain\r\n\r\nNothing to see.\r\n" +
+		"--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Disposition: inline; filename=body.html\r\n\r\n" +
+		quoted(html) + "\r\n--b--\r\n"
+	got := Inspect([]byte(raw))
+	want := []Link{
+		{Text: "Verify now", URL: "https://example.net/r?c=1001&u=2"},
+		{Text: "Unseen", URL: "https://example.net/unseen"},
+		{Text: "Empty", URL: ""},
+	}
+	if !slices.Equal(got.Links, want) || got.LinksCut {
+		t.Errorf("links = %+v, cut %v", got.Links, got.LinksCut)
+	}
+}
+
+func TestInspectNamesLinksThatAreNotPlainAnchors(t *testing.T) {
+	got := Inspect(htmlMail(`<a href="https://example.com/logo"><img src="https://img.example.com/logo.png" alt="Logo"></a>
+<a xlink:href="https://example.com/bare"><img src="cid:part1"></a>
+<noscript><a href="https://example.com/noscript">Old client</a></noscript>
+<map><area href="https://example.com/area" alt="Pay"></map>
+<form action="https://example.com/form"><input type="submit" formaction="https://example.com/input" value="Send">
+<button formaction="https://example.com/button">Go</button></form>
+<a href="javascript:alert(1)">first <a href=" https://example.com/unclosed ">second`))
+	want := []Link{
+		{Text: "[image: Logo]", URL: "https://example.com/logo"},
+		{Text: "[image]", URL: "https://example.com/bare"},
+		{Text: "Old client", URL: "https://example.com/noscript"},
+		{Text: "[image: Pay]", URL: "https://example.com/area"},
+		{Text: "[form]", URL: "https://example.com/form"},
+		{Text: "Send", URL: "https://example.com/input"},
+		{Text: "Go", URL: "https://example.com/button"},
+		{Text: "first", URL: "javascript:alert(1)"},
+		{Text: "second", URL: " https://example.com/unclosed "},
+	}
+	if !slices.Equal(got.Links, want) {
+		t.Errorf("links = %+v", got.Links)
+	}
+}
+
+func TestInspectListsRemoteImagesHiddenOnesIncluded(t *testing.T) {
+	got := Inspect(htmlMail(`<style>@import url("https://fonts.example.com/a;b.css");
+@font-face { src: url(https://fonts.example.com/f.woff) }
+.x { background: URL( 'https://img.example.com/css.png' ) }</style>
+<img src="https://img.example.com/t.gif" width="0" style="display:none">
+<img src="https://img.example.com/t.gif"><img src="cid:abc"><img src="data:image/png;base64,AA==">
+<img srcset="//img.example.com/a.png 1x, https://img.example.com/b.png 2x" src="logo.png">
+<picture><source srcset="https://img.example.com/s.webp"></picture>
+<table background="HTTP://img.example.com/bg.png"><tr><td style="background-image:url(&quot;https://img.example.com/td.png&quot;)"></td></tr></table>
+<video poster="https://img.example.com/poster.jpg"></video><input type="IMAGE" src="https://img.example.com/input.png">
+<svg><image xlink:href="https://img.example.com/svg.png"/></svg>`))
+	var want []string
+	for _, p := range []string{"css.png", "t.gif"} {
+		want = append(want, "https://img.example.com/"+p)
+	}
+	want = append(want, "//img.example.com/a.png", "https://img.example.com/b.png", "https://img.example.com/s.webp",
+		"HTTP://img.example.com/bg.png", "https://img.example.com/td.png", "https://img.example.com/poster.jpg",
+		"https://img.example.com/input.png", "https://img.example.com/svg.png")
+	if !slices.Equal(got.Images, want) || got.ImagesCut {
+		t.Errorf("images = %q, cut %v", got.Images, got.ImagesCut)
+	}
+}
+
+func TestInspectGivesTheBaseAddressAndCountsRelativeImagesAsRemote(t *testing.T) {
+	got := Inspect(htmlMail(`<img src="logo.png"><base href="https://example.net/a/"><base href="https://example.org/"><a href="go">Go</a><img src="cid:x">`))
+	if got.Base != "https://example.net/a/" || !slices.Equal(got.Images, []string{"logo.png"}) || got.Links[0].URL != "go" {
+		t.Errorf("base = %q, images = %q, links = %+v", got.Base, got.Images, got.Links)
+	}
+}
+
+func TestInspectLeavesOutAttachedFilesAndAttachedMail(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/html\r\n\r\n<a href=\"https://example.com/body\">b</a>\r\n" +
+		"--b\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=a.html\r\n\r\n<a href=\"https://example.com/file\">f</a>\r\n" +
+		"--b\r\nContent-Type: message/rfc822\r\n\r\nContent-Type: text/html\r\n\r\n<a href=\"https://example.com/inner\">i</a>\r\n" +
+		"--b--\r\n"
+	got := Inspect([]byte(raw))
+	if len(got.Links) != 1 || got.Links[0].URL != "https://example.com/body" || got.LinksCut {
+		t.Errorf("links = %+v, cut %v", got.Links, got.LinksCut)
+	}
+}
+
+func TestInspectCutsHeadersByWholeEntriesAndMarksALongValue(t *testing.T) {
+	got := Inspect([]byte("A: " + strings.Repeat("é", maxHeaderValue) + "\r\n\r\n"))
+	if h := got.Headers[0]; !h.Cut || !got.HeadersCut || len(h.Value) > maxHeaderValue || !strings.HasSuffix(h.Value, "é") {
+		t.Errorf("long value: %d bytes, cut %v %v", len(h.Value), h.Cut, got.HeadersCut)
+	}
+	got = Inspect([]byte(strings.Repeat("A: b\r\n", maxHeaders+1)))
+	if len(got.Headers) != maxHeaders || !got.HeadersCut {
+		t.Errorf("many: %d entries, cut %v", len(got.Headers), got.HeadersCut)
+	}
+	line := "A: " + strings.Repeat("x", 10_000) + "\r\n"
+	got = Inspect([]byte(strings.Repeat(line, 20)))
+	if len(got.Headers) != maxHeadersSize/10_001 || !got.HeadersCut || got.Headers[0].Cut {
+		t.Errorf("big: %d entries, cut %v", len(got.Headers), got.HeadersCut)
+	}
+}
+
+func TestInspectCutsLinksByWholeEntriesAndMarksALongOne(t *testing.T) {
+	long := "https://example.com/" + strings.Repeat("é", maxAddress)
+	got := Inspect(htmlMail(`<a href="` + long + `">x</a><base href="` + long + `">`))
+	if l := got.Links[0]; !l.Cut || !got.LinksCut || len(l.URL) > maxAddress || !strings.HasPrefix(long, l.URL) {
+		t.Errorf("long address: %d bytes, cut %v %v", len(l.URL), l.Cut, got.LinksCut)
+	}
+	if !strings.HasSuffix(got.Base, shortenedMark) || len(got.Base) > maxAddress+len(shortenedMark) {
+		t.Errorf("base of %d bytes", len(got.Base))
+	}
+	got = Inspect(htmlMail(`<a href="https://example.com/">` + strings.Repeat("é", maxLinkText+1) + `</a>`))
+	if l := got.Links[0]; l.Cut || !got.LinksCut || l.Text != strings.Repeat("é", maxLinkText)+"…" {
+		t.Errorf("long text: %q, cut %v %v", l.Text, l.Cut, got.LinksCut)
+	}
+	got = Inspect(htmlMail(strings.Repeat(`<a href="https://example.com/">x</a>`, maxLinks+1)))
+	if len(got.Links) != maxLinks || !got.LinksCut {
+		t.Errorf("many: %d links, cut %v", len(got.Links), got.LinksCut)
+	}
+	one := "https://example.com/" + strings.Repeat("x", 4000)
+	got = Inspect(htmlMail(strings.Repeat(`<a href="`+one+`">x</a>`, 40)))
+	if len(got.Links) != maxLinksSize/(len(one)+1) || !got.LinksCut || got.Links[0].Cut {
+		t.Errorf("big: %d links, cut %v", len(got.Links), got.LinksCut)
+	}
+}
+
+func TestInspectCutsImagesByWholeEntriesAndMarksALongOne(t *testing.T) {
+	img := func(n, pad int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `<img src="https://img.example.com/%d/%s">`, i, strings.Repeat("x", pad))
+		}
+		return b.String()
+	}
+	got := Inspect(htmlMail(img(1, maxAddress)))
+	if !got.ImagesCut || !strings.HasSuffix(got.Images[0], shortenedMark) || got.LinksCut {
+		t.Errorf("long: %d bytes, cut %v", len(got.Images[0]), got.ImagesCut)
+	}
+	if got = Inspect(htmlMail(img(maxImages+1, 0))); len(got.Images) != maxImages || !got.ImagesCut {
+		t.Errorf("many: %d images, cut %v", len(got.Images), got.ImagesCut)
+	}
+	if got = Inspect(htmlMail(img(40, 4000))); len(got.Images) >= 20 || !got.ImagesCut || strings.HasSuffix(got.Images[0], shortenedMark) {
+		t.Errorf("big: %d images, cut %v", len(got.Images), got.ImagesCut)
+	}
+}
+
+func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
+	link := `<a href="https://example.com/">x</a>`
+	big := Inspect(htmlMail(strings.Repeat("<div>", maxHTMLBytes/5) + link))
+	if len(big.Links) != 0 || !big.LinksCut || !big.ImagesCut {
+		t.Errorf("large: %d links, cut %v %v", len(big.Links), big.LinksCut, big.ImagesCut)
+	}
+	deep := Inspect(htmlMail(strings.Repeat("<div>", 200_000) + link))
+	if len(deep.Links) != 1 || deep.LinksCut {
+		t.Errorf("deep: %d links, cut %v", len(deep.Links), deep.LinksCut)
+	}
+	nestedParts := []byte(nested(12, "Content-Type: text/html\n\n"+link))
+	if got := Inspect(nestedParts); !got.LinksCut || !got.ImagesCut {
+		t.Errorf("too many levels: cut %v %v", got.LinksCut, got.ImagesCut)
+	}
+	padded := []byte("A: " + strings.Repeat("x", DefaultLimits().MaxHeaderBytes) + "\r\nContent-Type: text/html\r\n\r\n" + link)
+	if got := Inspect(padded); !got.LinksCut {
+		t.Error("a header block over the limit is not said")
+	}
+}

@@ -1,0 +1,485 @@
+package mime
+
+import (
+	"bytes"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/html"
+)
+
+// The caps of an Inspection keep a normal message far below them and the worst
+// one small enough to be read in a conversation.
+const (
+	maxHeaders     = 500
+	maxHeadersSize = 128 << 10
+	maxHeaderValue = 16 << 10
+	maxFieldName   = 998 // the longest line RFC 5322 allows
+
+	maxLinks     = 500
+	maxLinksSize = 128 << 10
+	maxLinkText  = 300 // characters
+
+	maxImages     = 200
+	maxImagesSize = 64 << 10
+
+	maxAddress   = 8 << 10
+	maxHTMLBytes = 8 << 20 // decoded, over all parts
+
+	// shortenedMark ends an address cut short where no field can say so.
+	shortenedMark = "… [shortened]"
+)
+
+// HeaderLine is one header line of a message, as written.
+type HeaderLine struct {
+	Name, Value string
+	Cut         bool // Value is only its start
+}
+
+// Link is an address the HTML of a message offers to follow.
+type Link struct {
+	Text, URL string
+	Cut       bool // URL is only its start
+}
+
+// Inspection is what a message says about where it came from and where it leads.
+type Inspection struct {
+	Headers    []HeaderLine
+	HeadersCut bool
+	Base       string // the address of the first <base href>, "" when none
+	Links      []Link
+	LinksCut   bool
+	Images     []string // remote images, each once
+	ImagesCut  bool
+}
+
+// Inspect reads every header line of the raw message data, in order, and the
+// links and remote images of the HTML shown as its body. It only reads data:
+// no address is resolved or opened.
+func Inspect(data []byte) Inspection {
+	lim := DefaultLimits()
+	over := len(data) > lim.MaxMessageBytes
+	if over {
+		data = data[:lim.MaxMessageBytes]
+	}
+	var in Inspection
+	hdr, _, _ := headerBlock(data)
+	in.readHeaders(hdr)
+
+	s := &scanner{in: &in, left: maxHTMLBytes, seen: map[string]bool{}}
+	w := &walker{lim: lim, msg: &Message{}, keep: -1, shown: s.part}
+	h, body, _ := splitEntity(data, lim.MaxHeaderBytes)
+	w.entity(h, body, "1", 0)
+	// A header block over the limit may hide the type that says where the HTML is.
+	missed := over || w.msg.Incomplete || len(hdr) > lim.MaxHeaderBytes
+	in.LinksCut = in.LinksCut || missed
+	in.ImagesCut = in.ImagesCut || missed
+	s.finish()
+	return in
+}
+
+var unfold = strings.NewReplacer("\r\n", "", "\n", "")
+
+func (in *Inspection) readHeaders(hdr []byte) {
+	lineEnd := func(from int) int {
+		if i := bytes.IndexByte(hdr[from:], '\n'); i >= 0 {
+			return from + i + 1
+		}
+		return len(hdr)
+	}
+	size := 0
+	for len(hdr) > 0 {
+		end := lineEnd(0)
+		for end < len(hdr) && (hdr[end] == ' ' || hdr[end] == '\t') {
+			end = lineEnd(end)
+		}
+		line := unfold.Replace(string(hdr[:end]))
+		hdr = hdr[end:]
+		if strings.Trim(line, " \t\r") == "" {
+			continue
+		}
+		var l HeaderLine
+		l.Value = line
+		if name, value, ok := strings.Cut(line, ":"); ok && isFieldName(name) {
+			l.Name, l.Value = strings.ToValidUTF8(name, "\uFFFD"), value
+		}
+		l.Value = strings.ToValidUTF8(strings.Trim(l.Value, " \t\r\n"), "\uFFFD")
+		if len(l.Value) > maxHeaderValue {
+			l.Value, l.Cut, in.HeadersCut = cutBytes(l.Value, maxHeaderValue), true, true
+		}
+		size += len(l.Name) + len(l.Value)
+		if len(in.Headers) == maxHeaders || size > maxHeadersSize {
+			in.HeadersCut = true
+			return
+		}
+		in.Headers = append(in.Headers, l)
+	}
+}
+
+// isFieldName tells a header's name from the text before a colon in a line that
+// is no header, such as the time in an mbox "From " line.
+func isFieldName(s string) bool {
+	s = strings.TrimRight(s, " \t")
+	return s != "" && len(s) <= maxFieldName && !strings.ContainsAny(s, " \t")
+}
+
+// cutBytes is the start of the valid UTF-8 string s, at most n bytes long.
+func cutBytes(s string, n int) string {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+type image struct {
+	url      string
+	relative bool // remote only when the HTML has a base address
+}
+
+// scanner gathers the links and images of the HTML parts of one message.
+type scanner struct {
+	in      *Inspection
+	left    int // decoded HTML bytes still to be read
+	hasBase bool
+	images  []image
+	seen    map[string]bool
+	a       *openLink
+	button  *openLink
+}
+
+// openLink is a link whose text is still being read.
+type openLink struct {
+	at            int // index in Links
+	words, images textWriter
+	skipTag       string // the hidden element inside the link that is being left out
+	skipDepth     int
+}
+
+func (s *scanner) part(params map[string]string, cte string, body []byte) {
+	var text string
+	if s.left > 0 {
+		text = toUTF8(decode(body, cte), params["charset"], s.left+1)
+	}
+	if s.left <= 0 || len(text) > s.left {
+		s.in.LinksCut, s.in.ImagesCut = true, true
+		if s.left <= 0 {
+			return
+		}
+		text = cutBytes(text, s.left)
+		s.left = 0
+	} else {
+		s.left -= len(text)
+	}
+	s.scan(text)
+}
+
+// scan reads the tokens of one HTML document. It builds no tree, so it stays
+// linear however the elements are nested.
+func (s *scanner) scan(doc string) {
+	z := html.NewTokenizer(strings.NewReader(doc))
+	inStyle := false
+	for {
+		tt := z.Next()
+		style := inStyle
+		inStyle = false
+		switch tt {
+		case html.ErrorToken:
+			s.close(&s.a)
+			s.close(&s.button)
+			return
+		case html.TextToken:
+			text := string(z.Text())
+			if style {
+				s.css(importOrFont.ReplaceAllString(text, ""))
+			}
+			for _, l := range []*openLink{s.a, s.button} {
+				if l != nil && l.skipDepth == 0 && !l.words.full() {
+					l.words.text(text)
+				}
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tok := z.Token()
+			if tok.Data == "noscript" {
+				z.NextIsNotRawText() // mail programs run no scripts and show what is in it
+			}
+			inStyle = tok.Data == "style"
+			s.start(tok)
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			s.end(string(name))
+		}
+	}
+}
+
+func (s *scanner) start(tok html.Token) {
+	name := tok.Data
+	s.readImages(name, tok.Attr)
+	switch name {
+	case "a":
+		s.close(&s.a)
+	case "button":
+		s.close(&s.button)
+	}
+	void := voidTags[name] || tok.Type == html.SelfClosingTagToken
+	for _, l := range []*openLink{s.a, s.button} {
+		switch {
+		case l == nil:
+		case l.skipDepth > 0:
+			if name == l.skipTag && !void {
+				l.skipDepth++
+			}
+		case alwaysDropped[name] || isHidden(tok.Attr):
+			if !void {
+				l.skipTag, l.skipDepth = name, 1
+			}
+		default:
+			if blockTags[name] > 0 {
+				l.words.pendingSpace = true
+			}
+			if name == "img" && !l.images.full() {
+				l.images.pendingSpace = true
+				l.images.text(placeholder(attr(tok.Attr, "alt")))
+			}
+		}
+	}
+	switch name {
+	case "a", "area":
+		url, ok := lookup(tok.Attr, "href")
+		if !ok {
+			url, ok = lookup(tok.Attr, "xlink:href")
+		}
+		if !ok {
+			return
+		}
+		if name == "area" {
+			s.add(placeholder(attr(tok.Attr, "alt")), url)
+		} else {
+			s.a = s.open(url)
+		}
+	case "form":
+		if url, ok := lookup(tok.Attr, "action"); ok {
+			s.add("[form]", url)
+		}
+	case "button":
+		if url, ok := lookup(tok.Attr, "formaction"); ok {
+			s.button = s.open(url)
+		}
+	case "input":
+		if url, ok := lookup(tok.Attr, "formaction"); ok {
+			s.add(attr(tok.Attr, "value"), url)
+		}
+	case "base":
+		if url, ok := lookup(tok.Attr, "href"); ok && !s.hasBase {
+			s.hasBase = true
+			if len(url) > maxAddress {
+				url = cutBytes(url, maxAddress) + shortenedMark
+				s.in.LinksCut = true
+			}
+			s.in.Base = url
+		}
+	}
+}
+
+func (s *scanner) end(name string) {
+	switch name {
+	case "a":
+		s.close(&s.a)
+	case "button":
+		s.close(&s.button)
+	}
+	for _, l := range []*openLink{s.a, s.button} {
+		switch {
+		case l == nil:
+		case l.skipDepth > 0:
+			if name == l.skipTag {
+				l.skipDepth--
+			}
+		case blockTags[name] > 0:
+			l.words.pendingSpace = true
+		}
+	}
+}
+
+// add lists a link and returns its index, or -1 when the list is full.
+func (s *scanner) add(text, url string) int {
+	if len(s.in.Links) == maxLinks {
+		s.in.LinksCut = true
+		return -1
+	}
+	l := Link{URL: url}
+	if len(url) > maxAddress {
+		l.URL, l.Cut, s.in.LinksCut = cutBytes(url, maxAddress), true, true
+	}
+	l.Text = s.linkText(fold(text))
+	s.in.Links = append(s.in.Links, l)
+	return len(s.in.Links) - 1
+}
+
+func (s *scanner) open(url string) *openLink {
+	at := s.add("", url)
+	if at < 0 {
+		return nil
+	}
+	l := &openLink{at: at}
+	l.words.max, l.images.max = maxLinkText+1, maxLinkText+1
+	return l
+}
+
+func (s *scanner) close(slot **openLink) {
+	l := *slot
+	if l == nil {
+		return
+	}
+	*slot = nil
+	text := l.words.b.String()
+	if text == "" {
+		text = l.images.b.String()
+	}
+	s.in.Links[l.at].Text = s.linkText(text)
+}
+
+func (s *scanner) linkText(text string) string {
+	if utf8.RuneCountInString(text) <= maxLinkText {
+		return text
+	}
+	s.in.LinksCut = true
+	return cutRunes(text, maxLinkText) + "…"
+}
+
+// fold makes an attribute's value read as text does: one line, nothing invisible.
+func fold(v string) string {
+	t := textWriter{}
+	t.text(v)
+	return t.b.String()
+}
+
+func placeholder(alt string) string {
+	if alt = fold(alt); alt == "" {
+		return "[image]"
+	}
+	return "[image: " + alt + "]"
+}
+
+func lookup(attrs []html.Attribute, key string) (string, bool) {
+	for _, a := range attrs {
+		if a.Key == key {
+			return a.Val, true
+		}
+	}
+	return "", false
+}
+
+func (s *scanner) readImages(name string, attrs []html.Attribute) {
+	for _, a := range attrs {
+		switch {
+		case a.Key == "style":
+			s.css(a.Val)
+		case a.Key == "background",
+			a.Key == "src" && (name == "img" || name == "source" || name == "image"),
+			a.Key == "src" && name == "input" && strings.EqualFold(strings.TrimSpace(attr(attrs, "type")), "image"),
+			a.Key == "poster" && name == "video",
+			(a.Key == "href" || a.Key == "xlink:href") && name == "image":
+			s.image(a.Val)
+		case a.Key == "srcset" && (name == "img" || name == "source"):
+			for _, u := range srcset(a.Val) {
+				s.image(u)
+			}
+		}
+	}
+}
+
+// srcset returns the addresses of a srcset value, leaving out their sizes.
+func srcset(v string) []string {
+	const space = " \t\n\f\r"
+	var out []string
+	for {
+		v = strings.TrimLeft(v, space+",")
+		if v == "" {
+			return out
+		}
+		end := strings.IndexAny(v, space)
+		if end < 0 {
+			end = len(v)
+		}
+		url := v[:end]
+		v = v[end:]
+		if bare := strings.TrimRight(url, ","); bare != url {
+			out = append(out, bare)
+			continue
+		}
+		out = append(out, url)
+		depth, i := 0, 0
+		for ; i < len(v) && (v[i] != ',' || depth > 0); i++ {
+			switch v[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+		}
+		v = v[i:]
+	}
+}
+
+var (
+	importOrFont = regexp.MustCompile(`(?i)@import\s*(?:url\([^)]*\)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
+	cssURL       = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
+	urlScheme    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+)
+
+func (s *scanner) css(style string) {
+	for _, m := range cssURL.FindAllStringSubmatch(style, -1) {
+		s.image(m[1] + m[2] + m[3])
+	}
+}
+
+// image notes the address when fetching it would reach another machine, or
+// could once a base address completes it.
+func (s *scanner) image(url string) {
+	if url == "" || s.seen[url] {
+		return
+	}
+	s.seen[url] = true
+	plain := strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, url))
+	switch {
+	case strings.HasPrefix(plain, "http:"), strings.HasPrefix(plain, "https:"), strings.HasPrefix(plain, "//"):
+		s.images = append(s.images, image{url: url})
+	case plain != "" && !urlScheme.MatchString(plain):
+		s.images = append(s.images, image{url: url, relative: true})
+	}
+}
+
+// finish applies the caps on the lists' total size.
+func (s *scanner) finish() {
+	size := 0
+	for i, l := range s.in.Links {
+		if size += len(l.Text) + len(l.URL); size > maxLinksSize {
+			s.in.Links, s.in.LinksCut = s.in.Links[:i], true
+			break
+		}
+	}
+	size = 0
+	for _, img := range s.images {
+		if img.relative && !s.hasBase {
+			continue
+		}
+		url := img.url
+		long := len(url) > maxAddress
+		if long {
+			url = cutBytes(url, maxAddress) + shortenedMark
+		}
+		if size += len(url); len(s.in.Images) == maxImages || size > maxImagesSize {
+			s.in.ImagesCut = true
+			return
+		}
+		s.in.Images = append(s.in.Images, url)
+		s.in.ImagesCut = s.in.ImagesCut || long
+	}
+}
