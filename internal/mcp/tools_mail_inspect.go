@@ -74,7 +74,7 @@ func (m *mailTools) inspect(ctx context.Context, in mailIdIn) (mailInspectOut, e
 	case !got.Stored:
 		out.Note = "Mail on the server has not downloaded this message, so there is nothing to show"
 	case !got.Complete:
-		out.Note = "Mail on the server holds this message only in part, so something may be missing here, and its original cannot be attached"
+		out.Note = "Mail on the server holds this message only in part, so attachments or pictures may be missing, links too in rare cases, and its original cannot be attached"
 	}
 	if n := got.Attached; n > 0 {
 		said := "1 attached mail was not inspected; its links are not listed"
