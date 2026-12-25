@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="708" viewBox="0 0 830 708" role="img" aria-label="Claude puts poster.png from the chat on the calendar event Team dinner in four steps. New: it measures the file in its sandbox with sha256sum and wc, calls create_upload_link with the name, hash and size, and runs the one-time curl command it gets back, which answers 201. Then calendar_add_attachments takes the file_id, and iCloud has the files. Another file sent with the same command is refused with 422 and deleted. Uploading sends nothing to anyone, and the file waits at most 15 minutes."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.off{opacity:0}.play{animation:8.7s linear infinite}
+@keyframes k0{0%,16.09%{opacity:0}18.39%,25.29%{opacity:1}27.59%,100%{opacity:0}}@keyframes k1{0%,24.14%{opacity:0}26.44%,34.48%{opacity:1}36.78%,100%{opacity:0}}@keyframes k2{0%,33.33%{opacity:0}35.63%,44.83%{opacity:1}47.13%,100%{opacity:0}}@keyframes k3{0%,43.68%{opacity:0}45.98%,56.32%{opacity:1}58.62%,100%{opacity:0}}@keyframes k4{0%,59.77%{opacity:0}62.07%,88.51%{opacity:1}90.8%,100%{opacity:0}}@keyframes k5{0%,11.49%{opacity:1}14.37%,16.09%{opacity:0}18.97%,100%{opacity:1}}@keyframes k6{0%,11.49%{opacity:1}14.37%,24.14%{opacity:0}27.01%,100%{opacity:1}}@keyframes k7{0%,11.49%{opacity:1}14.37%,33.33%{opacity:0}36.21%,59.77%{opacity:1}62.07%,100%{opacity:0}}@keyframes k8{0%,11.49%{opacity:1}14.37%,43.68%{opacity:0}46.55%,59.77%{opacity:1}62.07%,100%{opacity:0}}@keyframes k9{0%,59.77%{opacity:0}62.07%,91.95%{opacity:1}94.25%,100%{opacity:0}}@keyframes k10{0%,63.22%{opacity:0}65.52%,91.95%{opacity:1}94.25%,100%{opacity:0}}@keyframes k11{0%,13.22%{opacity:1}15.52%,90.8%{opacity:0}93.68%,100%{opacity:1}}@keyframes k12{0%,16.09%{opacity:0}18.39%,56.32%{opacity:1}58.62%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="707" rx="14" class="page"/>
+<rect x="24" y="97.5" width="782" height="448" rx="14" class="shade"/>
+<rect x="24" y="96" width="782" height="448" rx="14" class="tint-blue marked"/>
+<g class="play" style="animation-name:k5">
+<rect x="40" y="117.5" width="750" height="98" rx="10" class="shade"/>
+<rect x="40" y="116" width="750" height="98" rx="10" class="card"/>
+<rect x="52" y="128" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 133.4) scale(0.8)" class="icon s-white"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2.2"/><path d="M7 9.4l3 2.8-3 2.8M12.6 15h4.4"/></g>
+<text x="94" y="147" textLength="265.2" class="f-bold c-ink">1. In its sandbox, Claude measures the file</text>
+<rect x="94" y="158" width="330" height="46" rx="6" class="tint-grey"/>
+<text x="104" y="177" textLength="7.2" class="f-file c-quiet">$</text>
+<text x="119" y="177" textLength="144.5" class="f-file c-ink">sha256sum poster.png</text>
+<text x="104" y="194" textLength="151.7" class="f-file c-quiet">9f2c…e41a  poster.png</text>
+<rect x="436" y="158" width="342" height="46" rx="6" class="tint-grey"/>
+<text x="446" y="177" textLength="7.2" class="f-file c-quiet">$</text>
+<text x="461" y="177" textLength="122.8" class="f-file c-ink">wc -c &lt;poster.png</text>
+<text x="446" y="194" textLength="50.6" class="f-file c-quiet">2516004</text>
+</g>
+<g class="play" style="animation-name:k6">
+<rect x="40" y="227.5" width="750" height="126" rx="10" class="shade"/>
+<rect x="40" y="226" width="750" height="126" rx="10" class="card"/>
+<rect x="52" y="238" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 243.4) scale(0.8)" class="icon s-white"><path d="M12.6 8.8L4 17.4 6.6 20l8.6-8.6M10.4 6.6l3.2-3 6.8 6.8-3 3.2z"/></g>
+<text x="94" y="257" textLength="108.7" class="f-bold c-ink">2. It calls the tool</text>
+<text x="210" y="257" textLength="140.9" class="f-code c-blue">create_upload_link</text>
+<text x="94" y="281" textLength="57.8" class="f-file c-quiet">filename</text>
+<text x="170" y="281" textLength="72.2" class="f-file c-ink">poster.png</text>
+<text x="94" y="299" textLength="43.3" class="f-file c-quiet">sha256</text>
+<text x="170" y="299" textLength="65" class="f-file c-ink">9f2c…e41a</text>
+<text x="94" y="317" textLength="28.9" class="f-file c-quiet">size</text>
+<text x="170" y="317" textLength="50.6" class="f-file c-ink">2516004</text>
+<path d="M290 271V338" class="line"/>
+<text x="384" y="257" textLength="79.7" class="f-small c-quiet">and gets back</text>
+<text x="308" y="281" textLength="50.6" class="f-file c-quiet">command</text>
+<text x="384" y="281" textLength="180.6" class="f-file c-ink">the line to run in step 3</text>
+<text x="308" y="299" textLength="50.6" class="f-file c-quiet">file_id</text>
+<text x="384" y="299" textLength="43.3" class="f-file c-ink">Qm3…x8</text>
+<text x="308" y="317" textLength="65" class="f-file c-quiet">upload_by</text>
+<text x="384" y="317" textLength="303.4" class="f-file c-ink">in 5 minutes: the command works until then</text>
+<text x="308" y="335" textLength="50.6" class="f-file c-quiet">expires</text>
+<text x="384" y="335" textLength="289" class="f-file c-ink">in 15 minutes: the file waits until then</text>
+</g>
+<g class="play" style="animation-name:k7">
+<rect x="40" y="365.5" width="750" height="164" rx="10" class="shade"/>
+<rect x="40" y="364" width="750" height="164" rx="10" class="card"/>
+<rect x="52" y="376" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 381.4) scale(0.8)" class="icon s-white"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2.2"/><path d="M7 9.4l3 2.8-3 2.8M12.6 15h4.4"/></g>
+<text x="94" y="395" textLength="283.4" class="f-bold c-ink">3. In its sandbox again, it runs that command</text>
+<rect x="94" y="406" width="684" height="80" rx="6" class="tint-grey"/>
+<text x="104" y="425" textLength="7.2" class="f-file c-quiet">$</text>
+<text x="119" y="425" textLength="397.4" class="f-file c-ink">curl -sS --fail-with-body -w '\n%{http_code}\n' -X POST</text>
+<text x="134" y="442" textLength="599.6" class="f-file c-ink">-H 'X-Upload-Token: …' --data-binary '@poster.png' 'https://mcp.example.com/upload'</text>
+<text x="104" y="459" textLength="397.4" class="f-file c-quiet">{&quot;file_id&quot;:&quot;Qm3…x8&quot;,&quot;name&quot;:&quot;poster.png&quot;,&quot;size&quot;:2516004}</text>
+<text x="104" y="476" textLength="21.7" class="f-file c-ink">201</text>
+<rect x="94" y="495" width="22" height="22" rx="6.2" class="solid-blue"/>
+<g transform="translate(98 499) scale(0.587)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="124" y="510.5" textLength="449.5" class="f-small c-quiet">The file waits on the Mac. Another file of the same size gets 422 and is deleted.</text>
+</g>
+<g class="play" style="animation-name:k8">
+<rect x="40" y="561.5" width="750" height="92" rx="10" class="shade"/>
+<rect x="40" y="560" width="750" height="92" rx="10" class="card"/>
+<rect x="52" y="572" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(57.4 577.4) scale(0.8)" class="icon s-white"><rect x="3.8" y="5" width="16.4" height="15.2" rx="2.2"/><path d="M3.8 10h16.4M8.2 2.8v4M15.8 2.8v4"/></g>
+<text x="94" y="591" textLength="280.1" class="f-bold c-ink">4. It puts the file on the event &quot;Team dinner&quot;</text>
+<text x="94" y="614" textLength="187.8" class="f-code c-ink">calendar_add_attachments</text>
+<text x="306" y="614" textLength="50.6" class="f-file c-quiet">file_id</text>
+<text x="364" y="614" textLength="43.3" class="f-file c-ink">Qm3…x8</text>
+<rect x="94" y="623" width="20" height="20" rx="5.6" class="solid-grey"/>
+<g transform="translate(97.6 626.6) scale(0.533)" class="icon s-white"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="122" y="637" textLength="107.9" class="f-small c-ink">iCloud has the files</text>
+</g>
+<g class="play off" style="animation-name:k9">
+<rect x="40" y="365.5" width="750" height="164" rx="10" class="shade"/>
+<rect x="40" y="364" width="750" height="164" rx="10" class="card"/>
+<rect x="52" y="376" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(57.4 381.4) scale(0.8)" class="icon s-white"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2.2"/><path d="M7 9.4l3 2.8-3 2.8M12.6 15h4.4"/></g>
+<text x="94" y="395" textLength="359" class="f-bold c-ink">3. The same command, with another file of the same size</text>
+<rect x="94" y="406" width="684" height="97" rx="6" class="tint-grey"/>
+<text x="104" y="425" textLength="7.2" class="f-file c-quiet">$</text>
+<text x="119" y="425" textLength="397.4" class="f-file c-ink">curl -sS --fail-with-body -w '\n%{http_code}\n' -X POST</text>
+<text x="134" y="442" textLength="592.4" class="f-file c-ink">-H 'X-Upload-Token: …' --data-binary '@flyer.png' 'https://mcp.example.com/upload'</text>
+<text x="104" y="459" textLength="549.1" class="f-file c-quiet">{&quot;error&quot;:&quot;the bytes that arrived are not those of the file its link was made</text>
+<text x="104" y="476" textLength="346.8" class="f-file c-quiet">for: the SHA-256 differs. They were deleted. …&quot;}</text>
+<text x="104" y="493" textLength="21.7" class="f-file c-ink">422</text>
+</g>
+<g class="play off" style="animation-name:k10">
+<rect x="40" y="560" width="750" height="92" rx="10" class="tint-grey dash"/>
+<text x="415" y="610" text-anchor="middle" textLength="403" class="f-small c-quiet">Nothing waits under that file_id, so there is nothing to put on the event.</text>
+</g>
+<text x="24" y="684" textLength="520" class="f-text c-quiet">Uploading sends nothing to anyone. The file waits at most 15 minutes, then is deleted.</text>
+<text x="24" y="40" textLength="337.5" class="f-title c-ink">A file from the chat, used directly</text>
+<g class="play" style="animation-name:k11">
+<text x="24" y="63" textLength="429.7" class="f-sub c-quiet">What Claude does with a poster you put in the chat, step by step.</text>
+</g>
+<g class="play off" style="animation-name:k0">
+<rect x="39" y="115" width="752" height="100" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k1">
+<rect x="39" y="225" width="752" height="128" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k2">
+<rect x="39" y="363" width="752" height="166" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k3">
+<rect x="39" y="559" width="752" height="94" rx="11" class="ring l-grey"/>
+</g>
+<g class="play off" style="animation-name:k4">
+<rect x="39" y="363" width="752" height="166" rx="11" class="ring l-blue"/>
+</g>
+<g class="play off" style="animation-name:k12">
+<text x="24" y="63" textLength="278.2" class="f-sub c-grey">Four steps, and the poster is on the event.</text>
+</g>
+<g class="play off" style="animation-name:k4">
+<text x="24" y="63" textLength="235.9" class="f-sub c-grey">Another file is refused, and deleted.</text>
+</g>
+<rect x="744.9" y="85" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="754.9" y="100.2" textLength="24.2" class="f-label c-blue">new</text>
+</svg>
