@@ -81,7 +81,7 @@ func row(id int64) []any { return []any{id, "Subject", "Drafts", "Example"} }
 func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	// A handler missing from the script would only fail against a real Mail app.
 	for _, h := range []string{"listAccounts", "syncAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
-		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage"} {
+		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage", "draftsLike", "trashCopy"} {
 		if !strings.Contains(source, "on "+h+"(") {
 			t.Errorf("handler %s is not in the script", h)
 		}

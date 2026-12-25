@@ -35,21 +35,25 @@ end syncAccounts
 
 on composeMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts, pSend)
 	with timeout of 120 seconds
+		set earlier to missing value
+		if pSend then set earlier to my draftsNow()
 		set m to my buildMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts)
-		return my finish(m, pSend)
+		return my finish(m, pSend, earlier)
 	end timeout
 end composeMessage
 
 on replyTo(pId, pAcct, pBox, pAll, pBody, pFrom, pAtts, pSend)
 	with timeout of 120 seconds
 		set orig to my findMsg(pId, pAcct, pBox)
+		set earlier to missing value
+		if pSend then set earlier to my draftsNow()
 		tell application "Mail"
 			set r to reply orig opening window false reply to all pAll
 			set content of r to pBody
 			if pFrom is not "" then set sender of r to pFrom
 		end tell
 		my attachFiles(r, pAtts)
-		return my finish(r, pSend)
+		return my finish(r, pSend, earlier)
 	end timeout
 end replyTo
 
@@ -59,6 +63,8 @@ on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, p
 		set paths to {}
 		if pWithAtts then set paths to my saveAttachments(orig, pDir)
 		set paths to paths & pAtts
+		set earlier to missing value
+		if pSend then set earlier to my draftsNow()
 		tell application "Mail"
 			set r to forward orig opening window false
 			set content of r to pBody
@@ -66,7 +72,7 @@ on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, p
 		end tell
 		my addRecipients(r, pTo, {}, {})
 		my attachFiles(r, paths)
-		return my finish(r, pSend)
+		return my finish(r, pSend, earlier)
 	end timeout
 end forwardMessage
 
@@ -92,8 +98,9 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 		end tell
 		set ownSender to my requireOwnSender(theSender, pOwn)
 		set paths to my saveAttachments(dm, pDir)
+		set earlier to my draftsNow()
 		set m to my buildMessage(ownSender, toL, ccL, bccL, theSubject, theBody, paths)
-		set d to my finish(m, true)
+		set d to my finish(m, true, earlier)
 		set trashed to false
 		try
 			my toTrash(dm)
@@ -101,7 +108,8 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 		on error number n
 			set trashed to (n is 9006)
 		end try
-		return {0, theSubject, "", "", trashed}
+		set item 5 of d to trashed
+		return d
 	end timeout
 end sendDraft
 
@@ -432,18 +440,92 @@ on attachFiles(m, pPaths)
 	end tell
 end attachFiles
 
-on finish(m, pSend)
-	tell application "Mail"
-		set subj to subject of m
-		if pSend then
+-- After a send the result also carries what tells Mail's own copy from other drafts: the
+-- sender and recipients sent, and the drafts there before, pEarlier. The fifth item says
+-- whether the draft being sent was trashed, which only sendDraft sets.
+on finish(m, pSend, pEarlier)
+	tell application "Mail" to set subj to subject of m
+	if pSend then
+		set details to missing value
+		try
+			with timeout of 30 seconds
+				set details to my addressesOf(m)
+			end timeout
+		end try
+		tell application "Mail"
 			if not (send m) then error "send failed" number 9004
-			return {0, subj, "", ""}
-		end if
+		end tell
+		return {0, subj, "", "", true, details, pEarlier}
+	end if
+	tell application "Mail"
 		set known to id of (messages of drafts mailbox whose subject is subj)
 		save m
 	end tell
 	return my savedDraft(subj, known)
 end finish
+
+-- A message's sender and its To, Cc and Bcc addresses.
+on addressesOf(m)
+	tell application "Mail"
+		set theSender to extract address from (sender of m)
+		set toL to {}
+		repeat with r in to recipients of m
+			set end of toL to address of r
+		end repeat
+		set ccL to {}
+		repeat with r in cc recipients of m
+			set end of ccL to address of r
+		end repeat
+		set bccL to {}
+		repeat with r in bcc recipients of m
+			set end of bccL to address of r
+		end repeat
+	end tell
+	return {theSender, toL, ccL, bccL}
+end addressesOf
+
+-- The ids and subjects of every draft, or missing value when they cannot be read. The ids are
+-- read again after the subjects, so that the two lists are of the same drafts.
+on draftsNow()
+	try
+		with timeout of 15 seconds
+			tell application "Mail"
+				set ids to id of messages of drafts mailbox
+				set subjects to subject of messages of drafts mailbox
+				set again to id of messages of drafts mailbox
+			end tell
+		end timeout
+		if ids is not again then return missing value
+		return {ids, subjects}
+	on error
+		return missing value
+	end try
+end draftsNow
+
+on draftsLike(pSubject)
+	with timeout of 15 seconds
+		set out to {}
+		tell application "Mail"
+			repeat with x in (messages of drafts mailbox whose subject is pSubject)
+				set d to contents of x
+				set end of out to {id of d, subject of d, my addressesOf(d)}
+			end repeat
+		end tell
+		return out
+	end timeout
+end draftsLike
+
+-- Only a draft can be trashed as Mail's copy, so the id is looked for in drafts alone.
+on trashCopy(pId)
+	with timeout of 30 seconds
+		tell application "Mail"
+			set ms to (messages of drafts mailbox whose id is pId)
+			if (count of ms) is 0 then error "message not found" number 9001
+			set dm to item 1 of ms
+		end tell
+		return my toTrash(dm)
+	end timeout
+end trashCopy
 
 -- The saved draft is the one new id with its subject; with none or several, its id is unknown.
 on savedDraft(pSubject, pKnown)

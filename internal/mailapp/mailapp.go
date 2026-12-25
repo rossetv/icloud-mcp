@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/mail"
 	"os"
+	"sync/atomic"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
@@ -26,10 +28,17 @@ type Runner interface {
 }
 
 // Mailer drives the Mail app.
-type Mailer struct{ run Runner }
+type Mailer struct {
+	run Runner
+	// pause is the wait before each look for the copy Mail may leave in Drafts.
+	pause time.Duration
+	// started and ended count the calls that make a message, saved or sent, so that a send
+	// can tell whether another one overlapped it.
+	started, ended atomic.Int64
+}
 
 // New returns a Mailer over a compiled script.
-func New(run Runner) *Mailer { return &Mailer{run: run} }
+func New(run Runner) *Mailer { return &Mailer{run: run, pause: time.Second} }
 
 // Account is a Mail account and the addresses it sends from. ID is the id the
 // mail store knows the account by; Mail's scripts name it by Name.
@@ -54,6 +63,8 @@ type Acted struct {
 	Subject string
 	Mailbox string
 	Account string
+	// Copy is set by a send; it is zero for a saved draft.
+	Copy LeftCopy
 }
 
 // Draft is a new message.
@@ -187,6 +198,21 @@ func (m *Mailer) callMaybeSend(ctx context.Context, send bool, handler string, a
 	return m.call(ctx, handler, args...)
 }
 
+// makeMessage makes a call that saves or sends a new message, and after a send clears away
+// the copy Mail may have left in Drafts. ownDraft is the draft being sent, or 0. A sent
+// message is never turned into an error here, and after a failed call Drafts is not looked at.
+func (m *Mailer) makeMessage(ctx context.Context, send bool, ownDraft int64, handler string, args ...any) (any, Acted, error) {
+	ended := m.ended.Load()
+	m.started.Add(1)
+	v, err := m.callMaybeSend(ctx, send, handler, args...)
+	m.ended.Add(1)
+	a, err := acted(v, err)
+	if send && err == nil {
+		a.Copy = m.clearCopy(ctx, v, ownDraft, func() bool { return m.started.Load() != ended+1 })
+	}
+	return v, a, err
+}
+
 // AfterCall runs cleanup once Mail is done with the last call made under ctx.
 // A call whose context ended returns at once while Mail may still be running
 // it, reading staged files, so cleanup then waits for that call to end.
@@ -241,8 +267,8 @@ func (m *Mailer) Compose(ctx context.Context, d Draft) (Acted, error) {
 	if err != nil {
 		return Acted{}, err
 	}
-	v, err := m.callMaybeSend(ctx, d.Send, "composeMessage", from, to, cc, bcc, d.Subject, d.Body, paths(d.Attachments), d.Send)
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, d.Send, 0, "composeMessage", from, to, cc, bcc, d.Subject, d.Body, paths(d.Attachments), d.Send)
+	return a, err
 }
 
 // Reply answers a message, or saves the answer to Drafts.
@@ -251,8 +277,8 @@ func (m *Mailer) Reply(ctx context.Context, ref Ref, o ReplyOpts) (Acted, error)
 	if err != nil {
 		return Acted{}, err
 	}
-	v, err := m.callMaybeSend(ctx, o.Send, "replyTo", ref.ID, ref.Account, ref.Mailbox, o.All, o.Body, from, paths(o.Attachments), o.Send)
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, o.Send, 0, "replyTo", ref.ID, ref.Account, ref.Mailbox, o.All, o.Body, from, paths(o.Attachments), o.Send)
+	return a, err
 }
 
 // Forward forwards a message, or saves the forward to Drafts. With
@@ -275,8 +301,8 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, err := m.callMaybeSend(ctx, o.Send, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, o.Send, 0, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
+	return a, err
 }
 
 // SendDraft sends a draft as a new message, then moves the draft to Trash. A message
@@ -290,8 +316,7 @@ func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string) (Acted, e
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, err := m.send(ctx, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, paths(own))
-	a, err := acted(v, err)
+	v, a, err := m.makeMessage(ctx, true, ref.ID, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, paths(own))
 	if err != nil {
 		return a, err
 	}
