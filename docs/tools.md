@@ -52,7 +52,8 @@ another app or Messages on an event, in a mail reply or in iCloud Drive:
    - `calendar_add_attachments` puts it on an event (up to 10 files at once). An event with guests takes no file until
      Claude says how many there are.
    - `mail_draft_reply` and `mail_send_reply` attach it to a reply, within the 10 files and 30 MiB of all its
-     attachments, and not in the last 2 minutes of the file's time.
+     attachments, and not in the last 2 minutes of the file's time. Claude has to give the file's real name with it, so
+     that you see the name when you approve the call.
    - `drive_create_file` and `drive_replace_file` save it in iCloud Drive, under the name Claude gives.
 
    Once such a call has worked, the `file_id` is used up: another use needs a new link. If it was refused or failed, the

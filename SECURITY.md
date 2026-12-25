@@ -34,8 +34,9 @@ works once and is void after a restart. Its limits:
 - `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow in the connector's settings:
   the question shows the files, the recipients and the message, and nothing goes without Submit. The answer still comes through the Claude app, which this server has to trust.
 - The other send tools ask nothing themselves. Only approval in the connector's settings makes them wait for you.
-  `mail_send_reply` is one of them, and can attach a handed-over file: the approval then shows its `file_id`, not its
-  name.
+  `mail_send_reply` is one of them, and can attach a handed-over file. The call names each such file, and this app
+  refuses it unless that is the name the file waits under, so an approval that shows the call shows the real name. As
+  above, that name can mislead.
 - `calendar_add_attachments`, which can put a handed-over file on an event, asks nothing itself either. As for a file
   from mail or iCloud Drive, this app's only guard is that an event with guests takes none until the call says
   [how many there are](#what-it-does-not-protect-you-from).

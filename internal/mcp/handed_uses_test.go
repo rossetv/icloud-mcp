@@ -113,7 +113,7 @@ func TestAReplyTakesHandedOverFilesAloneAndBesideOthers(t *testing.T) {
 			"attach_from": []m{{"message_id": 5, "index": 0}},
 		}} {
 			id := hand(t, store, "warranty.pdf", pdf, longAgo)
-			args := m{"id": 5, "body": "Here.", "file_ids": []string{id}}
+			args := m{"id": 5, "body": "Here.", "attach_handed": []m{{"file_id": id, "name": "warranty.pdf"}}}
 			maps.Copy(args, extra)
 			want := map[string]string{"warranty.pdf": pdf}
 			if name == "mixed" {
@@ -147,7 +147,7 @@ func TestAHandedOverFileWaitsOnWhenTheReplyFails(t *testing.T) {
 			"another file is not usable": {extra: m{"attachments": []m{{"name": "a.txt", "data_base64": "!!!"}}}},
 		} {
 			r.app.err = c.mail
-			args := m{"id": 5, "body": "x", "file_ids": []string{id}}
+			args := m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}}
 			maps.Copy(args, c.extra)
 			res := r.call(t, tool, args)
 			if !res.IsError || standing(store, id) != waiting.Here {
@@ -159,8 +159,35 @@ func TestAHandedOverFileWaitsOnWhenTheReplyFails(t *testing.T) {
 		}
 	}
 	r.app.err = nil
-	if res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "file_ids": []string{id}}); res.IsError {
+	if res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}}); res.IsError {
 		t.Errorf("the call after the failures: %q", res.text())
+	}
+}
+
+func TestAReplyTakesAHandedOverFileOnlyUnderItsRealName(t *testing.T) {
+	store := testWaiting(t)
+	r := replyRig(t, store)
+	// It arrives under a cleaned name, and that is the one to give.
+	id := hand(t, store, "tax|2024/final.pdf", pdf, longAgo)
+	f, _ := store.Lookup(id)
+	for _, tool := range []string{"mail_draft_reply", "mail_send_reply"} {
+		for name, file := range map[string]m{
+			"another": {"file_id": id, "name": "holiday.pdf"}, "uncleaned": {"file_id": id, "name": "tax|2024/final.pdf"},
+			"other case": {"file_id": id, "name": strings.ToUpper(f.Name)}, "blank": {"file_id": id, "name": ""}, "missing": {"file_id": id},
+		} {
+			res := r.call(t, tool, m{"id": 5, "body": "x", "attach_handed": []m{file}})
+			if !res.IsError || strings.Contains(res.text(), f.Name) || standing(store, id) != waiting.Here || len(r.app.calls) != 0 {
+				t.Errorf("%s, %s: %q, status %v, Mail called %v", tool, name, res.text(), standing(store, id), r.app.calls)
+			}
+			if name == "missing" {
+				has(t, res.text(), "name")
+				continue
+			}
+			has(t, res.text(), "nothing was saved or sent: ", "the answer of the copy tool or upload")
+		}
+	}
+	if res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": f.Name}}}); res.IsError || r.app.staged[f.Name] != pdf {
+		t.Errorf("the real name: %q, attached %q", res.text(), r.app.staged)
 	}
 }
 
@@ -178,7 +205,7 @@ func TestNoOtherCallGetsAFileThatMailMayStillRead(t *testing.T) {
 	r.app.err = mailapp.ErrSendUnknown
 	app := &slowMail{fakeMailApp: r.app}
 	id := hand(t, store, "a.pdf", pdf, longAgo)
-	callWith(t, MailTools(r.store, app, r.markers, r.stage, copiesWith(store)), "mail_send_reply", m{"id": 5, "body": "x", "file_ids": []string{id}})
+	callWith(t, MailTools(r.store, app, r.markers, r.stage, copiesWith(store)), "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": "a.pdf"}}})
 	if standing(store, id) != waiting.NotThere {
 		t.Errorf("while Mail works: status %v", standing(store, id))
 	}
@@ -205,7 +232,7 @@ func TestAReplyRefusesInWordsAFileItCannotTake(t *testing.T) {
 		}
 		refused := func(id, want string) {
 			t.Helper()
-			res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "file_ids": []string{here, id}})
+			res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": here, "name": "a.pdf"}, {"file_id": id, "name": "late.pdf"}}})
 			has(t, res.text(), "nothing was saved or sent: file 2 of 2: ", want)
 			if standing(store, here) != waiting.Here {
 				t.Errorf("%s: the other file %v", want, standing(store, here))
@@ -233,8 +260,8 @@ func TestHandedOverFilesBeyondWhatAReplyTakesAreRefusedUnread(t *testing.T) {
 	}
 	ten := slices.Repeat([]m{{"name": "a.txt", "data_base64": "YQ=="}}, mailMaxAttachments)
 	for want, args := range map[string]m{
-		"too large":        {"file_ids": []string{a, b}},
-		"at most 10 files": {"file_ids": []string{a}, "attachments": ten},
+		"too large":        {"attach_handed": []m{{"file_id": a, "name": "a.txt"}, {"file_id": b, "name": "b.txt"}}},
+		"at most 10 files": {"attach_handed": []m{{"file_id": a, "name": "a.txt"}}, "attachments": ten},
 	} {
 		args["id"], args["body"] = 5, "x"
 		has(t, r.call(t, "mail_draft_reply", args).text(), want)
@@ -245,7 +272,7 @@ func TestHandedOverFilesBeyondWhatAReplyTakesAreRefusedUnread(t *testing.T) {
 
 	// b leaves too little room for as much again from another mail.
 	r.store.partial = func(int64, int) ([]byte, string, error) { return []byte(half), "c.txt", nil }
-	res := r.call(t, "mail_draft_reply", m{"id": 5, "body": "x", "file_ids": []string{b}, "attach_from": []m{{"message_id": 5, "index": 0}}})
+	res := r.call(t, "mail_draft_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": b, "name": "b.txt"}}, "attach_from": []m{{"message_id": 5, "index": 0}}})
 	has(t, res.text(), "too large")
 	if len(r.app.calls) != 0 {
 		t.Errorf("Mail was called: %v", r.app.calls)
@@ -254,7 +281,7 @@ func TestHandedOverFilesBeyondWhatAReplyTakesAreRefusedUnread(t *testing.T) {
 
 func TestOnlyAServerThatTakesHandedOverFilesOffersThemToDriveAndReplies(t *testing.T) {
 	r := replyRig(t, nil)
-	has(t, r.call(t, "mail_draft_reply", m{"id": 5, "body": "x", "file_ids": []string{"x"}}).text(), "takes no handed-over files")
+	has(t, r.call(t, "mail_draft_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": "x", "name": "x"}}}).text(), "takes no handed-over files")
 	res, _ := callWith(t, DriveTools(&fakeDrive{}, nil), "drive_create_file", m{"path": "a", "file_id": "x"})
 	has(t, res.text(), "takes no handed-over files")
 

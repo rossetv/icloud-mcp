@@ -346,7 +346,7 @@ func writeDriveFile(ctx context.Context, d DriveStore, handed *waiting.Store, in
 			return driveWriteOut{}, err
 		}
 	default:
-		files, err := claimHanded(handed, []string{in.FileID}, waiting.MaxFileBytes, 0, "nothing was saved: ")
+		files, err := claimHanded(handed, []string{in.FileID}, nil, waiting.MaxFileBytes, 0, "nothing was saved: ")
 		if err != nil {
 			return driveWriteOut{}, err
 		}

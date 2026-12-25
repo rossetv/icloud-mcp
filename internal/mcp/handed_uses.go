@@ -26,8 +26,8 @@ func (c *Copies) handed() *waiting.Store {
 }
 
 // claimHanded takes waiting files that may hold room bytes in all and must last for keep. The caller
-// must settle them. nothing starts every refusal.
-func claimHanded(store *waiting.Store, ids []string, room int64, keep time.Duration, nothing string) ([]waiting.File, error) {
+// must settle them. names, when given, must be the files' own, one for each id. nothing starts every refusal.
+func claimHanded(store *waiting.Store, ids, names []string, room int64, keep time.Duration, nothing string) ([]waiting.File, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -40,7 +40,13 @@ func claimHanded(store *waiting.Store, ids []string, room int64, keep time.Durat
 			why = "that file_id is named twice"
 		default:
 			f, status := store.Lookup(id)
-			if why = notHere(status); why == "" && time.Until(f.Expires) < keep {
+			why = notHere(status)
+			switch {
+			case why != "":
+			case names != nil && names[i] != f.Name:
+				// Without the true name: a refusal must not hand a caller the name to give next.
+				why = "that is not the name of the file under that file_id; give it exactly as the answer of the copy tool or upload that put the file there gave it"
+			case time.Until(f.Expires) < keep:
 				why = "that file has too little time left; get a new link with " + handedLinkTool + " and copy it again"
 			}
 			room -= f.Size
