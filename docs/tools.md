@@ -18,16 +18,17 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 | `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
 | `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` `copy_file_to_app` | `replace_file` `move_to_trash` |
 | `messages_` | `list_chats` `read` `search` `new` `read_attachment` | `copy_attachment_to_app` | `send_text` `send_file` `send_handed_file` |
-| none | | `create_handed_file_link` | |
+| none | | `create_handed_file_link` `create_upload_link` | |
 
 The copy tools are there once you list an app in [`upload_links`](connect.md#upload-links) or set
-[`drop_secret_file`](connect.md#handed-over-files); the three `handed` tools need `drop_secret_file`.
+[`drop_secret_file`](connect.md#handed-over-files), which `create_handed_file_link` needs. `create_upload_link` needs
+[`upload_secret_file`](connect.md#files-claude-uploads). The two tools that send handed files need either.
 
 ## What to always allow
 
 In Claude, open Customize > Connectors > the connector > Tool permissions. You may let the "Looks" and "Adds or moves"
-tools always run, the copy tools and `create_handed_file_link` among them: none of them sends anything to anybody,
-though people you share a calendar or folder with see what is added there.
+tools always run, the copy tools, `create_handed_file_link` and `create_upload_link` among them: none of them sends
+anything to anybody, though people you share a calendar or folder with see what is added there.
 
 `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
 which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
@@ -59,14 +60,18 @@ another app or Messages on an event, in a mail reply or in iCloud Drive:
    Once such a call has worked, the `file_id` is used up: another use needs a new link. If it was refused or failed, the
    file waits on, unless it was a reply that may have been sent: that uses the file up too.
 
+For a file Claude has itself, such as a picture or PDF from the chat, `create_upload_link` takes the place of steps 1
+and 2. Claude gives the file's name, size and SHA-256 and gets a `file_id` and a command, which it runs in its sandbox
+within 5 minutes. The command uploads that one file, once.
+
 A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 
 For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
 sends the file.
 
-The question is written by this app. It shows each file's name, type, size, where it comes from and since when; each
-recipient's number or address, with a name only from your contacts, and none where several contacts have it; for a
-group, how many are in it and how many of them are not in your contacts or in several, and for one with no name, the first three numbers or addresses and how many more; the
+The question is written by this app. It shows each file's name, type, size, where it comes from and since when, or that
+Claude uploaded it from none of your apps; each recipient's number or address, with a name only from your contacts, and
+none where several contacts have it; for a group, how many are in it and how many of them are not in your contacts or in several, and for one with no name, the first three numbers or addresses and how many more; the
 way it goes; the message; and for email the sender and subject.
 
 A number or address Claude added to your contacts, or one of a contact it renamed, comes with "added to your contacts
@@ -115,7 +120,7 @@ by hand on days it does not have. The calendar, the privacy and the attachments 
 occurrences included.
 
 `calendar_add_attachments` takes files from iCloud Drive or a mail, and ones [another app handed
-over](#files-between-apps), up to 20 files and 20 MB for an event. Guests may see
+over or Claude uploaded](#files-between-apps), up to 20 files and 20 MB for an event. Guests may see
 them, those of a single changed occurrence too, so an event with guests takes none until Claude says how many there are.
 A repeat that was cut in two before can have guests nobody could count: Claude then has to ask you about that as well.
 People the calendar is shared with can also see the files. An event that someone else organises takes none.
@@ -139,7 +144,7 @@ changed, or ones with attachments, checklists, tables or drawings. Notes answers
 may stop before the oldest; it then says so, and Claude can go on from there. A locked note is found by its name only.
 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
-three. It saves files up to 10 MB, or 30 MiB when [handed over](#files-between-apps). Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
+three. It saves files up to 10 MB, or 30 MiB when [handed over or uploaded](#files-between-apps). Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
 
 **Messages**: `messages_send_file` sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice
