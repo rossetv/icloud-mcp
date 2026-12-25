@@ -685,7 +685,7 @@ type mailReplyIn struct {
 // mailHandedIn carries the name so that whoever approves the call sees which file goes.
 type mailHandedIn struct {
 	FileID string `json:"file_id"`
-	Name   string `json:"name" jsonschema:"the file's name, exactly as the answer of the copy tool or upload that put it there gave it"`
+	Name   string `json:"name,omitempty" jsonschema:"always needed: the file's name, exactly as the answer of the copy tool or upload that put it there gave it"`
 }
 
 func (i mailReplyIn) handedIDs() []string {

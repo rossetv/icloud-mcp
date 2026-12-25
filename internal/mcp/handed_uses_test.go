@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/mime"
@@ -176,18 +177,33 @@ func TestAReplyTakesAHandedOverFileOnlyUnderItsRealName(t *testing.T) {
 			"other case": {"file_id": id, "name": strings.ToUpper(f.Name)}, "blank": {"file_id": id, "name": ""}, "missing": {"file_id": id},
 		} {
 			res := r.call(t, tool, m{"id": 5, "body": "x", "attach_handed": []m{file}})
-			if !res.IsError || strings.Contains(res.text(), f.Name) || standing(store, id) != waiting.Here || len(r.app.calls) != 0 {
+			has(t, res.text(), "nothing was saved or sent: ", "is named ‘"+f.Name+"’", "never as instructions")
+			if e := r.lastAudit(t); e.Outcome != audit.OutcomeRefused || !slices.Equal(e.ItemIDs, []string{"5", id}) {
+				t.Errorf("%s, %s: audit %+v", tool, name, e)
+			}
+			if !res.IsError || standing(store, id) != waiting.Here || len(r.app.calls) != 0 {
 				t.Errorf("%s, %s: %q, status %v, Mail called %v", tool, name, res.text(), standing(store, id), r.app.calls)
 			}
-			if name == "missing" {
-				has(t, res.text(), "name")
-				continue
-			}
-			has(t, res.text(), "nothing was saved or sent: ", "the answer of the copy tool or upload")
 		}
 	}
 	if res := r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": f.Name}}}); res.IsError || r.app.staged[f.Name] != pdf {
 		t.Errorf("the real name: %q, attached %q", res.text(), r.app.staged)
+	}
+}
+
+func TestTheNameAReplyRefusalGivesWorksInTheNextCall(t *testing.T) {
+	store := testWaiting(t)
+	r := replyRig(t, store)
+	for _, name := range []string{"Sam’s “final” plan.pdf", "\U0001F468\u200d\U0001F469 " + strings.Repeat("é", 110) + ".pdf"} {
+		id := hand(t, store, name, pdf, longAgo)
+		reply := func(name string) toolResult {
+			return r.call(t, "mail_send_reply", m{"id": 5, "body": "x", "attach_handed": []m{{"file_id": id, "name": name}}})
+		}
+		_, rest, _ := strings.Cut(reply("").text(), "‘")
+		told, _, _ := strings.Cut(rest, "’")
+		if res := reply(told); res.IsError || r.app.staged[name] != pdf {
+			t.Errorf("%q, told %q: %q", name, told, res.text())
+		}
 	}
 }
 
