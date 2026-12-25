@@ -314,7 +314,7 @@ func TestSyncReportsAMissingPermission(t *testing.T) {
 func TestSyncAsksEveryEnabledAccountAndOnlyAPermissionErrorStopsIt(t *testing.T) {
 	// The first request stands outside any try, so that a refused permission is reported;
 	// one account that fails does not stop the others.
-	inOrder(t, "syncAccounts", "check for new mail", "repeat with a in accounts", "try", "if enabled of a then", "synchronize with", "end try", "end repeat")
+	inOrder(t, "syncAccounts", "check for new mail", "repeat with a in accounts", "try", "if enabled of a then", "synchronize with", "end try", "end repeat") //nolint:misspell // Mail's own command name
 	before, _, _ := strings.Cut(handlerOf(t, "syncAccounts"), "check for new mail")
 	if strings.Contains(before, "try") {
 		t.Error("the first request is inside a try")

@@ -28,7 +28,6 @@ type draft struct {
 	subject     string
 	from        string
 	to, cc, bcc []any
-	edit        func(*draft)
 }
 
 func copyOf(id int64, edit ...func(*draft)) []any {
