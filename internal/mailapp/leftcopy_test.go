@@ -127,7 +127,7 @@ var sends = map[string]func(m *Mailer, ctx context.Context) (Acted, error){
 		return m.Forward(ctx, Ref{ID: 8}, ForwardOpts{To: []string{"a@example.com"}, Send: true})
 	},
 	"send draft": func(m *Mailer, ctx context.Context) (Acted, error) {
-		return m.SendDraft(ctx, Ref{ID: ownDraftID}, nil)
+		return m.SendDraft(ctx, Ref{ID: ownDraftID}, nil, 0)
 	},
 }
 
@@ -370,7 +370,7 @@ func TestTheDraftBeingSentIsNotTakenForAnOlderTwin(t *testing.T) {
 			f := newDrafts(rows(copyOf(10)))
 			f.kept = kept
 			f.before = []any{[]any{int64(ownDraftID)}, []any{sentSubject}}
-			a, err := mailer(f).SendDraft(context.Background(), Ref{ID: ownDraftID}, nil)
+			a, err := mailer(f).SendDraft(context.Background(), Ref{ID: ownDraftID}, nil, 0)
 			if errors.Is(err, ErrDraftKept) != kept || err != nil && !kept || a.Copy.State != CopyTrashed {
 				t.Errorf("copy %+v, err %v", a.Copy, err)
 			}

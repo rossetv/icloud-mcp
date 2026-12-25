@@ -110,6 +110,7 @@ const (
 	errIsTrash   = 9010
 	errIsDrafts  = 9011
 	errNotOwn    = 9012
+	errMailLost  = 9013
 )
 
 var (
@@ -127,6 +128,8 @@ var (
 	ErrIsDrafts    = errors.New("that mailbox is Drafts")
 	// ErrNotOwnSender means a draft's sender is not one of Mail's own addresses, so nothing was sent.
 	ErrNotOwnSender = errors.New("the draft's sender is not one of Mail's addresses")
+	// ErrMailNotCarried means Mail does not list a mail attached to the draft, so nothing was sent.
+	ErrMailNotCarried = errors.New("the draft's attached mail is not listed by Mail")
 	// ErrNotDownloaded means an attachment is not on this Mac, so nothing was made or sent.
 	ErrNotDownloaded = errors.New("an attachment is not downloaded")
 	// ErrNotSent means the send never began, so nothing was sent.
@@ -167,6 +170,8 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrIsDrafts
 		case errNotOwn:
 			return nil, ErrNotOwnSender
+		case errMailLost:
+			return nil, ErrMailNotCarried
 		}
 	}
 	return v, err
@@ -310,13 +315,15 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 // Mailbox is empty. ErrDraftKept means it was sent, ErrSendUnknown that it may
 // have been; any other error means nothing was sent. Only a draft whose sender is one
 // of own is sent; any other is refused with ErrNotOwnSender.
-func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string) (Acted, error) {
+// mails is how many mails are attached to the draft, by its own file; 0 also when that is not
+// known. When Mail lists fewer, nothing is sent, with ErrMailNotCarried.
+func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string, mails int) (Acted, error) {
 	dir, err := os.MkdirTemp("", tempPrefix)
 	if err != nil {
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, a, err := m.makeMessage(ctx, true, ref.ID, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, paths(own))
+	v, a, err := m.makeMessage(ctx, true, ref.ID, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, mails, paths(own))
 	if err != nil {
 		return a, err
 	}

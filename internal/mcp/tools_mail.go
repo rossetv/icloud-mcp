@@ -48,7 +48,7 @@ type MailApp interface {
 	Compose(ctx context.Context, d mailapp.Draft) (mailapp.Acted, error)
 	Reply(ctx context.Context, ref mailapp.Ref, o mailapp.ReplyOpts) (mailapp.Acted, error)
 	Forward(ctx context.Context, ref mailapp.Ref, o mailapp.ForwardOpts) (mailapp.Acted, error)
-	SendDraft(ctx context.Context, ref mailapp.Ref, own []string) (mailapp.Acted, error)
+	SendDraft(ctx context.Context, ref mailapp.Ref, own []string, mails int) (mailapp.Acted, error)
 	SetRead(ctx context.Context, ref mailapp.Ref, read bool) (mailapp.Acted, error)
 	SetFlagged(ctx context.Context, ref mailapp.Ref, flagged bool) (mailapp.Acted, error)
 	Move(ctx context.Context, ref mailapp.Ref, mailbox string) (mailapp.Acted, error)
@@ -975,7 +975,7 @@ func (m *mailTools) sendDraft(ctx context.Context, in mailTargetIn) (mailSentOut
 			return mailSentOut{}, err
 		}
 	}
-	a, err := m.app.SendDraft(ctx, l.ref, ownList(own))
+	a, err := m.app.SendDraft(ctx, l.ref, ownList(own), 0)
 	err = fixLocal(err, l.local)
 	removed := err == nil
 	if errors.Is(err, mailapp.ErrDraftKept) {

@@ -193,7 +193,7 @@ func (f *fakeMailApp) Forward(_ context.Context, r mailapp.Ref, o mailapp.Forwar
 	return f.record("forward", r)
 }
 
-func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref, own []string) (mailapp.Acted, error) {
+func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref, own []string, _ int) (mailapp.Acted, error) {
 	f.sentOwn = own
 	return f.record("senddraft", r)
 }

@@ -76,7 +76,7 @@ on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, p
 	end timeout
 end forwardMessage
 
-on sendDraft(pId, pAcct, pBox, pDir, pOwn)
+on sendDraft(pId, pAcct, pBox, pDir, pMails, pOwn)
 	with timeout of 300 seconds
 		set dm to my findDraft(pId, pAcct, pBox)
 		tell application "Mail"
@@ -98,6 +98,7 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 		end tell
 		set ownSender to my requireOwnSender(theSender, pOwn)
 		set paths to my saveAttachments(dm, pDir)
+		my requireMails(paths, pMails)
 		set earlier to my draftsNow()
 		set m to my buildMessage(ownSender, toL, ccL, bccL, theSubject, theBody, paths)
 		set d to my finish(m, true, earlier)
@@ -112,6 +113,18 @@ on sendDraft(pId, pAcct, pBox, pDir, pOwn)
 		return d
 	end timeout
 end sendDraft
+
+-- A draft is rebuilt from the attachments Mail lists, so an attached mail it does not list
+-- would be lost. pPaths are the files saved, pMails the mails attached by the draft's own file.
+on requireMails(pPaths, pMails)
+	set n to 0
+	repeat with p in pPaths
+		ignoring case
+			if (contents of p) ends with ".eml" then set n to n + 1
+		end ignoring
+	end repeat
+	if n < pMails then error "Mail does not list an attached mail" number 9013
+end requireMails
 
 -- A draft is sent with its own sender, so that sender must be one of Mail's addresses.
 -- pOwn holds those addresses as Mail lists them, and the draft's address is matched to one
