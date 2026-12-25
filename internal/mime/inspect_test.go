@@ -229,10 +229,10 @@ func TestInspectListsLinksOfHTMLThatStartsWithoutAnEmptyLine(t *testing.T) {
 		head = "Content-Type: text/html\r\nContent-Transfer-Encoding: 7bit\r\n"
 	)
 	for name, raw := range map[string]string{
-		"a tag":                     head + "<center>" + one + "\r\n\r\n" + two,
+		"a tag":                     head + "<font>" + one + "\r\n\r\n" + two,
 		"behind a junk line":        "not a header\r\n" + head + "<!DOCTYPE html>" + one + "\r\n\r\n" + two,
 		"in a part":                 "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + head + one + "\r\nPrice: 5\r\n\r\n" + two + "\r\n--b--\r\n",
-		"no empty line at all":      head + "<center>\r\n" + one + "\r\nNote: hurry\r\n" + two,
+		"no empty line at all":      head + "<font>\r\n" + one + "\r\nNote: hurry\r\n" + two,
 		"indented":                  head + "  " + one + "\r\n" + two,
 		"text then a tag":           head + "Dear friend\r\n" + one + "\r\nPrice: 5\r\n\r\n" + two,
 		"an empty line of its kind": "Content-Type: text/html\n\r\n" + one + "\nPrice: 5\n\n" + two,

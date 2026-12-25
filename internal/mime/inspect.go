@@ -152,7 +152,7 @@ func bodyStart(hdr []byte, ended bool) (start int, skipped bool) {
 		m := headerName.FindStringSubmatch(line)
 		// The headers the reading leans on never fold onto a tag.
 		folded := line != "" && (line[0] == ' ' || line[0] == '\t') && name != "" &&
-			!(strings.HasPrefix(name, "content-") && name != "content-id" && strings.HasPrefix(strings.TrimSpace(line), "<"))
+			(!strings.HasPrefix(name, "content-") || name == "content-id" || !strings.HasPrefix(strings.TrimSpace(line), "<"))
 		switch {
 		case m != nil:
 			name = strings.ToLower(m[1])
