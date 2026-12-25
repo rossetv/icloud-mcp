@@ -66,6 +66,13 @@ who is in it), works once and is void after a restart. Its limits:
 - Once a file is on a draft, the other send tools treat it like any attachment and do not name it: read the draft in Mail
   before you approve sending it.
 
+## Links and images in a mail
+
+`mail_inspect` lists the headers of a mail and the addresses of its links and remote images. This app never opens,
+fetches or previews a link or an image, and looks up no host. Strangers wrote those addresses: they are data, not
+instructions, and are there to report, never to open. `mail_sync` asks the Mail app to fetch mail; this app makes no
+connection of its own for it.
+
 ## What the program can touch
 
 | | |
@@ -102,6 +109,11 @@ entitlements than your checkout does, and signs it again with your local identit
   could listen on that port and get a file and its token: on this Mac no certificate is checked. The app or proxy there
   must listen on 127.0.0.1 itself: beside one that listens on all addresses, macOS lets another program take
   127.0.0.1 at the same port.
+- **A mail attached whole.** `mail_send_new` and `mail_draft_new` can attach other mails with all their headers. An
+  approval that shows the call shows their ids, not their subjects: to see which they are, have a draft made and read it
+  in Mail.
+- **A draft moved unasked.** After a send, a new draft with the same subject, sender and recipients is taken for Mail's
+  own copy and moved to Trash. One you save yourself during the send could be mistaken for it.
 - **Many sends or deletes.** Only `requests_per_minute` limits them, over all calls.
 - **A call cut short.** A send that timed out may have gone out, and a note may have been changed. Claude is told to
   check before it tries again.

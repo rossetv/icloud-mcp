@@ -33,6 +33,13 @@ type fakeMailStore struct {
 	opened  attach.Result
 	partial func(id int64, index int) ([]byte, string, error)
 	err     error
+	noFile  bool // Inspect finds no file of the message
+	inPart  bool // and here, only part of it
+
+	partialIDs []int64
+	noFileIDs  []int64
+	rawFails   int // Raw fails this many times before it answers
+	rawReads   int
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
 	newest     int64 // the highest message id the database holds
@@ -54,6 +61,18 @@ func (f *fakeMailStore) Message(context.Context, int64) (mail.Message, error) {
 	return f.message, f.err
 }
 
+// Inspect reads the stored raw bytes with the real reader.
+func (f *fakeMailStore) Inspect(_ context.Context, id int64) (mail.Inspection, error) {
+	if f.noFile {
+		return mail.Inspection{Mailbox: "Junk"}, f.err
+	}
+	raw, ok := f.raw[id]
+	if !ok {
+		return mail.Inspection{}, mail.ErrNotFound
+	}
+	return mail.Inspection{Mailbox: "Junk", Stored: true, Complete: !f.inPart, Inspection: mime.Inspect(raw)}, f.err
+}
+
 func (f *fakeMailStore) Lookup(context.Context, int64) (mail.Summary, error) {
 	if f.lookupErr != nil {
 		return mail.Summary{}, f.lookupErr
@@ -73,7 +92,25 @@ func (f *fakeMailStore) Thread(context.Context, int64) ([]mail.Summary, error) {
 	return f.page.Items, f.err
 }
 
+func (f *fakeMailStore) Original(ctx context.Context, id int64) ([]byte, error) {
+	switch {
+	case slices.Contains(f.partialIDs, id):
+		return nil, mail.ErrPartial
+	case slices.Contains(f.noFileIDs, id):
+		return nil, mail.ErrNotDownloaded
+	}
+	raw, ok := f.raw[id]
+	if !ok {
+		return nil, mail.ErrNotFound
+	}
+	return raw, f.err
+}
+
 func (f *fakeMailStore) Raw(_ context.Context, id int64) ([]byte, error) {
+	f.rawReads++
+	if f.rawReads <= f.rawFails {
+		return nil, mail.ErrNotFound
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -142,6 +179,7 @@ type fakeMailApp struct {
 	accounts []mailapp.Account
 	asked    int // times Accounts was called
 	sentOwn  []string
+	mails    int // as SendDraft was told
 
 	calls    []string
 	ref      mailapp.Ref
@@ -193,8 +231,8 @@ func (f *fakeMailApp) Forward(_ context.Context, r mailapp.Ref, o mailapp.Forwar
 	return f.record("forward", r)
 }
 
-func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref, own []string) (mailapp.Acted, error) {
-	f.sentOwn = own
+func (f *fakeMailApp) SendDraft(_ context.Context, r mailapp.Ref, own []string, mails int) (mailapp.Acted, error) {
+	f.sentOwn, f.mails = own, mails
 	return f.record("senddraft", r)
 }
 
@@ -221,6 +259,11 @@ func (f *fakeMailApp) Delete(_ context.Context, r mailapp.Ref) (mailapp.Acted, e
 	return f.record("delete", r)
 }
 
+func (f *fakeMailApp) Sync(context.Context) (int, error) {
+	f.calls = append(f.calls, "sync")
+	return len(f.accounts), f.err
+}
+
 // AfterCall runs the cleanup at once, as the real one does when the call ended in time.
 func (f *fakeMailApp) AfterCall(_ context.Context, cleanup func()) {
 	f.cleanups++
@@ -243,7 +286,9 @@ func newMailRig(t *testing.T) *mailRig {
 		t.Fatal(err)
 	}
 	r := &mailRig{store: &fakeMailStore{}, app: &fakeMailApp{}, audit: &fakeAudit{}, markers: markers, stage: t.TempDir()}
-	r.h = newHandler(t, testDeps(r.audit, MailTools(r.store, r.app, markers, r.stage, testCopies())))
+	m := newMailTools(r.store, r.app, markers, r.stage, testCopies())
+	m.pause = 0
+	r.h = newHandler(t, testDeps(r.audit, m.register))
 	return r
 }
 
@@ -293,7 +338,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	type hints struct{ readOnly, destructive bool }
 	want := map[string]hints{
 		"mail_list_mailboxes": {true, false}, "mail_search": {true, false}, "mail_read": {true, false},
-		"mail_thread": {true, false}, "mail_open_attachment": {true, false},
+		"mail_thread": {true, false}, "mail_open_attachment": {true, false}, "mail_inspect": {true, false}, "mail_sync": {true, false},
 		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_copy_attachment_to_app": {false, false},
@@ -392,8 +437,11 @@ func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
 	if some := note(mail.Page{NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9}}}); !strings.Contains(some, "next_cursor") || strings.Contains(some, "nothing") {
 		t.Errorf("a page with a match says %q", some)
 	}
-	if done := note(mail.Page{}); done != "" {
-		t.Errorf("a finished search says %q", done)
+	if done := note(mail.Page{Items: []mail.Summary{{ID: 9}}}); done != "" {
+		t.Errorf("a finished search with a match says %q", done)
+	}
+	if none := note(mail.Page{}); !strings.Contains(none, "Mail on the server has fetched") {
+		t.Errorf("a search that found nothing says %q", none)
 	}
 	for name, p := range map[string]mail.Page{
 		"finished":        {Unsearched: 3},
@@ -1237,5 +1285,144 @@ func TestMailReplyAndSendDraftReadTheMessageFileAtMostOnceAndAskForAccountsOnce(
 	}
 	if r.store.fullParses != 0 || r.app.asked != 1 {
 		t.Errorf("send draft: %d full parses, %d account asks", r.store.fullParses, r.app.asked)
+	}
+}
+
+const mailWithMail = `
+From: Me <me@example.com>
+To: abuse@example.org
+Subject: Report
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="o"
+
+--o
+Content-Type: text/plain
+
+See attached.
+--o
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="original.eml"
+
+From: x@example.net
+Content-Type: multipart/mixed; boundary="i"
+
+--i
+Content-Type: message/rfc822
+
+Subject: inner
+
+nested
+--i--
+--o
+Content-Type: application/octet-stream; name="Second.EML"
+
+raw
+--o--
+`
+
+func TestMailAttachMessageStagesTheWholeOriginalUnderANeutralName(t *testing.T) {
+	r := newMailRig(t)
+	raw := rfc822(mailOriginal)
+	r.store.raw = map[int64][]byte{5: raw, 6: rfc822(phish)}
+	for _, tool := range []string{"mail_draft_new", "mail_send_new"} {
+		res := r.call(t, tool, map[string]any{"to": []string{"abuse@example.org"}, "attach_message": []int{5, 6}})
+		if res.IsError {
+			t.Fatal(res.text())
+		}
+		if r.app.staged["original.eml"] != string(raw) || r.app.staged["original-2.eml"] != string(rfc822(phish)) {
+			t.Errorf("%s: staged %v", tool, r.app.staged)
+		}
+	}
+}
+
+func TestMailAttachMessageRefusesTheWholeCallBeforeMailIsAsked(t *testing.T) {
+	big := append(rfc822("Subject: big\n\n"), make([]byte, 16<<20)...)
+	eleven := make([]int, 11)
+	for i := range eleven {
+		eleven[i] = 5
+	}
+	for name, c := range map[string]struct {
+		ids  []int
+		want string
+	}{
+		"eleven files":            {eleven, "at most 10"},
+		"too large":               {[]int{7, 7}, "too large"},
+		"partly downloaded":       {[]int{5, 12}, "message 12 is only partly downloaded"},
+		"not downloaded":          {[]int{5, 13}, "message 13 is not downloaded"},
+		"no such message":         {[]int{5, 99}, "message 99 was not found"},
+		"a good file beside it":   {[]int{12}, "nothing was saved or sent"},
+		"an id that is no number": {[]int{5, 0}, "a message id is required"},
+	} {
+		r := newMailRig(t)
+		r.store.raw = map[int64][]byte{5: rfc822(mailOriginal), 7: big, 12: rfc822(mailOriginal)}
+		r.store.partialIDs, r.store.noFileIDs = []int64{12}, []int64{13}
+		res := r.call(t, "mail_send_new", map[string]any{"to": []string{"a@example.org"}, "attach_message": c.ids,
+			"attachments": []map[string]any{{"name": "a.txt", "data_base64": "YQ=="}}})
+		if !res.IsError || !strings.Contains(res.text(), c.want) {
+			t.Errorf("%s: %s", name, res.text())
+		}
+		if len(r.app.calls) != 0 {
+			t.Errorf("%s: Mail was asked: %v", name, r.app.calls)
+		}
+		if left, _ := os.ReadDir(r.stage); len(left) != 0 {
+			t.Errorf("%s: %d staged folders left", name, len(left))
+		}
+	}
+}
+
+func TestOnlyNewMessagesTakeAttachMessage(t *testing.T) {
+	for _, tool := range listTools(t, MailTools(&fakeMailStore{}, &fakeMailApp{}, nil, t.TempDir(), testCopies())) {
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tool.Name == "mail_draft_new" || tool.Name == "mail_send_new"
+		if strings.Contains(string(schema), "attach_message") != want {
+			t.Errorf("%s: takes attach_message: %v", tool.Name, !want)
+		}
+	}
+}
+
+func TestMailSendDraftTellsMailHowManyMailsTheDraftAttaches(t *testing.T) {
+	for name, c := range map[string]struct {
+		raw      []byte
+		rawFails int
+		mails    int
+		unread   bool
+	}{
+		"two mails, one inside another": {raw: rfc822(mailWithMail), mails: 2},
+		"an ordinary draft":             {raw: rfc822(mailOriginal), mails: 0},
+		"readable at the third look":    {raw: rfc822(mailWithMail), rawFails: 2, mails: 2},
+		"never readable":                {rawFails: 100, mails: 0, unread: true},
+	} {
+		r := newMailRig(t)
+		r.store.raw = map[int64][]byte{5: c.raw}
+		r.store.rawFails = c.rawFails
+		res := r.call(t, "mail_send_draft", map[string]any{"id": 5})
+		if res.IsError {
+			t.Fatalf("%s: %s", name, res.text())
+		}
+		if r.app.mails != c.mails {
+			t.Errorf("%s: Mail was told of %d attached mails, want %d", name, r.app.mails, c.mails)
+		}
+		if strings.Contains(res.text(), "could not be read before it was sent") != c.unread {
+			t.Errorf("%s: %s", name, res.text())
+		}
+		if !strings.Contains(res.text(), "is in Trash") {
+			t.Errorf("%s: the draft's own note is gone: %s", name, res.text())
+		}
+		if c.unread && r.store.rawReads != 1+draftLooks {
+			t.Errorf("%s: looked %d times", name, r.store.rawReads)
+		}
+	}
+}
+
+func TestMailSendDraftSaysAnAttachedMailWouldBeLost(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
+	r.app.err = mailapp.ErrMailNotCarried
+	res := r.call(t, "mail_send_draft", map[string]any{"id": 5})
+	if !res.IsError || !strings.Contains(res.text(), "nothing was sent; send the draft from the Mail app") {
+		t.Errorf("%s", res.text())
 	}
 }

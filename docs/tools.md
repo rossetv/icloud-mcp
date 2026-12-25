@@ -11,7 +11,7 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 
 | | Looks | Adds or moves | Asks you first |
 |---|---|---|---|
-| `mail_` | `list_mailboxes` `search` `read` `thread` `open_attachment` `new_since` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `copy_attachment_to_app` | `send_new` `send_reply` `send_forward` `send_draft` `send_handed_files` `move_to_trash` |
+| `mail_` | `list_mailboxes` `search` `read` `inspect` `thread` `open_attachment` `new_since` `sync` | `draft_new` `draft_reply` `draft_forward` `mark_read` `flag` `move` `archive` `copy_attachment_to_app` | `send_new` `send_reply` `send_forward` `send_draft` `send_handed_files` `move_to_trash` |
 | `calendar_` | `list_calendars` `find_events` `read_event` | `create_event` | `update_event` `add_attachments` `remove_attachment` `add_attendees` `delete_event` |
 | `reminder_` | `list_lists` `find` | `create` | `update` `complete` `delete` |
 | `contact_` | `search` `read` | `create` | `update` `delete` |
@@ -103,6 +103,27 @@ the file goes first, then the text; whether the text arrives is not checked.
 `mail_send_draft` rebuilds the draft as plain text; to keep its formatting, send it from Mail. In a large mailbox a
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
+
+A search knows only the mail that Mail on this Mac has fetched, so one already in iCloud, above all in Junk, may be
+missing. `mail_sync` asks Mail to fetch for every account. It only asks: its answer does not say that mail has arrived,
+an account Mail cannot reach just then is skipped, and whether it brings Junk in is not confirmed.
+
+To trace phishing or spam, `mail_inspect` shows one mail's header lines as written, each link in its HTML part with its
+text and address, hidden ones too, and the addresses of its remote images. It opens none of them; they are for
+reporting. It lists up to 500 headers, 500 links and 200 images, and says when it left some out, shortened one, or the
+mail is not all there. It also marks links and images as possibly incomplete when the mail's headers disagree about its
+body, or its HTML does not fully decode. It does not look into a mail attached to this one; it says how many there
+were. `mail_read` counts the links that its text does not show, not those inside an attached mail.
+
+`mail_send_new` and `mail_draft_new` can attach a mail whole, as an `.eml` file (`attach_message`), within the 10 files
+and 30 MiB of the attachments. It carries every header, your address that received it among them. A mail that Mail
+keeps only in part is refused, which is common for mail with attachments, and then nothing is saved or sent.
+`mail_send_draft` refuses to send if it finds that Mail does not hand an attached mail on. A draft made a moment ago it
+may not be able to read yet: it then sends it unchecked and says so. How Mail packs an `.eml` is not confirmed.
+
+If Mail leaves its own copy of a sent mail in Drafts, the send tools move it to Trash and say so. Looking for it takes
+some seconds; one that turns up later stays. Where it is not certain which draft is the copy, none is moved and the
+answer says so.
 
 **Calendars** treat a repeating event from one occurrence on: `this` is that one, `all` is that one and every later
 one. `calendar_add_attendees` invites up to 20 people at a time, never to an event someone else organises. In a

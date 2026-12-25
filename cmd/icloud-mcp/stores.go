@@ -80,6 +80,10 @@ func (m lazyMail) Message(ctx context.Context, id int64) (mail.Message, error) {
 	return use(m.lazy, func(s *mail.Store) (mail.Message, error) { return s.Message(ctx, id) })
 }
 
+func (m lazyMail) Inspect(ctx context.Context, id int64) (mail.Inspection, error) {
+	return use(m.lazy, func(s *mail.Store) (mail.Inspection, error) { return s.Inspect(ctx, id) })
+}
+
 func (m lazyMail) Lookup(ctx context.Context, id int64) (mail.Summary, error) {
 	return use(m.lazy, func(s *mail.Store) (mail.Summary, error) { return s.Lookup(ctx, id) })
 }
@@ -98,6 +102,10 @@ func (m lazyMail) Thread(ctx context.Context, id int64) ([]mail.Summary, error) 
 
 func (m lazyMail) Raw(ctx context.Context, id int64) ([]byte, error) {
 	return use(m.lazy, func(s *mail.Store) ([]byte, error) { return s.Raw(ctx, id) })
+}
+
+func (m lazyMail) Original(ctx context.Context, id int64) ([]byte, error) {
+	return use(m.lazy, func(s *mail.Store) ([]byte, error) { return s.Original(ctx, id) })
 }
 
 func (m lazyMail) Attachment(ctx context.Context, id int64, index int) (attach.Result, error) {

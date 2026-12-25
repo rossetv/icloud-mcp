@@ -101,7 +101,7 @@ func HandedTools(store *waiting.Store, link, upload string, mail MailApp, chats 
 		const asks = " This app asks the person in the chat itself and sends only on their yes, so call it straight away and do not ask them separately. " +
 			"It needs a Claude app that can show the question, and it never works in a run with nobody there. " +
 			"If they say no, the waiting file is deleted: do not try again unless they tell you to. A sent message cannot be recalled."
-		Asking(ts, Tool{Name: handedMailTool, Description: "SEND a new email with files " + waits + " and no other attachment." + asks},
+		Asking(ts, Tool{Name: handedMailTool, Description: "SEND a new email with files " + waits + " and no other attachment." + asks + copyClears},
 			h.askMail, func(in handedMailIn) { h.drop(in.FileIDs...) })
 		Asking(ts, Tool{Name: handedMessagesTool, Description: "SEND one of the files " + waits + " through the Messages app, to a number or address or into a conversation, the file first and then the text, if any." + asks},
 			h.askMessage, func(in handedMessageIn) { h.drop(in.FileID) })
@@ -470,12 +470,16 @@ type handedMailOut struct {
 	Bcc  []string `json:"bcc,omitempty"`
 	// Files are the names the files were sent under.
 	Files []string `json:"files"`
+	Note  string   `json:"note,omitempty"`
+	draftCopyOut
 
 	ids []string
 }
 
 func (o handedMailOut) Audit() audit.Entry {
-	return audit.Entry{ItemIDs: o.ids, Recipients: len(o.To) + len(o.Cc) + len(o.Bcc)}
+	e := audit.Entry{ItemIDs: slices.Clone(o.ids), Recipients: len(o.To) + len(o.Cc) + len(o.Bcc)}
+	o.audit(&e)
+	return e
 }
 
 // addresses reduces each entry to its bare address. It takes only what reads as
@@ -634,11 +638,13 @@ func (h *handedTools) sendMail(ctx context.Context, files []handedFile, d mailap
 		d.Attachments = append(d.Attachments, f.Path)
 		out.Files, out.ids = append(out.Files, f.Name), append(out.ids, f.ID)
 	}
-	if _, err := h.mail.app.Compose(ctx, d); err != nil {
+	a, err := h.mail.app.Compose(ctx, d)
+	if err != nil {
 		return handedMailOut{}, sendError(err,
 			"not sent: Mail did not take it. The files no longer wait: to send them, bring them here again with new links if the person asks",
 			"it may have been sent: look in Sent first, and do not send it again. The files no longer wait")
 	}
+	out.draftCopyOut, out.Note = leftCopy(a.Copy)
 	return out, nil
 }
 

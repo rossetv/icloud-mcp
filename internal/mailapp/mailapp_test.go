@@ -80,8 +80,8 @@ func row(id int64) []any { return []any{id, "Subject", "Drafts", "Example"} }
 
 func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	// A handler missing from the script would only fail against a real Mail app.
-	for _, h := range []string{"listAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
-		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage"} {
+	for _, h := range []string{"listAccounts", "syncAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
+		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage", "draftsLike", "trashCopy"} {
 		if !strings.Contains(source, "on "+h+"(") {
 			t.Errorf("handler %s is not in the script", h)
 		}
@@ -183,11 +183,11 @@ func TestForwardSendNeedsRecipient(t *testing.T) {
 
 func TestSendDraftReportsAKeptDraft(t *testing.T) {
 	f := &fake{ret: []any{int64(0), "S", "", "", false}}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); !errors.Is(err, ErrDraftKept) {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil, 0); !errors.Is(err, ErrDraftKept) {
 		t.Errorf("err=%v", err)
 	}
 	f.ret = []any{int64(0), "S", "", "", true}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); err != nil {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil, 0); err != nil {
 		t.Error(err)
 	}
 }
@@ -278,7 +278,7 @@ func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {
 func TestScriptErrorNumbersBecomePlainErrors(t *testing.T) {
 	// osa.Error's number is set by the runtime; build one the way a failed call would.
 	for num, want := range map[int]error{errNoMessage: ErrNotFound, errNoArchive: ErrNoArchive, errNoMailbox: ErrNoMailbox, errSendFail: ErrSendFailed, errNoTrash: ErrNoTrash, errInTrash: ErrInTrash, errInTarget: ErrInMailbox, errIsTrash: ErrIsTrash,
-		errNotDraft: ErrNotDraft, errNoContent: ErrNotDownloaded} {
+		errNotDraft: ErrNotDraft, errNoContent: ErrNotDownloaded, errMailLost: ErrMailNotCarried} {
 		f := &fake{err: &osa.Error{Kind: osa.KindScript, App: "Mail", Number: num}}
 		if _, err := New(f).Archive(context.Background(), Ref{ID: 1}); !errors.Is(err, want) {
 			t.Errorf("%d: %v", num, err)
@@ -292,6 +292,65 @@ func TestPermissionErrorPassesThrough(t *testing.T) {
 	var oe *osa.Error
 	if !errors.As(err, &oe) || oe.MissingPermission() != "Automation for Mail" {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestSyncReturnsHowManyAccountsWereAsked(t *testing.T) {
+	f := &fake{ret: int64(3)}
+	n, err := New(f).Sync(context.Background())
+	if err != nil || n != 3 || f.made()[0].handler != "syncAccounts" {
+		t.Errorf("got %d, %v, calls %v", n, err, f.made())
+	}
+}
+
+func TestSyncReportsAMissingPermission(t *testing.T) {
+	_, err := New(&fake{err: &osa.Error{Kind: osa.KindPermission, App: "Mail"}}).Sync(context.Background())
+	var oe *osa.Error
+	if !errors.As(err, &oe) || oe.MissingPermission() != "Automation for Mail" {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestSyncAsksEveryEnabledAccountAndOnlyAPermissionErrorStopsIt(t *testing.T) {
+	// The first request stands outside any try, so that a refused permission is reported;
+	// one account that fails does not stop the others.
+	inOrder(t, "syncAccounts", "check for new mail", "repeat with a in accounts", "try", "if enabled of a then", "synchronize with", "end try", "end repeat") //nolint:misspell // Mail's own command name
+	before, _, _ := strings.Cut(handlerOf(t, "syncAccounts"), "check for new mail")
+	if strings.Contains(before, "try") {
+		t.Error("the first request is inside a try")
+	}
+}
+
+func TestADraftIsRefusedWhenItsAttachedMailIsNotAmongTheSavedFiles(t *testing.T) {
+	for _, c := range []struct {
+		files   []string
+		mails   int
+		refused bool
+	}{
+		{[]string{}, 0, false},
+		{[]string{"/d/a.pdf"}, 0, false},
+		{[]string{"/d/original.eml", "/d/2-Original.EML"}, 2, false},
+		{[]string{"/d/original.eml", "/d/a.pdf"}, 2, true},
+		{[]string{"/d/original.eml.txt"}, 1, true},
+		{[]string{}, 1, true},
+	} {
+		_, err := compiled.Call(context.Background(), "requireMails", c.files, c.mails)
+		var oe *osa.Error
+		if got := errors.As(err, &oe) && oe.Number == errMailLost; got != c.refused || !c.refused && err != nil {
+			t.Errorf("%v with %d mails: %v", c.files, c.mails, err)
+		}
+	}
+}
+
+func TestTheAttachedMailsAreCountedBeforeAnythingIsMade(t *testing.T) {
+	inOrder(t, "sendDraft", "my saveAttachments(dm, pDir)", "my requireMails(paths, pMails)", "my buildMessage(")
+
+	f := &fake{ret: []any{int64(0), "S", "", "", true}}
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil, 2); err != nil {
+		t.Fatal(err)
+	}
+	if args := f.made()[0].args; len(args) != 6 || args[4] != 2 {
+		t.Errorf("the script was given %v", args)
 	}
 }
 
@@ -342,7 +401,7 @@ func TestStageIsPrivateAndNameIsClean(t *testing.T) {
 func TestSendCutShortReportsAnUnknownOutcome(t *testing.T) {
 	timeout := &osa.Error{Kind: osa.KindTimeout, App: "Mail"}
 	sends := map[string]func(m *Mailer, ctx context.Context) error{
-		"send draft": func(m *Mailer, ctx context.Context) error { _, err := m.SendDraft(ctx, Ref{ID: 3}, nil); return err },
+		"send draft": func(m *Mailer, ctx context.Context) error { _, err := m.SendDraft(ctx, Ref{ID: 3}, nil, 0); return err },
 		"compose": func(m *Mailer, ctx context.Context) error {
 			_, err := m.Compose(ctx, Draft{To: []string{"a@example.com"}, Send: true})
 			return err
@@ -559,7 +618,7 @@ func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	}
 
 	f := &fake{ret: []any{int64(0), "S", "", "", true}}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, []string{"me@example.com"}); err != nil {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, []string{"me@example.com"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	args := f.made()[0].args
@@ -568,7 +627,7 @@ func TestADraftIsSentOnlyWithASenderThatIsMailsOwn(t *testing.T) {
 	}
 
 	f = &fake{err: &osa.Error{Kind: osa.KindScript, Number: errNotOwn}}
-	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil); !errors.Is(err, ErrNotOwnSender) {
+	if _, err := New(f).SendDraft(context.Background(), Ref{ID: 3}, nil, 0); !errors.Is(err, ErrNotOwnSender) {
 		t.Errorf("err=%v", err)
 	}
 }

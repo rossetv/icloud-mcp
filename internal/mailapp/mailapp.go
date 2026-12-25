@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/mail"
 	"os"
+	"sync/atomic"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 )
@@ -26,10 +28,17 @@ type Runner interface {
 }
 
 // Mailer drives the Mail app.
-type Mailer struct{ run Runner }
+type Mailer struct {
+	run Runner
+	// pause is the wait before each look for the copy Mail may leave in Drafts.
+	pause time.Duration
+	// started and ended count the calls that make a message, saved or sent, so that a send
+	// can tell whether another one overlapped it.
+	started, ended atomic.Int64
+}
 
 // New returns a Mailer over a compiled script.
-func New(run Runner) *Mailer { return &Mailer{run: run} }
+func New(run Runner) *Mailer { return &Mailer{run: run, pause: time.Second} }
 
 // Account is a Mail account and the addresses it sends from. ID is the id the
 // mail store knows the account by; Mail's scripts name it by Name.
@@ -54,6 +63,8 @@ type Acted struct {
 	Subject string
 	Mailbox string
 	Account string
+	// Copy is set by a send; it is zero for a saved draft.
+	Copy LeftCopy
 }
 
 // Draft is a new message.
@@ -99,6 +110,7 @@ const (
 	errIsTrash   = 9010
 	errIsDrafts  = 9011
 	errNotOwn    = 9012
+	errMailLost  = 9013
 )
 
 var (
@@ -116,6 +128,8 @@ var (
 	ErrIsDrafts    = errors.New("that mailbox is Drafts")
 	// ErrNotOwnSender means a draft's sender is not one of Mail's own addresses, so nothing was sent.
 	ErrNotOwnSender = errors.New("the draft's sender is not one of Mail's addresses")
+	// ErrMailNotCarried means Mail does not list a mail attached to the draft, so nothing was sent.
+	ErrMailNotCarried = errors.New("the draft's attached mail is not listed by Mail")
 	// ErrNotDownloaded means an attachment is not on this Mac, so nothing was made or sent.
 	ErrNotDownloaded = errors.New("an attachment is not downloaded")
 	// ErrNotSent means the send never began, so nothing was sent.
@@ -156,6 +170,8 @@ func (m *Mailer) call(ctx context.Context, handler string, args ...any) (any, er
 			return nil, ErrIsDrafts
 		case errNotOwn:
 			return nil, ErrNotOwnSender
+		case errMailLost:
+			return nil, ErrMailNotCarried
 		}
 	}
 	return v, err
@@ -185,6 +201,21 @@ func (m *Mailer) callMaybeSend(ctx context.Context, send bool, handler string, a
 		return m.send(ctx, handler, args...)
 	}
 	return m.call(ctx, handler, args...)
+}
+
+// makeMessage makes a call that saves or sends a new message, and after a send clears away
+// the copy Mail may have left in Drafts. ownDraft is the draft being sent, or 0. A sent
+// message is never turned into an error here, and after a failed call Drafts is not looked at.
+func (m *Mailer) makeMessage(ctx context.Context, send bool, ownDraft int64, handler string, args ...any) (any, Acted, error) {
+	ended := m.ended.Load()
+	m.started.Add(1)
+	v, err := m.callMaybeSend(ctx, send, handler, args...)
+	m.ended.Add(1)
+	a, err := acted(v, err)
+	if send && err == nil {
+		a.Copy = m.clearCopy(ctx, v, ownDraft, func() bool { return m.started.Load() != ended+1 })
+	}
+	return v, a, err
 }
 
 // AfterCall runs cleanup once Mail is done with the last call made under ctx.
@@ -221,14 +252,28 @@ func (m *Mailer) Accounts(ctx context.Context) ([]Account, error) {
 	return out, nil
 }
 
+// Sync asks Mail to fetch new mail for every account and returns how many it asked for.
+// Mail only queues the work: nothing says that anything has arrived.
+func (m *Mailer) Sync(ctx context.Context) (int, error) {
+	v, err := m.call(ctx, "syncAccounts")
+	if err != nil {
+		return 0, err
+	}
+	n, ok := v.(int64)
+	if !ok {
+		return 0, errors.New("unreadable result from Mail")
+	}
+	return int(n), nil
+}
+
 // Compose saves a new message to Drafts, or sends it.
 func (m *Mailer) Compose(ctx context.Context, d Draft) (Acted, error) {
 	from, to, cc, bcc, err := d.addresses()
 	if err != nil {
 		return Acted{}, err
 	}
-	v, err := m.callMaybeSend(ctx, d.Send, "composeMessage", from, to, cc, bcc, d.Subject, d.Body, paths(d.Attachments), d.Send)
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, d.Send, 0, "composeMessage", from, to, cc, bcc, d.Subject, d.Body, paths(d.Attachments), d.Send)
+	return a, err
 }
 
 // Reply answers a message, or saves the answer to Drafts.
@@ -237,8 +282,8 @@ func (m *Mailer) Reply(ctx context.Context, ref Ref, o ReplyOpts) (Acted, error)
 	if err != nil {
 		return Acted{}, err
 	}
-	v, err := m.callMaybeSend(ctx, o.Send, "replyTo", ref.ID, ref.Account, ref.Mailbox, o.All, o.Body, from, paths(o.Attachments), o.Send)
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, o.Send, 0, "replyTo", ref.ID, ref.Account, ref.Mailbox, o.All, o.Body, from, paths(o.Attachments), o.Send)
+	return a, err
 }
 
 // Forward forwards a message, or saves the forward to Drafts. With
@@ -261,8 +306,8 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, err := m.callMaybeSend(ctx, o.Send, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
-	return acted(v, err)
+	_, a, err := m.makeMessage(ctx, o.Send, 0, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
+	return a, err
 }
 
 // SendDraft sends a draft as a new message, then moves the draft to Trash. A message
@@ -270,14 +315,15 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 // Mailbox is empty. ErrDraftKept means it was sent, ErrSendUnknown that it may
 // have been; any other error means nothing was sent. Only a draft whose sender is one
 // of own is sent; any other is refused with ErrNotOwnSender.
-func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string) (Acted, error) {
+// mails is how many mails are attached to the draft, by its own file; 0 also when that is not
+// known. When Mail lists fewer, nothing is sent, with ErrMailNotCarried.
+func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string, mails int) (Acted, error) {
 	dir, err := os.MkdirTemp("", tempPrefix)
 	if err != nil {
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	v, err := m.send(ctx, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, paths(own))
-	a, err := acted(v, err)
+	v, a, err := m.makeMessage(ctx, true, ref.ID, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, mails, paths(own))
 	if err != nil {
 		return a, err
 	}
