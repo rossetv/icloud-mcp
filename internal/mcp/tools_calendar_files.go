@@ -106,7 +106,7 @@ func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 			e, err := s.AddFiles(ctx, in.ID, occ, span, paths, eventkit.Guests{Known: in.Guests, Unsure: in.UnknownGuests})
 			attached = err == nil
 			out := changedEvent(e, "", span)
-			out.guests = in.Guests
+			out.guests, out.handed = in.Guests, handedIDs(in.Files)
 			return out, err
 		})
 

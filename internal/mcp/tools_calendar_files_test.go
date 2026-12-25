@@ -129,7 +129,10 @@ func TestAHandedOverFileIsAttachedBesideOneFromDriveAndThenGone(t *testing.T) {
 	f := &fakeFiles{data: []byte("x"), name: "map.pdf", handed: store}
 	id := hand(t, store, "ticket|1.pdf", pdf, longAgo)
 	s := &fakeCalendar{returnedEv: eventkit.Event{ID: "ev1"}}
-	res, _ := callWith(t, f.tools(s), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": id}, {"path": "map.pdf"}}})
+	res, entries := callWith(t, f.tools(s), "calendar_add_attachments", m{"id": "ev1", "files": []m{{"file_id": id}, {"path": "map.pdf"}}})
+	if !slices.Equal(entries[0].ItemIDs, []string{"ev1", id}) {
+		t.Errorf("audit %+v", entries)
+	}
 	if res.IsError || !slices.Equal(s.gotFiles, []string{"/staged/ticket_1.pdf", "/staged/map.pdf"}) || !slices.Equal(f.copied, []string{pdf, "x"}) {
 		t.Errorf("result %q, attached %q holding %q", res.text(), s.gotFiles, f.copied)
 	}
