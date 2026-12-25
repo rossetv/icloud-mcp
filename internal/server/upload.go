@@ -7,6 +7,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -36,7 +37,9 @@ const (
 	uploadSize     = "the request must carry the file whole, with a Content-Length equal to the size its link was made for. Nothing was kept, and the command still works until its upload_by time: run it with exactly the file you described, or call create_upload_link again with this file's own sha256 and size"
 	uploadOther    = "the bytes that arrived are not those of the file its link was made for: the SHA-256 differs. They were deleted. Work out sha256 and size again, call create_upload_link again and upload the file once more; if that fails too, stop and report it"
 	uploadBroken   = "the file did not arrive whole, and nothing was kept. Call create_upload_link again and try once more; if that fails too, stop and report it"
-	uploadBusy     = "too many files are being uploaded. Nothing was kept, and the command still works until its upload_by time: wait the seconds in Retry-After and run it once more; if that fails too, stop and report it"
+	// Claude's command prints no headers, so the words say how long to wait.
+	uploadBusy     = "too many files are being uploaded at once. Nothing was kept, and the command still works until its upload_by time: wait for your other uploads to finish, or 5 seconds if you have none, then run it once more; if that fails too, stop and report it"
+	uploadTooOften = "too many uploads this minute. Nothing was kept, and the command still works until its upload_by time: wait %d seconds, then run it once more; if that fails too, stop and report it"
 	uploadNoRoom   = "nothing was kept: the files already waiting leave no room. Send or use one of them, then call create_upload_link again; if you cannot, stop and report it"
 	uploadFailed   = "the file could not be kept. Stop and report it"
 )
@@ -96,8 +99,9 @@ func (f *front) serveUpload(rec *recorder, req *http.Request) {
 		return
 	}
 	if wait, ok := f.uploadRate.take(f.opts.now()); !ok {
-		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		rec.refuseDrop(http.StatusTooManyRequests, "rate_limit", uploadBusy)
+		seconds := int(wait.Seconds()) + 1
+		rec.Header().Set("Retry-After", strconv.Itoa(seconds))
+		rec.refuseDrop(http.StatusTooManyRequests, "rate_limit", fmt.Sprintf(uploadTooOften, seconds))
 		return
 	}
 

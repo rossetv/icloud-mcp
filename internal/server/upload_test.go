@@ -2,10 +2,14 @@ package server
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,15 +22,19 @@ const (
 	picture      = "\x89PNG\r\n\x1a\n made up"
 )
 
-type uploadEnv struct{ *dropEnv }
+type uploadEnv struct {
+	*dropEnv
+	dir string // where the store keeps its folder
+}
 
 func newUploadEnv(t *testing.T) uploadEnv {
 	t.Helper()
-	store, err := waiting.New(t.TempDir())
+	dir := t.TempDir()
+	store, err := waiting.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return uploadEnv{&dropEnv{store: store, env: newEnv(t, func(o *Options) {
+	return uploadEnv{dir: dir, dropEnv: &dropEnv{store: store, env: newEnv(t, func(o *Options) {
 		o.GatewaySecret = []byte(secret + secret)
 		o.DropSecret, o.UploadSecret, o.Drop = []byte(dropSecret), []byte(uploadSecret), store
 	})}}
@@ -201,8 +209,10 @@ func TestUploadsAreBoundedAtOnceAndByTheMinuteAndHoldUpNoOtherDoor(t *testing.T)
 		t.Helper()
 		r := upload(code, picture)
 		r.Body = io.NopCloser(untouched{t})
-		if w := u.do(r); w.Code != want || w.Header().Get("Retry-After") == "" {
-			t.Errorf("status %d, want %d", w.Code, want)
+		w := u.do(r)
+		wait := w.Header().Get("Retry-After")
+		if w.Code != want || wait == "" || !strings.Contains(errorOf(t, w), " "+wait+" seconds") {
+			t.Errorf("status %d, want %d, Retry-After %q: %s", w.Code, want, wait, w.Body)
 		}
 		handed, _ := u.link(t)
 		if w := u.do(drop(handed, "x", nil)); w.Code != http.StatusCreated {
@@ -254,6 +264,70 @@ func TestUploadKeepsNothingButTheFileItWasMadeFor(t *testing.T) {
 				t.Errorf("the code worked again: %d", w.Code)
 			}
 		})
+	}
+}
+
+func TestUploadAnswersWithTheNameTheFileIsKeptUnder(t *testing.T) {
+	u := newUploadEnv(t)
+	code, id, _, err := u.store.CreateUpload(waiting.Upload{Name: "../my\nplan.png", Size: int64(len(picture)), SHA256: sha256.Sum256([]byte(picture))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := u.do(upload(code, picture))
+	var out struct{ Name string }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := u.store.Lookup(id); out.Name != "_my_plan.png" || out.Name != f.Name {
+		t.Errorf("answered %q, kept as %q", out.Name, f.Name)
+	}
+}
+
+// meeting holds each request once its code has been found good, until all have come that far.
+type meeting struct {
+	*httptest.ResponseRecorder
+	all *sync.WaitGroup
+}
+
+func (m meeting) SetReadDeadline(time.Time) error {
+	m.all.Done()
+	m.all.Wait()
+	return nil
+}
+
+func TestOfTwoUploadsWithOneCodeAtTheSameMomentOneIsTaken(t *testing.T) {
+	u := newUploadEnv(t)
+	code, id := u.uploadLink(t)
+	var all, done sync.WaitGroup
+	all.Add(2)
+	var answers [2]*httptest.ResponseRecorder
+	var unread atomic.Int32
+	for i := range answers {
+		answers[i] = httptest.NewRecorder()
+		done.Go(func() {
+			body := strings.NewReader(picture)
+			r := upload(code, picture)
+			r.Body = io.NopCloser(body)
+			u.h.ServeHTTP(meeting{answers[i], &all}, r)
+			if body.Len() == len(picture) {
+				unread.Add(1)
+			}
+		})
+	}
+	done.Wait()
+	won, lost := answers[0], answers[1]
+	if won.Code != http.StatusCreated {
+		won, lost = lost, won
+	}
+	if won.Code != http.StatusCreated || lost.Code != http.StatusNotFound || errorOf(t, lost) != uploadNoLink || unread.Load() != 1 {
+		t.Errorf("answers %d and %d, %d bodies unread: %s", won.Code, lost.Code, unread.Load(), lost.Body)
+	}
+	if _, status := u.store.Lookup(id); status != waiting.Here {
+		t.Errorf("status of the file: %v", status)
+	}
+	kept, err := filepath.Glob(filepath.Join(u.dir, "*", "*", "*"))
+	if err != nil || len(kept) != 1 || filepath.Base(kept[0]) != "plan.png" {
+		t.Errorf("on disk %q, %v", kept, err)
 	}
 }
 
