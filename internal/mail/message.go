@@ -323,6 +323,67 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 	return readEMLX(path)
 }
 
+// ErrPartial means the server does not hold the whole original: Mail stores the
+// message in its partial form, or the file is cut short or over the size limit.
+var ErrPartial = errors.New("message is only partly downloaded")
+
+// Inspection is where one message came from and where it leads.
+type Inspection struct {
+	Mailbox  string
+	Stored   bool // the server holds a file of the message
+	Complete bool // that file is the whole original
+	mime.Inspection
+}
+
+// Inspect reads the headers, links and remote images of a message. One Mail has
+// not downloaded gives only its mailbox.
+func (s *Store) Inspect(ctx context.Context, id int64) (Inspection, error) {
+	sum, data, whole, err := s.stored(ctx, id)
+	if errors.Is(err, ErrNotDownloaded) {
+		return Inspection{Mailbox: sum.Mailbox}, nil
+	}
+	if err != nil {
+		return Inspection{}, err
+	}
+	return Inspection{Mailbox: sum.Mailbox, Stored: true, Complete: whole, Inspection: mime.Inspect(data)}, nil
+}
+
+// Original returns a message's bytes as Mail stores them, or ErrPartial rather
+// than a copy that is not the whole message.
+func (s *Store) Original(ctx context.Context, id int64) ([]byte, error) {
+	_, data, whole, err := s.stored(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !whole {
+		return nil, ErrPartial
+	}
+	return data, nil
+}
+
+// stored reads the message file of id and says whether it is the whole original.
+func (s *Store) stored(ctx context.Context, id int64) (sum Summary, data []byte, whole bool, err error) {
+	if sum, err = s.summary(ctx, id); err != nil {
+		return sum, nil, false, err
+	}
+	path, partial, err := s.emlxPath(ctx, nil, id, sum.mailboxURL)
+	if err != nil {
+		if ctx.Err() != nil {
+			return sum, nil, false, ctx.Err()
+		}
+		return sum, nil, false, ErrNotDownloaded
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return sum, nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	data, whole, err = mime.WholeEMLX(f, mime.Limits{})
+	// Mail builds a partial file from pieces, so it is not the original even
+	// when nothing seems to be left out of it.
+	return sum, data, whole && !partial, err
+}
+
 // part reads attachment index of a message, as listed by Message. The bytes are
 // nil when Mail has not downloaded them.
 func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.Part, error) {
