@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"encoding/base64"
 	"fmt"
 	"mime/quotedprintable"
 	"slices"
@@ -157,7 +158,7 @@ func TestInspectCutsLinksByWholeEntriesAndMarksALongOne(t *testing.T) {
 		t.Errorf("base of %d bytes", len(got.Base))
 	}
 	got = Inspect(htmlMail(`<a href="https://example.com/">` + strings.Repeat("é", maxLinkText+1) + `</a>`))
-	if l := got.Links[0]; l.Cut || !got.LinksCut || l.Text != strings.Repeat("é", maxLinkText)+"…" {
+	if l := got.Links[0]; l.Cut || got.LinksCut || l.Text != strings.Repeat("é", maxLinkText)+"…" {
 		t.Errorf("long text: %q, cut %v %v", l.Text, l.Cut, got.LinksCut)
 	}
 	got = Inspect(htmlMail(strings.Repeat(`<a href="https://example.com/">x</a>`, maxLinks+1)))
@@ -220,15 +221,60 @@ func TestInspectReadsPastAMalformedHeaderLine(t *testing.T) {
 	}
 }
 
+func TestInspectListsLinksOfHTMLThatStartsWithoutAnEmptyLine(t *testing.T) {
+	const (
+		one  = `<a href="https://example.com/one">one</a>`
+		two  = `<a href="https://example.com/two">two</a>`
+		head = "Content-Type: text/html\r\nContent-Transfer-Encoding: 7bit\r\n"
+	)
+	for name, raw := range map[string]string{
+		"a tag":                     head + "<center>" + one + "\r\n\r\n" + two,
+		"behind a junk line":        "not a header\r\n" + head + "<!DOCTYPE html>" + one + "\r\n\r\n" + two,
+		"in a part":                 "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + head + one + "\r\nPrice: 5\r\n\r\n" + two + "\r\n--b--\r\n",
+		"no empty line at all":      head + "<center>\r\n" + one + "\r\nNote: hurry\r\n" + two,
+		"indented":                  head + "  " + one + "\r\n" + two,
+		"text then a tag":           head + "Dear friend\r\n" + one + "\r\nPrice: 5\r\n\r\n" + two,
+		"an empty line of its kind": "Content-Type: text/html\n\r\n" + one + "\nPrice: 5\n\n" + two,
+		"junk before an encoded body": "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\nnot a header\r\nnor this\r\n\r\n" +
+			base64.StdEncoding.EncodeToString([]byte(one+two)),
+	} {
+		got := Inspect([]byte(raw))
+		want := []Link{{Text: "one", URL: "https://example.com/one"}, {Text: "two", URL: "https://example.com/two"}}
+		if !slices.Equal(got.Links, want) || got.LinksCut {
+			t.Errorf("%s: links = %+v, cut %v", name, got.Links, got.LinksCut)
+		}
+	}
+}
+
+func TestInspectSaysWhenAHeaderLineItSkippedHoldsALink(t *testing.T) {
+	for name, raw := range map[string]string{
+		"read past": "<a href=\"https://example.com/lost\">x</a>\r\nContent-Type: text/html\r\n\r\n<p>x</p>",
+		"before an encoded body": "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n<x>\r\n\r\n" +
+			base64.StdEncoding.EncodeToString([]byte(`<a href="https://example.com/lost">x</a>`)),
+	} {
+		if got := Inspect([]byte(raw)); !got.LinksCut {
+			t.Errorf("%s: links = %+v without a mark", name, got.Links)
+		}
+	}
+}
+
+func TestInspectReadsAnUnknownEncodingAsItStands(t *testing.T) {
+	for _, cte := range []string{"8bit+", "X-Vendor", "quoted-printable;"} {
+		got := Inspect([]byte("Content-Type: text/html\r\nContent-Transfer-Encoding: " + cte + "\r\n\r\n<a href=\"https://example.com/\">x\x00</a>"))
+		if len(got.Links) != 1 || got.LinksCut || got.ImagesCut {
+			t.Errorf("%s: links = %+v, cut %v %v", cte, got.Links, got.LinksCut, got.ImagesCut)
+		}
+	}
+}
+
 func TestInspectSaysWhenItCannotReadTheStructure(t *testing.T) {
 	const html = "Content-Type: text/html\r\n\r\n<a href=\"https://example.com/\">x</a>"
 	for name, raw := range map[string]string{
-		"a boundary that is nowhere":    "Content-Type: multipart/mixed; boundary=other\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
-		"no boundary":                   "Content-Type: multipart/mixed\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
-		"a boundary lost to junk":       "Content-Type: multipart/mixed; boundary=b; junk\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
-		"an unknown encoding":           "Content-Type: text/html\r\nContent-Transfer-Encoding: x-packed\r\n\r\nPGEgaHJlZj0ieCI+",
-		"an unreadable charset":         "Content-Type: text/html\r\n\r\n<\x00a\x00 \x00h\x00r\x00e\x00f\x00=\x00x\x00>\x00",
-		"an empty line of another kind": "Content-Type: text/html\n\r\nX: y\n\n<p>x</p>",
+		"a boundary that is nowhere": "Content-Type: multipart/mixed; boundary=other\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"no boundary":                "Content-Type: multipart/mixed\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"a boundary lost to junk":    "Content-Type: multipart/mixed; boundary=b; junk\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"an unknown encoding":        "Content-Type: text/html\r\nContent-Transfer-Encoding: x-packed\r\n\r\nPGEgaHJlZj0ieCI+",
+		"an unreadable charset":      "Content-Type: text/html\r\n\r\n<\x00a\x00 \x00h\x00r\x00e\x00f\x00=\x00x\x00>\x00",
 		"a part's headers over the limit": "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nA: " +
 			strings.Repeat("x", DefaultLimits().MaxHeaderBytes) + "\r\n" + html + "\r\n--b--\r\n",
 	} {

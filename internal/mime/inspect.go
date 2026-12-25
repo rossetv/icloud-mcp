@@ -120,13 +120,82 @@ func nextLine(hdr []byte) (name, value string, rest []byte) {
 	return "", line, hdr[end:]
 }
 
+var (
+	// headerName is stricter than the standard, so that a line of HTML or text
+	// with a colon in it is not taken for a header.
+	headerName = regexp.MustCompile(`^([A-Za-z0-9._-]+)[ \t]*:`)
+	// markup is a line that may hold a link or an image.
+	markup = regexp.MustCompile(`(?i)^\s*<|<(?:a|area|img|form|button|input|base|source|video|image|style)(?:[\s/>]|$)|url\(|\b(?:href|src|action|background)\s*=`)
+)
+
+// bodyStart looks in a header block for a body that began without an empty
+// line, and returns where, or -1 when the block is read as it was cut. ended
+// says that an empty line follows the block. skipped says that a line read past
+// as junk may hold a link.
+func bodyStart(hdr []byte, ended bool) (start int, skipped bool) {
+	start = -1
+	var name string // of the header a folded line would continue
+	// Of the junk since start: whether a line is markup, whether it may hold a
+	// link, and whether only headers follow its first line.
+	var ends, linked, base64 bool
+	onlyHeaders := true
+	for off := 0; off < len(hdr); {
+		end := len(hdr)
+		if i := bytes.IndexByte(hdr[off:], '\n'); i >= 0 {
+			end = off + i + 1
+		}
+		line := strings.TrimRight(string(hdr[off:end]), "\r\n")
+		m := headerName.FindStringSubmatch(line)
+		// The headers the reading leans on never fold onto a tag.
+		folded := line != "" && (line[0] == ' ' || line[0] == '\t') && name != "" &&
+			!(strings.HasPrefix(name, "content-") && name != "content-id" && strings.HasPrefix(strings.TrimSpace(line), "<"))
+		switch {
+		case m != nil:
+			name = strings.ToLower(m[1])
+			// Junk with real MIME headers after it is read past.
+			if name == "content-type" || name == "content-transfer-encoding" || name == "content-disposition" {
+				skipped = skipped || linked
+				start, ends, linked, onlyHeaders = -1, false, false, true
+			}
+		case !folded:
+			// An empty line of another kind ends the headers as surely as markup.
+			isMarkup := markup.MatchString(line)
+			ends = ends || isMarkup || line == ""
+			linked = linked || isMarkup
+			if start < 0 {
+				start = off
+			} else {
+				onlyHeaders = false
+			}
+			name = ""
+		}
+		if name == "content-transfer-encoding" {
+			base64 = base64 || strings.Contains(strings.ToLower(line), "base64")
+		}
+		off = end
+	}
+	// Junk that is no markup is read past too where headers alone follow it, or
+	// before an encoded body, which starting at the junk would spoil.
+	if start >= 0 && ended && !ends && (base64 || onlyHeaders) {
+		return -1, skipped
+	}
+	// Decoding from a guessed start may spoil an encoded body.
+	return start, skipped || start >= 0 && base64
+}
+
 // split is splitEntity, or for an inspection a reading that no malformed header
-// line stops: mail programs read past one and show the HTML.
+// line stops and that finds a body with no empty line before it: mail programs
+// show the HTML of both.
 func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 	if w.shown == nil {
 		return splitEntity(data, w.lim.MaxHeaderBytes)
 	}
 	hdr, body, complete := headerBlock(data)
+	start, skipped := bodyStart(hdr, body != nil)
+	if start >= 0 {
+		hdr, body, complete = hdr[:start], data[start:], true
+	}
+	w.msg.Incomplete = w.msg.Incomplete || skipped
 	if len(hdr) > w.lim.MaxHeaderBytes {
 		// What is left out may say where the HTML is.
 		hdr, w.msg.Incomplete = hdr[:w.lim.MaxHeaderBytes], true
@@ -135,13 +204,14 @@ func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 	for len(hdr) > 0 {
 		var name, value string
 		name, value, hdr = nextLine(hdr)
-		switch {
-		case name != "":
+		if name != "" {
 			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
-		case strings.Trim(value, " \t\r") == "":
-			// An empty line that did not end the block: the body may start here.
-			w.msg.Incomplete = true
 		}
+	}
+	// A body whose type is not one that is scanned would be passed over unsaid.
+	if ct, _ := parseType(h.Get("Content-Type")); start >= 0 && ct != "text/html" &&
+		!strings.HasPrefix(ct, "multipart/") && markup.Match(body) {
+		w.msg.Incomplete = true
 	}
 	return h, body, complete
 }
@@ -208,17 +278,23 @@ type openLink struct {
 }
 
 func (s *scanner) part(params map[string]string, cte string, body []byte) {
-	switch strings.ToLower(strings.TrimSpace(cte)) {
-	case "", "7bit", "8bit", "binary", "base64", "quoted-printable":
-	default:
-		s.in.LinksCut, s.in.ImagesCut = true, true
+	// Only the first word names the encoding, and an unknown one is none.
+	if f := strings.FieldsFunc(cte, func(r rune) bool { return r == ';' || unicode.IsSpace(r) }); len(f) > 0 {
+		cte = f[0]
 	}
 	var text string
 	if s.left > 0 {
 		text = toUTF8(decode(body, cte), params["charset"], s.left+1)
 	}
-	// NUL bytes are left by a two-byte charset that was not named or not read.
-	if strings.IndexByte(text, 0) >= 0 {
+	unread := false
+	switch strings.ToLower(cte) {
+	case "", "7bit", "8bit", "binary", "base64", "quoted-printable":
+	default:
+		// With no tag in it, an unknown encoding was one after all.
+		unread = strings.TrimSpace(text) != "" && !strings.Contains(text, "<")
+	}
+	// A tag torn by NUL bytes is a two-byte charset that was not named or not read.
+	if unread || strings.Contains(text, "<\x00") {
 		s.in.LinksCut, s.in.ImagesCut = true, true
 	}
 	if s.left <= 0 || len(text) > s.left {
@@ -334,7 +410,6 @@ func (s *scanner) start(tok html.Token) {
 			s.hasBase = true
 			if len(url) > maxAddress {
 				url = cutBytes(url, maxAddress) + shortenedMark
-				s.in.LinksCut = true
 			}
 			s.in.Base = url
 		}
@@ -371,7 +446,7 @@ func (s *scanner) add(text, url string) int {
 	if len(url) > maxAddress {
 		l.URL, l.Cut, s.in.LinksCut = cutBytes(url, maxAddress), true, true
 	}
-	l.Text = s.linkText(fold(text))
+	l.Text = linkText(fold(text))
 	s.in.Links = append(s.in.Links, l)
 	return len(s.in.Links) - 1
 }
@@ -396,14 +471,13 @@ func (s *scanner) close(slot **openLink) {
 	if text == "" {
 		text = l.images.b.String()
 	}
-	s.in.Links[l.at].Text = s.linkText(text)
+	s.in.Links[l.at].Text = linkText(text)
 }
 
-func (s *scanner) linkText(text string) string {
+func linkText(text string) string {
 	if utf8.RuneCountInString(text) <= maxLinkText {
 		return text
 	}
-	s.in.LinksCut = true
 	return cutRunes(text, maxLinkText) + "…"
 }
 

@@ -366,7 +366,7 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 		if strings.HasPrefix(ct, "multipart/") {
 			ct = "text/plain"
 			// Without a boundary an inspection cannot find the parts.
-			w.msg.Incomplete = w.msg.Incomplete || w.shown != nil
+			w.msg.Incomplete = w.msg.Incomplete || w.shown != nil && len(bytes.TrimSpace(body)) > 0
 		}
 		w.leaf(ct, params, h, body, path)
 	}
@@ -410,7 +410,7 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 	}
 	if n == 0 && w.target == "" {
 		// Broken boundaries: keep the content readable rather than lose it.
-		w.msg.Incomplete = w.msg.Incomplete || w.shown != nil
+		w.msg.Incomplete = w.msg.Incomplete || w.shown != nil && len(bytes.TrimSpace(body)) > 0
 		w.leaf("text/plain", nil, textproto.MIMEHeader{}, body, path)
 	}
 }
