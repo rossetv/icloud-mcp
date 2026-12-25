@@ -409,6 +409,7 @@ func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
 		"a style once the svg is left":    `<svg><p>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a closed svg":      `<svg><g></g></svg>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a self-closed svg": `<svg/>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
+		"CDATA in HTML inside an svg":     `<svg><foreignObject><![CDATA[x>` + link + `<img src="` + image + `">`,
 	} {
 		got := Inspect(htmlMail(html))
 		if urls(got) != "https://example.com/one" || !slices.Equal(got.Images, []string{image}) {

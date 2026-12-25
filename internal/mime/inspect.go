@@ -440,7 +440,7 @@ func (s *scanner) scan(doc string) {
 	inStyle := false
 	foreign := 0 // svg and math elements open, inside which no element's text is raw
 	for {
-		z.AllowCDATA(foreign > 0)
+		z.AllowCDATA(foreign > 0 && inStyle)
 		tt := z.Next()
 		style := inStyle
 		inStyle = false
