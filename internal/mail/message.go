@@ -40,7 +40,8 @@ type Message struct {
 	Truncated     bool
 	BodyAvailable bool // the message file is stored locally
 	Attachments   []AttachmentInfo
-	LinksNotShown int // addresses in the HTML part that Text does not hold
+	LinksNotShown int  // addresses in the HTML part that Text does not hold
+	LinksCut      bool // not every link could be read, so LinksNotShown may be low
 }
 
 const (
@@ -254,7 +255,8 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	}
 	out.BodyAvailable = true
 	out.Text, out.Truncated = msg.Text, msg.Truncated
-	out.LinksNotShown = mime.Inspect(data).LinksNotShown(msg.Text)
+	in := mime.Inspect(data)
+	out.LinksNotShown, out.LinksCut = in.LinksNotShown(msg.Text), in.LinksCut
 	out.MessageID, out.InReplyTo = msg.MessageID, msg.InReplyTo
 	if len(msg.To) > 0 {
 		out.To = addrStrings(msg.To)

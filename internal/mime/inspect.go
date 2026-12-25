@@ -2,6 +2,7 @@ package mime
 
 import (
 	"bytes"
+	"net/textproto"
 	"regexp"
 	"strings"
 	"unicode"
@@ -70,10 +71,9 @@ func Inspect(data []byte) Inspection {
 
 	s := &scanner{in: &in, left: maxHTMLBytes, seen: map[string]bool{}}
 	w := &walker{lim: lim, msg: &Message{}, keep: -1, shown: s.part}
-	h, body, _ := splitEntity(data, lim.MaxHeaderBytes)
+	h, body, _ := w.split(data)
 	w.entity(h, body, "1", 0)
-	// A header block over the limit may hide the type that says where the HTML is.
-	missed := over || w.msg.Incomplete || len(hdr) > lim.MaxHeaderBytes
+	missed := over || w.msg.Incomplete
 	in.LinksCut = in.LinksCut || missed
 	in.ImagesCut = in.ImagesCut || missed
 	s.finish()
@@ -100,29 +100,61 @@ func (in Inspection) LinksNotShown(text string) int {
 
 var unfold = strings.NewReplacer("\r\n", "", "\n", "")
 
-func (in *Inspection) readHeaders(hdr []byte) {
+// nextLine takes the first header line off hdr, its folding undone, and splits
+// it at its colon. A line that is no header is all value.
+func nextLine(hdr []byte) (name, value string, rest []byte) {
 	lineEnd := func(from int) int {
 		if i := bytes.IndexByte(hdr[from:], '\n'); i >= 0 {
 			return from + i + 1
 		}
 		return len(hdr)
 	}
+	end := lineEnd(0)
+	for end < len(hdr) && (hdr[end] == ' ' || hdr[end] == '\t') {
+		end = lineEnd(end)
+	}
+	line := unfold.Replace(string(hdr[:end]))
+	if n, v, ok := strings.Cut(line, ":"); ok && isFieldName(n) {
+		return n, v, hdr[end:]
+	}
+	return "", line, hdr[end:]
+}
+
+// split is splitEntity, or for an inspection a reading that no malformed header
+// line stops: mail programs read past one and show the HTML.
+func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
+	if w.shown == nil {
+		return splitEntity(data, w.lim.MaxHeaderBytes)
+	}
+	hdr, body, complete := headerBlock(data)
+	if len(hdr) > w.lim.MaxHeaderBytes {
+		// What is left out may say where the HTML is.
+		hdr, w.msg.Incomplete = hdr[:w.lim.MaxHeaderBytes], true
+	}
+	h := textproto.MIMEHeader{}
+	for len(hdr) > 0 {
+		var name, value string
+		name, value, hdr = nextLine(hdr)
+		switch {
+		case name != "":
+			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
+		case strings.Trim(value, " \t\r") == "":
+			// An empty line that did not end the block: the body may start here.
+			w.msg.Incomplete = true
+		}
+	}
+	return h, body, complete
+}
+
+func (in *Inspection) readHeaders(hdr []byte) {
 	size := 0
 	for len(hdr) > 0 {
-		end := lineEnd(0)
-		for end < len(hdr) && (hdr[end] == ' ' || hdr[end] == '\t') {
-			end = lineEnd(end)
-		}
-		line := unfold.Replace(string(hdr[:end]))
-		hdr = hdr[end:]
-		if strings.Trim(line, " \t\r") == "" {
+		var l HeaderLine
+		l.Name, l.Value, hdr = nextLine(hdr)
+		if l.Name == "" && strings.Trim(l.Value, " \t\r") == "" {
 			continue
 		}
-		var l HeaderLine
-		l.Value = line
-		if name, value, ok := strings.Cut(line, ":"); ok && isFieldName(name) {
-			l.Name, l.Value = strings.ToValidUTF8(name, "\uFFFD"), value
-		}
+		l.Name = strings.ToValidUTF8(l.Name, "\uFFFD")
 		l.Value = strings.ToValidUTF8(strings.Trim(l.Value, " \t\r\n"), "\uFFFD")
 		if len(l.Value) > maxHeaderValue {
 			l.Value, l.Cut, in.HeadersCut = cutBytes(l.Value, maxHeaderValue), true, true
@@ -176,9 +208,18 @@ type openLink struct {
 }
 
 func (s *scanner) part(params map[string]string, cte string, body []byte) {
+	switch strings.ToLower(strings.TrimSpace(cte)) {
+	case "", "7bit", "8bit", "binary", "base64", "quoted-printable":
+	default:
+		s.in.LinksCut, s.in.ImagesCut = true, true
+	}
 	var text string
 	if s.left > 0 {
 		text = toUTF8(decode(body, cte), params["charset"], s.left+1)
+	}
+	// NUL bytes are left by a two-byte charset that was not named or not read.
+	if strings.IndexByte(text, 0) >= 0 {
+		s.in.LinksCut, s.in.ImagesCut = true, true
 	}
 	if s.left <= 0 || len(text) > s.left {
 		s.in.LinksCut, s.in.ImagesCut = true, true

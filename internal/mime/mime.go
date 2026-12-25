@@ -365,6 +365,8 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	default:
 		if strings.HasPrefix(ct, "multipart/") {
 			ct = "text/plain"
+			// Without a boundary an inspection cannot find the parts.
+			w.msg.Incomplete = w.msg.Incomplete || w.shown != nil
 		}
 		w.leaf(ct, params, h, body, path)
 	}
@@ -393,7 +395,7 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 			// A last delimiter with nothing after it opens no part.
 			break
 		}
-		h, data, complete := splitEntity(body[pos:end:end], w.lim.MaxHeaderBytes)
+		h, data, complete := w.split(body[pos:end:end])
 		if !complete && !found {
 			// Cut off inside its headers: there is no part to show. A part a
 			// delimiter ends is header-only, not cut off.
@@ -408,6 +410,7 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 	}
 	if n == 0 && w.target == "" {
 		// Broken boundaries: keep the content readable rather than lose it.
+		w.msg.Incomplete = w.msg.Incomplete || w.shown != nil
 		w.leaf("text/plain", nil, textproto.MIMEHeader{}, body, path)
 	}
 }

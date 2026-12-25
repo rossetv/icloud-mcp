@@ -201,6 +201,43 @@ func TestLinksNotShownCountsAShortenedAddressAndEachOtherOnce(t *testing.T) {
 	}
 }
 
+func TestInspectReadsPastAMalformedHeaderLine(t *testing.T) {
+	const html = `<a href="https://example.net/r?c=1001">Verify</a><img src="https://img.example.com/t.gif">`
+	part := "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" + quoted(html)
+	for name, raw := range map[string]string{
+		"a line with no colon": "Subject: x\r\nnot a header\r\n" + part,
+		"an mbox From line":    "From sender@example.com Tue Mar 10 12:00:00 2026\r\n" + part,
+		"an indented line":     " indented\r\n" + part,
+		"inside a part": "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nnot a header\r\n" + part +
+			"\r\n--b--\r\n",
+		"before the boundary": "not a header\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + part + "\r\n--b--\r\n",
+	} {
+		got := Inspect([]byte(raw))
+		want := []Link{{Text: "Verify", URL: "https://example.net/r?c=1001"}}
+		if !slices.Equal(got.Links, want) || !slices.Equal(got.Images, []string{"https://img.example.com/t.gif"}) || got.LinksCut || got.ImagesCut {
+			t.Errorf("%s: links = %+v, images = %q, cut %v %v", name, got.Links, got.Images, got.LinksCut, got.ImagesCut)
+		}
+	}
+}
+
+func TestInspectSaysWhenItCannotReadTheStructure(t *testing.T) {
+	const html = "Content-Type: text/html\r\n\r\n<a href=\"https://example.com/\">x</a>"
+	for name, raw := range map[string]string{
+		"a boundary that is nowhere":    "Content-Type: multipart/mixed; boundary=other\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"no boundary":                   "Content-Type: multipart/mixed\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"a boundary lost to junk":       "Content-Type: multipart/mixed; boundary=b; junk\r\n\r\n--b\r\n" + html + "\r\n--b--\r\n",
+		"an unknown encoding":           "Content-Type: text/html\r\nContent-Transfer-Encoding: x-packed\r\n\r\nPGEgaHJlZj0ieCI+",
+		"an unreadable charset":         "Content-Type: text/html\r\n\r\n<\x00a\x00 \x00h\x00r\x00e\x00f\x00=\x00x\x00>\x00",
+		"an empty line of another kind": "Content-Type: text/html\n\r\nX: y\n\n<p>x</p>",
+		"a part's headers over the limit": "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nA: " +
+			strings.Repeat("x", DefaultLimits().MaxHeaderBytes) + "\r\n" + html + "\r\n--b--\r\n",
+	} {
+		if got := Inspect([]byte(raw)); !got.LinksCut || !got.ImagesCut {
+			t.Errorf("%s: links = %+v, cut %v %v", name, got.Links, got.LinksCut, got.ImagesCut)
+		}
+	}
+}
+
 func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
 	link := `<a href="https://example.com/">x</a>`
 	big := Inspect(htmlMail(strings.Repeat("<div>", maxHTMLBytes/5) + link))
