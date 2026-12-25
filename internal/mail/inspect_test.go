@@ -52,6 +52,14 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 		if in.Mailbox != "INBOX" || in.Stored != c.stored || in.Complete != c.complete || len(in.Links) != b2i(c.stored) {
 			t.Errorf("Inspect(%d) = %q stored %v complete %v, %d links", id, in.Mailbox, in.Stored, in.Complete, len(in.Links))
 		}
+		// Where the file holds less than the message, its end may hold more links.
+		m, err := s.Message(ctx, id)
+		if err != nil {
+			t.Fatalf("Message(%d): %v", id, err)
+		}
+		if cut := id == 3 || id == 4; in.LinksCut != cut || in.ImagesCut != cut || m.LinksCut != cut {
+			t.Errorf("message %d: inspected cut %v %v, read cut %v", id, in.LinksCut, in.ImagesCut, m.LinksCut)
+		}
 		raw, err := s.Original(ctx, id)
 		if !errors.Is(err, c.err) {
 			t.Errorf("Original(%d): %v, want %v", id, err, c.err)

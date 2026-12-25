@@ -190,13 +190,15 @@ func (c *walkCache) files(ctx context.Context, dir string) (map[int64]emlxFile, 
 	return m, nil
 }
 
-func readEMLX(path string) ([]byte, error) {
+// readEMLX reads the message in a file; whole is false when the end of it was
+// left out, cut short on disk or over the size limit.
+func readEMLX(path string) (data []byte, whole bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
-	return mime.EMLX(f, mime.Limits{})
+	return mime.WholeEMLX(f, mime.Limits{})
 }
 
 func addrStrings(as []mime.Address) []string {
@@ -245,7 +247,7 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	if err != nil {
 		return out, nil
 	}
-	data, err := readEMLX(path)
+	data, whole, err := readEMLX(path)
 	if err != nil {
 		return out, nil
 	}
@@ -256,7 +258,7 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	out.BodyAvailable = true
 	out.Text, out.Truncated = msg.Text, msg.Truncated
 	in := mime.Inspect(data)
-	out.LinksNotShown, out.LinksCut = in.LinksNotShown(msg.Text), in.LinksCut
+	out.LinksNotShown, out.LinksCut = in.LinksNotShown(msg.Text), in.LinksCut || !whole
 	out.MessageID, out.InReplyTo = msg.MessageID, msg.InReplyTo
 	if len(msg.To) > 0 {
 		out.To = addrStrings(msg.To)
@@ -319,7 +321,8 @@ func (s *Store) Raw(ctx context.Context, id int64) ([]byte, error) {
 	if err != nil {
 		return nil, ErrNotDownloaded
 	}
-	return readEMLX(path)
+	data, _, err := readEMLX(path)
+	return data, err
 }
 
 // ErrPartial means the server does not hold the whole original: Mail stores the
@@ -337,50 +340,49 @@ type Inspection struct {
 // Inspect reads the headers, links and remote images of a message. One Mail has
 // not downloaded gives only its mailbox.
 func (s *Store) Inspect(ctx context.Context, id int64) (Inspection, error) {
-	sum, data, whole, err := s.stored(ctx, id)
+	sum, data, cut, partial, err := s.stored(ctx, id)
 	if errors.Is(err, ErrNotDownloaded) {
 		return Inspection{Mailbox: sum.Mailbox}, nil
 	}
 	if err != nil {
 		return Inspection{}, err
 	}
-	return Inspection{Mailbox: sum.Mailbox, Stored: true, Complete: whole, Inspection: mime.Inspect(data)}, nil
+	in := mime.Inspect(data)
+	// What the file does not hold may hold more.
+	in.LinksCut, in.ImagesCut = in.LinksCut || cut, in.ImagesCut || cut
+	return Inspection{Mailbox: sum.Mailbox, Stored: true, Complete: !cut && !partial, Inspection: in}, nil
 }
 
 // Original returns a message's bytes as Mail stores them, or ErrPartial rather
 // than a copy that is not the whole message.
 func (s *Store) Original(ctx context.Context, id int64) ([]byte, error) {
-	_, data, whole, err := s.stored(ctx, id)
+	_, data, cut, partial, err := s.stored(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if !whole {
+	if cut || partial {
 		return nil, ErrPartial
 	}
 	return data, nil
 }
 
-// stored reads the message file of id and says whether it is the whole original.
-func (s *Store) stored(ctx context.Context, id int64) (sum Summary, data []byte, whole bool, err error) {
+// stored reads the message file of id. cut says that the end of the message is
+// not in data, partial that Mail stores it in its partial form.
+func (s *Store) stored(ctx context.Context, id int64) (sum Summary, data []byte, cut, partial bool, err error) {
 	if sum, err = s.summary(ctx, id); err != nil {
-		return sum, nil, false, err
+		return sum, nil, false, false, err
 	}
 	path, partial, err := s.emlxPath(ctx, nil, id, sum.mailboxURL)
 	if err != nil {
 		if ctx.Err() != nil {
-			return sum, nil, false, ctx.Err()
+			return sum, nil, false, false, ctx.Err()
 		}
-		return sum, nil, false, ErrNotDownloaded
+		return sum, nil, false, false, ErrNotDownloaded
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return sum, nil, false, err
-	}
-	defer func() { _ = f.Close() }()
-	data, whole, err = mime.WholeEMLX(f, mime.Limits{})
+	data, whole, err := readEMLX(path)
 	// Mail builds a partial file from pieces, so it is not the original even
 	// when nothing seems to be left out of it.
-	return sum, data, whole && !partial, err
+	return sum, data, !whole, partial, err
 }
 
 // part reads attachment index of a message, as listed by Message. The bytes are
@@ -394,7 +396,7 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	if err != nil {
 		return nil, mime.Part{}, ErrNotDownloaded
 	}
-	raw, err := readEMLX(path)
+	raw, _, err := readEMLX(path)
 	if err != nil {
 		return nil, mime.Part{}, err
 	}
