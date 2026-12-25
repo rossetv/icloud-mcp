@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rossetv/icloud-mcp/internal/mail"
 )
 
 // phish is a plain part that looks harmless beside an HTML part with a button, a linked
@@ -135,5 +137,19 @@ func TestMailInspectSaysWhenTheServerHoldsNoFileOrOnlyPartOfIt(t *testing.T) {
 	out, text = r.inspected(t)
 	if out.Complete || !strings.Contains(out.Note, "only in part") || len(out.Links) != 2 {
 		t.Errorf("part of a message: %s", text)
+	}
+}
+
+func TestMailReadCountsTheLinksItsTextDoesNotShow(t *testing.T) {
+	r := newMailRig(t)
+	r.store.message = mail.Message{BodyAvailable: true, Text: "Hello", LinksNotShown: 1}
+	res := r.call(t, "mail_read", map[string]any{"id": 4211})
+	if !strings.Contains(res.text(), `"links_not_shown":1`) || strings.Contains(res.text(), "links_cut") {
+		t.Errorf("%s", res.text())
+	}
+	r.store.message.LinksNotShown, r.store.message.LinksCut = 0, true
+	res = r.call(t, "mail_read", map[string]any{"id": 4211})
+	if !strings.Contains(res.text(), `"links_not_shown":0`) || !strings.Contains(res.text(), `"links_cut":true`) {
+		t.Errorf("a count that may be too low is not marked: %s", res.text())
 	}
 }
