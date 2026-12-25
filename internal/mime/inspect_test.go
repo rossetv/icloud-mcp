@@ -312,3 +312,43 @@ func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 		t.Errorf("took %v", d)
 	}
 }
+
+func urls(in Inspection) string {
+	var out []string
+	for _, l := range in.Links {
+		out = append(out, l.URL)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestInspectReadsHTMLTheStrictDecodersGiveUpOn(t *testing.T) {
+	const (
+		one  = `<a href="https://example.com/one">one</a>`
+		two  = `<a href="https://example.com/two">two</a>`
+		both = "https://example.com/one https://example.com/two"
+	)
+	b64 := base64.StdEncoding.EncodeToString
+	padded := func(s string) string {
+		return b64([]byte(s + strings.Repeat(" ", (4-len(s)%3)%3))) // ends in "=="
+	}
+	for name, c := range map[string]struct {
+		header, body string
+		cut          bool
+	}{
+		"a raw control character":  {"quoted-printable", "<p>\x01\x0c\x7f</p>\r\n" + quoted(one+two), false},
+		"a line too long":          {"quoted-printable", strings.Repeat("x ", 4000) + one + "\r\n" + two, false},
+		"a lone = at the end":      {"quoted-printable", quoted(one+two) + "\r\n=", false},
+		"past a bad line":          {"quoted-printable", "x=\ry\r\n" + quoted(one+two), true},
+		"base64 in padded pieces":  {"base64", padded(one) + "\r\n" + b64([]byte(two)), false},
+		"base64 padded at its end": {"base64", padded(one+two) + "\r\n", false},
+		"charset iso-2022-kr":      {"7bit; charset=iso-2022-kr", one + two, true},
+		"charset hz-gb-2312":       {"7bit; charset=hz-gb-2312", one + two, true},
+		"charset utf-7":            {"7bit; charset=UTF-7", one + two, true},
+	} {
+		cte, charset, _ := strings.Cut(c.header, "; ")
+		got := Inspect([]byte("Content-Type: text/html; " + charset + "\r\nContent-Transfer-Encoding: " + cte + "\r\n\r\n" + c.body))
+		if urls(got) != both || got.LinksCut != c.cut || got.ImagesCut != c.cut {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
+		}
+	}
+}

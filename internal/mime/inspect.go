@@ -1,7 +1,10 @@
 package mime
 
 import (
+	"bufio"
 	"bytes"
+	"fmt"
+	"mime/quotedprintable"
 	"net/textproto"
 	"regexp"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 // The caps of an Inspection keep a normal message far below them and the worst
@@ -283,15 +287,22 @@ func (s *scanner) part(params map[string]string, cte string, body []byte) {
 		cte = f[0]
 	}
 	var text string
-	if s.left > 0 {
-		text = toUTF8(decode(body, cte), params["charset"], s.left+1)
-	}
 	unread := false
+	if s.left > 0 {
+		data, whole := decodeShown(body, cte)
+		label := params["charset"]
+		// What a charset nobody here decodes spells in ASCII is still read.
+		if undecodable(label) {
+			label, whole = "", false
+		}
+		text = toUTF8(data, label, s.left+1)
+		unread = !whole
+	}
 	switch strings.ToLower(cte) {
 	case "", "7bit", "8bit", "binary", "base64", "quoted-printable":
 	default:
 		// With no tag in it, an unknown encoding was one after all.
-		unread = strings.TrimSpace(text) != "" && !strings.Contains(text, "<")
+		unread = unread || strings.TrimSpace(text) != "" && !strings.Contains(text, "<")
 	}
 	// A tag torn by NUL bytes is a two-byte charset that was not named or not read.
 	if unread || strings.Contains(text, "<\x00") {
@@ -308,6 +319,46 @@ func (s *scanner) part(params map[string]string, cte string, body []byte) {
 		s.left -= len(text)
 	}
 	s.scan(text)
+}
+
+// rawControl is the bytes quoted-printable may only hold encoded.
+var rawControl = regexp.MustCompile(`[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]`)
+
+// decodeShown is decode for the HTML of an inspection: it reads on where the
+// strict decoders stop, as mail programs do, and says when something was lost.
+func decodeShown(body []byte, cte string) (data []byte, whole bool) {
+	switch strings.ToLower(cte) {
+	case "base64":
+		// Pieces encoded one by one each end in their own padding.
+		for len(body) > 0 {
+			var piece []byte
+			piece, body, _ = bytes.Cut(body, []byte("="))
+			data = append(data, decodeBase64(piece)...)
+		}
+		return data, true
+	case "quoted-printable":
+		// A last "=" continues a line onto nothing.
+		body = bytes.TrimSuffix(bytes.TrimRight(body, " \t\r\n"), []byte("="))
+		body = rawControl.ReplaceAllFunc(body, func(c []byte) []byte { return fmt.Appendf(nil, "=%02X", c[0]) })
+		// No line is too long for a buffer that holds them all. After a bad
+		// line, a new reader goes on with the next.
+		br := bufio.NewReaderSize(bytes.NewReader(body), max(len(body)+1, 4096))
+		var out bytes.Buffer
+		whole = true
+		for {
+			if _, err := out.ReadFrom(quotedprintable.NewReader(br)); err == nil {
+				return out.Bytes(), whole
+			}
+			whole = false
+		}
+	}
+	return decode(body, cte), true
+}
+
+// undecodable says that a charset's text cannot be decoded here.
+func undecodable(label string) bool {
+	_, name := charset.Lookup(label)
+	return name == "replacement" || strings.Contains(strings.ReplaceAll(strings.ToLower(label), "-", ""), "utf7")
 }
 
 // scan reads the tokens of one HTML document. It builds no tree, so it stays
