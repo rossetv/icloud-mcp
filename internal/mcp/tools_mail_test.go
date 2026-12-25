@@ -432,8 +432,11 @@ func TestMailSearchSaysAnUnfinishedSearchIsNotNoResults(t *testing.T) {
 	if some := note(mail.Page{NextCursor: "next", Partial: true, Items: []mail.Summary{{ID: 9}}}); !strings.Contains(some, "next_cursor") || strings.Contains(some, "nothing") {
 		t.Errorf("a page with a match says %q", some)
 	}
-	if done := note(mail.Page{}); done != "" {
-		t.Errorf("a finished search says %q", done)
+	if done := note(mail.Page{Items: []mail.Summary{{ID: 9}}}); done != "" {
+		t.Errorf("a finished search with a match says %q", done)
+	}
+	if none := note(mail.Page{}); !strings.Contains(none, "Mail on the server has fetched") {
+		t.Errorf("a search that found nothing says %q", none)
 	}
 	for name, p := range map[string]mail.Page{
 		"finished":        {Unsearched: 3},
