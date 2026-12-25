@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/rossetv/icloud-mcp/internal/mail"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
 )
 
 // phish is a plain part that looks harmless beside an HTML part with a button, a linked
@@ -151,5 +152,23 @@ func TestMailReadCountsTheLinksItsTextDoesNotShow(t *testing.T) {
 	res = r.call(t, "mail_read", map[string]any{"id": 4211})
 	if !strings.Contains(res.text(), `"links_not_shown":0`) || !strings.Contains(res.text(), `"links_cut":true`) {
 		t.Errorf("a count that may be too low is not marked: %s", res.text())
+	}
+}
+
+func TestMailSyncSaysItOnlyAsked(t *testing.T) {
+	r := newMailRig(t)
+	r.app.accounts = []mailapp.Account{{Name: "iCloud"}, {Name: "Other"}}
+	res := r.call(t, "mail_sync", map[string]any{})
+	if res.IsError {
+		t.Fatal(res.text())
+	}
+	for _, want := range []string{`"asked":true`, `"accounts":2`, "does not say that new mail has arrived"} {
+		if !strings.Contains(res.text(), want) {
+			t.Errorf("%s lacks %s", res.text(), want)
+		}
+	}
+	r.app.err = mailPermErr("Automation of Mail")
+	if res := r.call(t, "mail_sync", map[string]any{}); !res.IsError || !strings.Contains(res.text(), "missing permission") {
+		t.Errorf("%s", res.text())
 	}
 }

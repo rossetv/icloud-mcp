@@ -259,6 +259,11 @@ func (f *fakeMailApp) Delete(_ context.Context, r mailapp.Ref) (mailapp.Acted, e
 	return f.record("delete", r)
 }
 
+func (f *fakeMailApp) Sync(context.Context) (int, error) {
+	f.calls = append(f.calls, "sync")
+	return len(f.accounts), f.err
+}
+
 // AfterCall runs the cleanup at once, as the real one does when the call ended in time.
 func (f *fakeMailApp) AfterCall(_ context.Context, cleanup func()) {
 	f.cleanups++
@@ -333,7 +338,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	type hints struct{ readOnly, destructive bool }
 	want := map[string]hints{
 		"mail_list_mailboxes": {true, false}, "mail_search": {true, false}, "mail_read": {true, false},
-		"mail_thread": {true, false}, "mail_open_attachment": {true, false}, "mail_inspect": {true, false},
+		"mail_thread": {true, false}, "mail_open_attachment": {true, false}, "mail_inspect": {true, false}, "mail_sync": {true, false},
 		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_copy_attachment_to_app": {false, false},
