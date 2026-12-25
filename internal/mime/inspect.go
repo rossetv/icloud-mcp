@@ -557,7 +557,9 @@ func srcset(v string) []string {
 }
 
 var (
-	importOrFont = regexp.MustCompile(`(?i)@import\s*(?:url\([^)]*\)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
+	// Every branch ends where the text does, so an unclosed one is consumed rather
+	// than scanned again from each later position.
+	importOrFont = regexp.MustCompile(`(?i)@import\s*(?:url\([^)]*(?:\)|$)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
 	cssURL       = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
 	urlScheme    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 )

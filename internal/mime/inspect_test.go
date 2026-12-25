@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func htmlMail(html string) []byte {
@@ -301,5 +302,13 @@ func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
 	padded := []byte("A: " + strings.Repeat("x", DefaultLimits().MaxHeaderBytes) + "\r\nContent-Type: text/html\r\n\r\n" + link)
 	if got := Inspect(padded); !got.LinksCut {
 		t.Error("a header block over the limit is not said")
+	}
+}
+
+func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
+	start := time.Now()
+	Inspect(htmlMail("<style>" + strings.Repeat("@import url(;", 10_000) + "</style>"))
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("took %v", d)
 	}
 }
