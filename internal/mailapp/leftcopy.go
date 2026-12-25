@@ -19,7 +19,7 @@ const (
 	CopyUnchecked                  // Drafts could not be read
 )
 
-// LeftCopy is what was found in Drafts after a send; IDs names the drafts that may be the copy.
+// LeftCopy is what was found in Drafts after a send; IDs names the copy, moved or not, or the drafts that may be it.
 type LeftCopy struct {
 	State CopyState
 	IDs   []int64
@@ -183,7 +183,7 @@ func (m *Mailer) trashCopy(ctx context.Context, id int64) LeftCopy {
 	_, err := m.call(ctx, "trashCopy", id)
 	switch {
 	case err == nil:
-		return LeftCopy{State: CopyTrashed}
+		return LeftCopy{State: CopyTrashed, IDs: []int64{id}}
 	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrInTrash):
 		return LeftCopy{State: CopyNone}
 	}
