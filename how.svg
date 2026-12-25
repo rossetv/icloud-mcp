@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="578" viewBox="0 0 830 578" role="img" aria-label="Claude asks iCloud MCP for a one-time link, another app copies poster.png to it, and the file waits on this Mac under its file_id. New: calendar_add_attachments takes that waiting file and puts it on the event Team dinner, and the waiting copy is used up. If the event has guests and Claude has not said how many, the call is refused, nothing is attached, and the file stays waiting."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.off{opacity:0}.play{animation:9.3s linear infinite}
+@keyframes k0{0%,13.98%{opacity:0;stroke-dashoffset:76}14.19%{opacity:1;stroke-dashoffset:76}17.74%,20.97%{opacity:1;stroke-dashoffset:0}24.19%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k1{0%,13.98%{transform:translate(90px,176px);opacity:0}14.3%{transform:translate(90px,176px);opacity:1}17.74%{transform:translate(90px,252px);opacity:1}19.89%,100%{transform:translate(90px,252px);opacity:0}}@keyframes k2{0%,17.74%{opacity:0;stroke-dashoffset:76}17.96%{opacity:1;stroke-dashoffset:76}20.97%,24.19%{opacity:1;stroke-dashoffset:0}27.42%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k3{0%,17.74%{transform:translate(90px,252px);opacity:0}18.06%{transform:translate(90px,252px);opacity:1}20.97%{transform:translate(90px,176px);opacity:1}23.12%,100%{transform:translate(90px,176px);opacity:0}}@keyframes k4{0%,20.97%{opacity:0;stroke-dashoffset:122}21.18%{opacity:1;stroke-dashoffset:122}25.27%,28.49%{opacity:1;stroke-dashoffset:0}31.72%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,20.97%{transform:translate(354px,134px);opacity:0}21.29%{transform:translate(354px,134px);opacity:1}25.27%{transform:translate(476px,134px);opacity:1}27.42%,100%{transform:translate(476px,134px);opacity:0}}@keyframes k6{0%,25.27%{opacity:0;stroke-dashoffset:76}25.48%{opacity:1;stroke-dashoffset:76}29.57%,32.8%{opacity:1;stroke-dashoffset:0}36.02%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k7{0%,25.27%{transform:translate(520px,176px);opacity:0}25.59%{transform:translate(520px,176px);opacity:1}29.57%{transform:translate(520px,252px);opacity:1}31.72%,100%{transform:translate(520px,252px);opacity:0}}@keyframes k8{0%,29.57%{opacity:0}31.72%,36.02%{opacity:1}38.17%,100%{opacity:0}}@keyframes k9{0%,34.95%{opacity:0;stroke-dashoffset:86}35.16%{opacity:1;stroke-dashoffset:86}39.25%,42.47%{opacity:1;stroke-dashoffset:0}45.7%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k10{0%,34.95%{transform:translate(90px,356px);opacity:0}35.27%{transform:translate(90px,356px);opacity:1}39.25%{transform:translate(90px,442px);opacity:1}41.4%,100%{transform:translate(90px,442px);opacity:0}}@keyframes k11{0%,39.25%{opacity:0}41.4%,45.7%{opacity:1}47.85%,100%{opacity:0}}@keyframes k12{0%,44.62%{opacity:0;stroke-dashoffset:84}44.84%{opacity:1;stroke-dashoffset:84}48.39%,51.61%{opacity:1;stroke-dashoffset:0}54.84%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k13{0%,44.62%{transform:translate(464px,498px);opacity:0}44.95%{transform:translate(464px,498px);opacity:1}48.39%{transform:translate(548px,498px);opacity:1}50.54%,100%{transform:translate(548px,498px);opacity:0}}@keyframes k14{0%,48.39%{opacity:0}50.54%,59.14%{opacity:1}61.29%,100%{opacity:0}}@keyframes k15{0%,62.37%{opacity:0;stroke-dashoffset:86}62.58%{opacity:1;stroke-dashoffset:86}66.67%,69.89%{opacity:1;stroke-dashoffset:0}73.12%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k16{0%,62.37%{transform:translate(90px,356px);opacity:0}62.69%{transform:translate(90px,356px);opacity:1}66.67%{transform:translate(90px,442px);opacity:1}68.82%,100%{transform:translate(90px,442px);opacity:0}}@keyframes k17{0%,66.67%{opacity:0}68.82%,75.27%{opacity:1}77.42%,100%{opacity:0}}@keyframes k18{0%,74.19%{opacity:0;stroke-dashoffset:86}74.41%{opacity:1;stroke-dashoffset:86}78.49%,81.72%{opacity:1;stroke-dashoffset:0}84.95%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k19{0%,74.19%{transform:translate(344px,442px);opacity:0}74.52%{transform:translate(344px,442px);opacity:1}78.49%{transform:translate(344px,356px);opacity:1}80.65%,100%{transform:translate(344px,356px);opacity:0}}@keyframes k20{0%,78.49%{opacity:0}80.65%,89.25%{opacity:1}91.4%,100%{opacity:0}}@keyframes k21{0%,11.29%{opacity:1}13.44%,92.47%{opacity:0}94.62%,100%{opacity:1}}@keyframes k22{0%,13.44%{opacity:0}15.59%,27.42%{opacity:1}29.57%,100%{opacity:0}}@keyframes k23{0%,29.57%{opacity:0}31.72%,46.24%{opacity:1}48.39%,100%{opacity:0}}@keyframes k24{0%,48.39%{opacity:0}50.54%,60.22%{opacity:1}62.37%,100%{opacity:0}}@keyframes k25{0%,62.37%{opacity:0}64.52%,90.32%{opacity:1}92.47%,100%{opacity:0}}@keyframes k26{0%,68.82%{opacity:0}70.97%,90.32%{opacity:1}92.47%,100%{opacity:0}}@keyframes k27{0%,11.29%{opacity:1}13.44%,91.4%{opacity:0}94.09%,100%{opacity:1}}@keyframes k28{0%,13.98%{opacity:0}16.13%,59.14%{opacity:1}61.29%,100%{opacity:0}}@keyframes k29{0%,62.37%{opacity:0}64.52%,89.25%{opacity:1}91.4%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="577" rx="14" class="page"/>
+<rect x="24" y="93.5" width="330" height="84" rx="10" class="shade"/>
+<rect x="24" y="92" width="330" height="84" rx="10" class="card"/>
+<rect x="36" y="119" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 124.4) scale(0.8)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="76" y="122" textLength="44.2" class="f-bold c-ink">Claude</text>
+<text x="76" y="138.5" textLength="230.6" class="f-small c-quiet">Asks iCloud MCP for a one-time link, and</text>
+<text x="76" y="155" textLength="144.8" class="f-small c-quiet">gets the link and a file_id.</text>
+<rect x="476" y="93.5" width="330" height="84" rx="10" class="shade"/>
+<rect x="476" y="92" width="330" height="84" rx="10" class="card"/>
+<rect x="488" y="119" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(493.4 124.4) scale(0.8)" class="icon s-white"><path d="M4 5.4h16v10.8h-8.6L7 20v-3.8H4zM8 9.2h8M8 12.4h5"/></g>
+<text x="528" y="130.3" textLength="178.7" class="f-bold c-ink">Another app, e.g. a chat app</text>
+<text x="528" y="146.8" textLength="189.1" class="f-small c-quiet">Copies the file it holds to the link.</text>
+<rect x="24" y="253.5" width="542" height="104" rx="10" class="shade"/>
+<rect x="24" y="252" width="542" height="104" rx="10" class="card"/>
+<rect x="36" y="289" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 294.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="76" y="288" textLength="166.5" class="f-bold c-ink">iCloud MCP: files that wait</text>
+<text x="76" y="305" textLength="231.4" class="f-small c-quiet">Keeps the file for some minutes under its</text>
+<text x="76" y="321.5" textLength="202.2" class="f-small c-quiet">file_id. Nothing has gone anywhere.</text>
+<rect x="616" y="253.5" width="190" height="104" rx="10" class="shade"/>
+<rect x="616" y="252" width="190" height="104" rx="10" class="card"/>
+<text x="630" y="275.5" textLength="120.7" class="f-bold c-ink">The other ways out</text>
+<text x="630" y="292" textLength="94.2" class="f-small c-quiet">Send by email or</text>
+<text x="630" y="308.5" textLength="139.1" class="f-small c-quiet">iMessage, and each only</text>
+<text x="630" y="325" textLength="106" class="f-small c-quiet">after iCloud MCP's</text>
+<text x="630" y="341.5" textLength="78.9" class="f-small c-quiet">own question.</text>
+<rect x="24" y="443.5" width="440" height="112" rx="10" class="shade"/>
+<rect x="24" y="442" width="440" height="112" rx="10" class="card marked"/>
+<rect x="36" y="483" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 488.4) scale(0.8)" class="icon s-white"><path d="M12.6 8.8L4 17.4 6.6 20l8.6-8.6M10.4 6.6l3.2-3 6.8 6.8-3 3.2z"/></g>
+<text x="76" y="477.8" textLength="187.8" class="f-code c-ink">calendar_add_attachments</text>
+<text x="76" y="494.3" textLength="274" class="f-small c-quiet">Now takes a file_id, beside a Drive path or a mail</text>
+<text x="76" y="510.8" textLength="310.2" class="f-small c-quiet">attachment. The same rules as for those: an event with</text>
+<text x="76" y="527.3" textLength="314.3" class="f-small c-quiet">guests is refused until Claude says how many there are.</text>
+<rect x="548" y="443.5" width="258" height="112" rx="10" class="shade"/>
+<rect x="548" y="442" width="258" height="112" rx="10" class="card"/>
+<rect x="560" y="483" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(565.4 488.4) scale(0.8)" class="icon s-white"><rect x="3.8" y="5" width="16.4" height="15.2" rx="2.2"/><path d="M3.8 10h16.4M8.2 2.8v4M15.8 2.8v4"/></g>
+<text x="600" y="469" textLength="166.7" class="f-bold c-ink">&quot;Team dinner&quot; in Calendar</text>
+<text x="600" y="486" textLength="158.2" class="f-small c-quiet">Gets the file. iCloud syncs it</text>
+<text x="600" y="502.5" textLength="116.7" class="f-small c-quiet">to the other devices.</text>
+<path d="M90 176L90 252" class="line"/>
+<path d="M86.4 247.2L90 252L93.6 247.2" class="line"/>
+<path d="M86.4 180.8L90 176L93.6 180.8" class="line"/>
+<text x="102" y="218" textLength="135.2" class="f-small c-quiet">create_handed_file_link</text>
+<path d="M354 134L476 134" class="line"/>
+<path d="M471.2 130.4L476 134L471.2 137.6" class="line"/>
+<text x="415" y="125" text-anchor="middle" textLength="95.5" class="f-small c-quiet">the one-time link</text>
+<path d="M520 176L520 252" class="line"/>
+<path d="M516.4 247.2L520 252L523.6 247.2" class="line"/>
+<text x="532" y="218" textLength="155.2" class="f-small c-quiet">the file, straight to this Mac</text>
+<path d="M566 304L616 304" class="line"/>
+<path d="M611.2 300.4L616 304L611.2 307.6" class="line"/>
+<path d="M464 498L548 498" class="line"/>
+<path d="M543.2 494.4L548 498L543.2 501.6" class="line"/>
+<text x="506" y="481" text-anchor="middle" textLength="50" class="f-small c-quiet">attached</text>
+<path d="M344 442L344 356" class="line dash"/>
+<path d="M340.4 360.8L344 356L347.6 360.8" class="line"/>
+<text x="356" y="394" textLength="175.1" class="f-small c-quiet">refused: nothing was attached,</text>
+<text x="356" y="410" textLength="218" class="f-small c-quiet">the file waits on under the same file_id</text>
+<path d="M90 356V441M85.500 435.500L90 441.500L94.500 435.500" class="hot l-blue"/>
+<rect x="103" y="388" width="42" height="22" rx="11" class="solid-blue"/>
+<text x="124" y="403.2" text-anchor="middle" textLength="24.2" class="f-label c-white">new</text>
+<text x="153" y="403.2" textLength="157.7" class="f-small c-quiet">the waiting file, by its file_id</text>
+<rect x="384" y="272" width="162" height="64" rx="8" class="tint-grey dash"/>
+<g class="play" style="animation-name:k21">
+<rect x="406" y="279" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(413 283.5) scale(0.625)" class="icon s-grey"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="432" y="295.2" textLength="72.2" class="f-file c-grey">poster.png</text>
+<text x="465" y="323" text-anchor="middle" textLength="129.6" class="f-small c-quiet">used up once attached</text>
+</g>
+<g class="play off" style="animation-name:k22">
+<text x="465" y="308" text-anchor="middle" textLength="35.5" class="f-small c-quiet">empty</text>
+</g>
+<g class="play off" style="animation-name:k23">
+<rect x="406" y="279" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(413 283.5) scale(0.625)" class="icon s-grey"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="432" y="295.2" textLength="72.2" class="f-file c-grey">poster.png</text>
+<text x="465" y="323" text-anchor="middle" textLength="40.3" class="f-small c-quiet">waiting</text>
+</g>
+<g class="play off" style="animation-name:k24">
+<text x="465" y="308" text-anchor="middle" textLength="46.9" class="f-label c-ink">used up</text>
+</g>
+<g class="play off" style="animation-name:k25">
+<rect x="406" y="279" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(413 283.5) scale(0.625)" class="icon s-grey"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="432" y="295.2" textLength="72.2" class="f-file c-grey">poster.png</text>
+<text x="465" y="323" text-anchor="middle" textLength="63.3" class="f-small c-quiet">still waiting</text>
+</g>
+<g class="play" style="animation-name:k21">
+<rect x="600" y="520" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(607 524.5) scale(0.625)" class="icon s-grey"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="626" y="536.2" textLength="72.2" class="f-file c-grey">poster.png</text>
+</g>
+<g class="play off" style="animation-name:k24">
+<rect x="600" y="520" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(607 524.5) scale(0.625)" class="icon s-grey"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="626" y="536.2" textLength="72.2" class="f-file c-grey">poster.png</text>
+</g>
+<g class="play off" style="animation-name:k25">
+<rect x="600" y="520" width="116.9" height="24" rx="6" class="tint-grey"/>
+<g transform="translate(607 524.5) scale(0.625)" class="icon s-grey"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<text x="626" y="536.2" textLength="72.2" class="f-file c-grey">has guests</text>
+</g>
+<g class="play off" style="animation-name:k26">
+<rect x="495" y="487" width="22" height="22" rx="6.2" class="solid-grey"/>
+<g transform="translate(499 491) scale(0.587)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+</g>
+<text x="24" y="40" textLength="454.1" class="f-title c-ink">How a file from another app gets on an event</text>
+<g class="play" style="animation-name:k27">
+<text x="24" y="63" textLength="352.5" class="f-sub c-quiet">No email to yourself, and no save to iCloud Drive first.</text>
+</g>
+<path d="M90 176L90 252" stroke-dasharray="76" class="play off hot l-grey" style="animation-name:k0"/>
+<g class="play off" style="animation-name:k1"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M90 252L90 176" stroke-dasharray="76" class="play off hot l-grey" style="animation-name:k2"/>
+<g class="play off" style="animation-name:k3"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M354 134L476 134" stroke-dasharray="122" class="play off hot l-grey" style="animation-name:k4"/>
+<g class="play off" style="animation-name:k5"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M520 176L520 252" stroke-dasharray="76" class="play off hot l-grey" style="animation-name:k6"/>
+<g class="play off" style="animation-name:k7"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k8">
+<rect x="23" y="251" width="544" height="106" rx="11" class="ring l-grey"/>
+</g>
+<path d="M90 356L90 442" stroke-dasharray="86" class="play off hot l-blue" style="animation-name:k9"/>
+<g class="play off" style="animation-name:k10"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k11">
+<rect x="23" y="441" width="442" height="114" rx="11" class="ring l-blue"/>
+</g>
+<path d="M464 498L548 498" stroke-dasharray="84" class="play off hot l-grey" style="animation-name:k12"/>
+<g class="play off" style="animation-name:k13"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k14">
+<rect x="547" y="441" width="260" height="114" rx="11" class="ring l-grey"/>
+</g>
+<path d="M90 356L90 442" stroke-dasharray="86" class="play off hot l-blue" style="animation-name:k15"/>
+<g class="play off" style="animation-name:k16"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play off" style="animation-name:k17">
+<rect x="23" y="441" width="442" height="114" rx="11" class="ring l-blue"/>
+</g>
+<path d="M344 442L344 356" stroke-dasharray="86" class="play off hot l-grey" style="animation-name:k18"/>
+<g class="play off" style="animation-name:k19"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play off" style="animation-name:k20">
+<rect x="23" y="251" width="544" height="106" rx="11" class="ring l-grey"/>
+</g>
+<g class="play off" style="animation-name:k28">
+<text x="24" y="63" textLength="332.8" class="f-sub c-grey">Attached: straight from the other app to the event.</text>
+</g>
+<g class="play off" style="animation-name:k29">
+<text x="24" y="63" textLength="321.1" class="f-sub c-grey">Guests not counted: refused, and the file is kept.</text>
+</g>
+<rect x="372.9" y="431" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="382.9" y="446.2" textLength="51" class="f-label c-blue">changed</text>
+</svg>
