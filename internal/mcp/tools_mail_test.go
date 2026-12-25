@@ -33,6 +33,8 @@ type fakeMailStore struct {
 	opened  attach.Result
 	partial func(id int64, index int) ([]byte, string, error)
 	err     error
+	noFile  bool // Inspect finds no file of the message
+	inPart  bool // and here, only part of it
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
 	newest     int64 // the highest message id the database holds
@@ -52,6 +54,18 @@ func (f *fakeMailStore) Search(_ context.Context, q mail.Query) (mail.Page, erro
 func (f *fakeMailStore) Message(context.Context, int64) (mail.Message, error) {
 	f.fullParses++
 	return f.message, f.err
+}
+
+// Inspect reads the stored raw bytes with the real reader.
+func (f *fakeMailStore) Inspect(_ context.Context, id int64) (mail.Inspection, error) {
+	if f.noFile {
+		return mail.Inspection{Mailbox: "Junk"}, f.err
+	}
+	raw, ok := f.raw[id]
+	if !ok {
+		return mail.Inspection{}, mail.ErrNotFound
+	}
+	return mail.Inspection{Mailbox: "Junk", Stored: true, Complete: !f.inPart, Inspection: mime.Inspect(raw)}, f.err
 }
 
 func (f *fakeMailStore) Lookup(context.Context, int64) (mail.Summary, error) {
@@ -293,7 +307,7 @@ func TestMailToolsCarryTheRightHints(t *testing.T) {
 	type hints struct{ readOnly, destructive bool }
 	want := map[string]hints{
 		"mail_list_mailboxes": {true, false}, "mail_search": {true, false}, "mail_read": {true, false},
-		"mail_thread": {true, false}, "mail_open_attachment": {true, false},
+		"mail_thread": {true, false}, "mail_open_attachment": {true, false}, "mail_inspect": {true, false},
 		"mail_new_since": {true, false}, "mail_draft_new": {false, false}, "mail_draft_reply": {false, false},
 		"mail_draft_forward": {false, false}, "mail_mark_read": {false, false}, "mail_flag": {false, false},
 		"mail_move": {false, false}, "mail_archive": {false, false}, "mail_copy_attachment_to_app": {false, false},

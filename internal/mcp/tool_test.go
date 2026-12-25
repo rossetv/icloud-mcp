@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -285,5 +286,22 @@ func TestUnmappedErrorLogsItsTypeNotItsText(t *testing.T) {
 	callTool(t, newHandler(t, d), "t", map[string]any{"query": "x"})
 	if l := logs.String(); !strings.Contains(l, "*osa.Error") || !strings.Contains(l, string(osa.KindUnavailable)) || strings.Contains(l, "open:") {
 		t.Fatalf("log %q", l)
+	}
+}
+
+func TestAToolResultsTextWritesAmpersandsPlainlyAndKeepsAnglesEscaped(t *testing.T) {
+	const in = `https://example.org/r?a=1&b=2 <b> \u0026`
+	h := newHandler(t, testDeps(&fakeAudit{}, one(Read[echoIn, echoOut], Tool{Name: "r", Description: "reads"}, echo)))
+	res := callTool(t, h, "r", map[string]any{"query": in})
+	text := res.text()
+	if !strings.Contains(text, "a=1&b=2") {
+		t.Errorf("& is not written plainly: %s", text)
+	}
+	if strings.ContainsAny(text, "<>") || !strings.Contains(text, `\u003cb\u003e`) {
+		t.Errorf("< and > are not escaped: %s", text)
+	}
+	var out echoOut
+	if err := json.Unmarshal([]byte(text), &out); err != nil || out.Text != in {
+		t.Errorf("after a round trip %q, err %v", out.Text, err)
 	}
 }

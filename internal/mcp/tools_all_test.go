@@ -50,7 +50,7 @@ func TestEveryDestructiveToolTellsClaudeToConfirmWithTheOwner(t *testing.T) {
 
 func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 	allowed := []string{
-		"mail_list_mailboxes", "mail_search", "mail_read", "mail_thread", "mail_open_attachment", "mail_new_since",
+		"mail_list_mailboxes", "mail_search", "mail_read", "mail_inspect", "mail_thread", "mail_open_attachment", "mail_new_since",
 		"mail_draft_new", "mail_draft_reply", "mail_draft_forward",
 		"mail_send_new", "mail_send_reply", "mail_send_forward", "mail_send_draft",
 		"mail_mark_read", "mail_flag", "mail_move", "mail_archive", "mail_copy_attachment_to_app", "mail_move_to_trash",

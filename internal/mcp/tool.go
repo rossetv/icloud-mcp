@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -211,16 +212,28 @@ func call[In, Out any](ts *Toolset, ctx context.Context, name string, k kind, h 
 	case err != nil:
 		return failed(message(err, k != kindRead)), zero, nil
 	}
-	res := &sdk.CallToolResult{}
-	if len(content) > 0 {
-		// With Content set the SDK sends an object result only as structured
-		// content, which some clients do not show; send its JSON as text too.
-		if b, jerr := json.Marshal(out); jerr == nil {
-			content = append(content, &sdk.TextContent{Text: string(b)})
-		}
-		res.Content = content
+	res := &sdk.CallToolResult{Content: content}
+	// The text form is written here, not by the SDK, which writes & as \u0026 and sorts
+	// the fields. With Content set it sends an object result as structured content only,
+	// which some clients do not show.
+	if b, jerr := answerText(out); jerr == nil && (len(content) > 0 || bytes.HasPrefix(b, []byte("{"))) {
+		res.Content = append(content, &sdk.TextContent{Text: string(b)})
 	}
 	return res, out, nil
+}
+
+// answerText is v as JSON with & written plainly, so that an address reads as it is.
+// < and > stay escaped, so that a stranger's text cannot write anything that looks like a tag;
+// in JSON they can stand only inside a string, so replacing them is safe.
+func answerText(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	out := bytes.ReplaceAll(bytes.TrimSuffix(b.Bytes(), []byte("\n")), []byte("<"), []byte(`\u003c`))
+	return bytes.ReplaceAll(out, []byte(">"), []byte(`\u003e`)), nil
 }
 
 const auditFailedNote = "the audit log could not be written: tell the owner"
