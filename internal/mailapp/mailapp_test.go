@@ -80,7 +80,7 @@ func row(id int64) []any { return []any{id, "Subject", "Drafts", "Example"} }
 
 func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	// A handler missing from the script would only fail against a real Mail app.
-	for _, h := range []string{"listAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
+	for _, h := range []string{"listAccounts", "syncAccounts", "composeMessage", "replyTo", "forwardMessage", "sendDraft",
 		"setRead", "setFlagged", "moveMessage", "archiveMessage", "deleteMessage"} {
 		if !strings.Contains(source, "on "+h+"(") {
 			t.Errorf("handler %s is not in the script", h)
@@ -292,6 +292,32 @@ func TestPermissionErrorPassesThrough(t *testing.T) {
 	var oe *osa.Error
 	if !errors.As(err, &oe) || oe.MissingPermission() != "Automation for Mail" {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestSyncReturnsHowManyAccountsWereAsked(t *testing.T) {
+	f := &fake{ret: int64(3)}
+	n, err := New(f).Sync(context.Background())
+	if err != nil || n != 3 || f.made()[0].handler != "syncAccounts" {
+		t.Errorf("got %d, %v, calls %v", n, err, f.made())
+	}
+}
+
+func TestSyncReportsAMissingPermission(t *testing.T) {
+	_, err := New(&fake{err: &osa.Error{Kind: osa.KindPermission, App: "Mail"}}).Sync(context.Background())
+	var oe *osa.Error
+	if !errors.As(err, &oe) || oe.MissingPermission() != "Automation for Mail" {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestSyncAsksEveryEnabledAccountAndOnlyAPermissionErrorStopsIt(t *testing.T) {
+	// The first request stands outside any try, so that a refused permission is reported;
+	// one account that fails does not stop the others.
+	inOrder(t, "syncAccounts", "check for new mail", "repeat with a in accounts", "try", "if enabled of a then", "synchronize with", "end try", "end repeat")
+	before, _, _ := strings.Cut(handlerOf(t, "syncAccounts"), "check for new mail")
+	if strings.Contains(before, "try") {
+		t.Error("the first request is inside a try")
 	}
 }
 

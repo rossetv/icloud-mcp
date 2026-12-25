@@ -221,6 +221,20 @@ func (m *Mailer) Accounts(ctx context.Context) ([]Account, error) {
 	return out, nil
 }
 
+// Sync asks Mail to fetch new mail for every account and returns how many it asked for.
+// Mail only queues the work: nothing says that anything has arrived.
+func (m *Mailer) Sync(ctx context.Context) (int, error) {
+	v, err := m.call(ctx, "syncAccounts")
+	if err != nil {
+		return 0, err
+	}
+	n, ok := v.(int64)
+	if !ok {
+		return 0, errors.New("unreadable result from Mail")
+	}
+	return int(n), nil
+}
+
 // Compose saves a new message to Drafts, or sends it.
 func (m *Mailer) Compose(ctx context.Context, d Draft) (Acted, error) {
 	from, to, cc, bcc, err := d.addresses()

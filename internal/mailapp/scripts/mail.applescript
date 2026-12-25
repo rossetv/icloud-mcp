@@ -13,6 +13,26 @@ on listAccounts()
 	end timeout
 end listAccounts
 
+-- Both requests only queue the work and return at once. The first stands outside any try,
+-- so that a missing permission is reported.
+on syncAccounts()
+	with timeout of 30 seconds
+		tell application "Mail"
+			check for new mail
+			set n to 0
+			repeat with a in accounts
+				try
+					if enabled of a then
+						synchronize with (contents of a)
+						set n to n + 1
+					end if
+				end try
+			end repeat
+			return n
+		end tell
+	end timeout
+end syncAccounts
+
 on composeMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts, pSend)
 	with timeout of 120 seconds
 		set m to my buildMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts)
