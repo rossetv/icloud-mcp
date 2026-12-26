@@ -1,9 +1,12 @@
 package mcp
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +20,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
+	"github.com/rossetv/icloud-mcp/internal/native/heic"
 	"github.com/rossetv/icloud-mcp/internal/upload"
 	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
@@ -38,8 +42,9 @@ type copyRig struct {
 	messages *fakeMessages
 	h        http.Handler
 
-	mu  sync.Mutex
-	got []gotFile
+	mu     sync.Mutex
+	got    []gotFile
+	limits map[string]config.JPEG
 }
 
 func (r *copyRig) received() []gotFile {
@@ -69,7 +74,8 @@ func newCopyRig(t *testing.T, store *waiting.Store, listOwn bool) *copyRig {
 	for _, p := range listed {
 		local[p] = srv.URL + "/drop"
 	}
-	jpeg := config.Config{UploadJPEG: map[string]config.JPEG{jpegApp: {MaxSide: 64}}}.JPEGFor
+	r.limits = map[string]config.JPEG{jpegApp: {MaxSide: 64}}
+	jpeg := func(prefix string) (config.JPEG, bool) { return config.Config{UploadJPEG: r.limits}.JPEGFor(prefix) }
 	c := NewCopies(upload.New(listed, local), jpeg, ownApp, store)
 	r.h = newHandler(t, testDeps(r.mail.audit,
 		MailTools(r.mail.store, r.mail.app, r.mail.markers, r.mail.stage, c),
@@ -195,6 +201,78 @@ func TestAHEICPhotoBecomesAJPEGOnlyForAnAppThatWantsOne(t *testing.T) {
 	text := callTool(t, r.h, driveCopyTool, map[string]any{"path": "IMG_1.HEIC", "link": jpegApp + uploadToken}).text()
 	if !strings.Contains(text, "nothing was sent") || len(r.received()) != 2 {
 		t.Errorf("a broken photo: %q", text)
+	}
+}
+
+// jpegPhoto is a JPEG of that size, with a progressive frame header when asked.
+// Nothing here opens its picture, so that header need not fit the scan.
+func jpegPhoto(t *testing.T, w, h int, progressive bool) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, w, h)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if progressive {
+		return bytes.Replace(b.Bytes(), []byte{0xff, 0xc0}, []byte{0xff, 0xc2}, 1)
+	}
+	return b.Bytes()
+}
+
+// A test binary has no photo helper, so a JPEG that is sent to it is refused:
+// that tells which ones would be made smaller.
+func TestOnlyAJPEGOverAnAppsLimitsGoesToTheHelper(t *testing.T) {
+	wide := jpegPhoto(t, 96, 32, false)
+	side, both := config.JPEG{MaxSide: 64}, config.JPEG{MaxSide: 200, MaxBytes: len(wide) - 1}
+	for name, c := range map[string]struct {
+		limits config.JPEG
+		off    bool
+		file   []byte
+		want   string // what the refusal says; empty for a file sent as it is
+	}{
+		"over by the side":      {limits: side, file: wide, want: "photo helper could not be started"},
+		"tall":                  {limits: side, file: jpegPhoto(t, 32, 96, false), want: "photo helper could not be started"},
+		"over by bytes only":    {limits: both, file: wide, want: "photo helper could not be started"},
+		"progressive":           {limits: side, file: jpegPhoto(t, 96, 32, true), want: "photo helper could not be started"},
+		"cut":                   {limits: side, file: wide[:len(wide)-2], want: "the photo cannot be read"},
+		"inside both":           {limits: config.JPEG{MaxSide: 96, MaxBytes: len(wide)}, file: wide},
+		"no limits set":         {file: jpegPhoto(t, 5000, 8, false)},
+		"helper off":            {limits: side, off: true, file: wide},
+		"header cannot be read": {limits: config.JPEG{MaxBytes: 4}, file: wide[:20]},
+	} {
+		heic.UseHelper(!c.off)
+		r := newCopyRig(t, nil, false)
+		r.limits[jpegApp] = c.limits
+		r.drive.file = c.file
+		res := callTool(t, r.h, driveCopyTool, map[string]any{"path": "IMG.JPEG", "link": jpegApp + uploadToken})
+		got := r.received()
+		switch {
+		case c.want != "":
+			if text := res.text(); !res.IsError || !strings.Contains(text, c.want) || len(got) != 0 {
+				t.Errorf("%s: %d sent: %q", name, len(got), text)
+			}
+		case res.IsError || len(got) != 1 || !bytes.Equal(got[0].body, c.file) || got[0].header.Get("X-Drop-Name") != "IMG.JPEG":
+			t.Errorf("%s: not sent as it is: %s", name, res.text())
+		}
+	}
+	heic.UseHelper(false)
+}
+
+func TestTheCopyToolsSayThatAPhotoIsMadeSmallerOnlyWhereItIs(t *testing.T) {
+	defer heic.UseHelper(false)
+	for name, c := range map[string]struct {
+		on     bool
+		limits config.JPEG
+		want   bool
+	}{
+		"helper and limits": {on: true, limits: config.JPEG{MaxBytes: 1}, want: true},
+		"helper off":        {limits: config.JPEG{MaxSide: 64}},
+		"no limits":         {on: true},
+	} {
+		heic.UseHelper(c.on)
+		copies := NewCopies(upload.New([]string{jpegApp}, nil), func(string) (config.JPEG, bool) { return c.limits, true }, "", nil)
+		if got := strings.Contains(copies.describe(), "made smaller"); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

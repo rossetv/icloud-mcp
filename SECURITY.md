@@ -130,7 +130,8 @@ The audit log holds Drive file paths, since those are the ids of files.
 PDFs come from strangers, and a small one can expand to gigabytes, so the reader in `internal/pdf` is a copy with
 [limits added](internal/pdf/README.md).
 
-HEIC photos come from strangers too. A photo copied to an app in [`upload_jpeg`](docs/connect.md#upload-links) is
+Photos come from strangers too. A HEIC photo copied to an app in [`upload_jpeg`](docs/connect.md#upload-links) is
 converted by the app itself, or, with `heic_helper`, by a separate sandboxed program with no access to files, the
-network, mail or messages. What that program answers with is taken only if it begins as a JPEG does and is at most
-64 MiB.
+network, mail or messages. A JPEG over such an app's limits is made smaller by that program only; the app itself reads
+no more of it than its header and the marks between its parts. What that program answers with is taken only if it
+begins as a JPEG does and is at most 64 MiB.

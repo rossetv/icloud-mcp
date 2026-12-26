@@ -90,6 +90,58 @@ func TestOnlyAWholePhotoIsConverted(t *testing.T) {
 	}
 }
 
+// Segments of a made-up JPEG: a table, a scan's header and the scan's data,
+// with a stuffed byte, a restart marker and a fill byte in it.
+const (
+	soi   = "\xff\xd8"
+	app   = "\xff\xe1\x00\x08\xff\xd8ab\xff\xd9" // holds a thumbnail with an end of its own
+	table = "\xff\xdb\x00\x04ab"
+	sos   = "\xff\xda\x00\x04ab"
+	scan  = "12\xff\x0034\xff\xd056\xff"
+	eoi   = "\xff\xd9"
+)
+
+var jpegs = map[string]struct {
+	file string
+	want bool
+}{
+	"one scan":                  {soi + app + table + sos + scan + eoi, true},
+	"several scans":             {soi + table + sos + scan + table + sos + scan + eoi, true},
+	"data after the end":        {soi + sos + scan + eoi + "a phone's own" + soi, true},
+	"padding between segments":  {soi + table + "\x00\x00\xff\xff" + sos + scan + eoi, true},
+	"only the thumbnail ends":   {soi + app + sos + scan, false},
+	"cut in the scan":           {soi + sos + "12\xff\x0034", false},
+	"cut between two scans":     {soi + sos + scan + table, false},
+	"cut, then a whole one":     {soi + table + sos + "12" + soi + table + sos + scan + eoi, false},
+	"cut in a later segment":    {soi + sos + scan + "\xff\xdb\x00\x40ab" + eoi, false},
+	"cut in a length":           {soi + sos + scan + "\xff\xdb\x00", false},
+	"a length that cannot be":   {soi + "\xff\xdb\x00\x01" + sos + scan + eoi, false},
+	"ends before any scan":      {soi + table + eoi, false},
+	"only the start":            {soi + "\xff", false},
+	"no start":                  {sos + scan + eoi, false},
+	"nothing":                   {"", false},
+	"the end inside the header": {soi + "\xff\xda\x00\x04\xff\xd9", false},
+}
+
+func TestOnlyAJPEGThatReachesItsEndIsWhole(t *testing.T) {
+	for name, c := range jpegs {
+		if got := wholeJPEG([]byte(c.file)); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func FuzzWholeJPEG(f *testing.F) {
+	for _, c := range jpegs {
+		f.Add([]byte(c.file))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if wholeJPEG(data) && !bytes.Contains(data, []byte(eoi)) {
+			t.Errorf("whole without an end: %x", data)
+		}
+	})
+}
+
 func box(kind string, body ...string) string {
 	b := strings.Join(body, "")
 	return string(binary.BigEndian.AppendUint32(nil, uint32(8+len(b)))) + kind + b

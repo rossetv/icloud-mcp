@@ -101,6 +101,11 @@ func TestInsideTheBundle(t *testing.T) {
 		}
 		here[maxBytes] = string(out)
 	}
+	jpg := sideways(t)
+	smaller, err := run(context.Background(), jpg, 32, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	UseHelper(true)
 	same := func(name string, maxBytes int) {
 		t.Helper()
@@ -117,6 +122,9 @@ func TestInsideTheBundle(t *testing.T) {
 	}
 	same("whole", 0)
 	same("made smaller", 900)
+	if out, err := ToJPEG(context.Background(), jpg, 32, 0); err != nil || !bytes.Equal(out, smaller) {
+		t.Fatalf("a JPEG: %d bytes, %v; want the %d made in this process", len(out), err, len(smaller))
+	}
 
 	huge := bytes.Clone(data)
 	for i := 0; i+16 <= len(huge); i++ {

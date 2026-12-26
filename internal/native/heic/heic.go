@@ -1,5 +1,6 @@
 // Package heic turns HEIC and HEIF photos into JPEGs through ImageIO, in this
-// process or in the photo helper inside the app bundle.
+// process or in the photo helper inside the app bundle. The helper also makes a
+// JPEG smaller.
 package heic
 
 import (
@@ -17,14 +18,14 @@ import (
 const maxTries = 8
 
 var (
-	errRead   = errors.New("the HEIC photo cannot be read")
-	errPixels = errors.New("the HEIC photo has too many pixels to convert")
-	errWrite  = errors.New("the HEIC photo could not be turned into a JPEG")
-	errBytes  = errors.New("the HEIC photo cannot be made small enough to send")
+	errRead   = errors.New("the photo cannot be read")
+	errPixels = errors.New("the photo has too many pixels to convert")
+	errWrite  = errors.New("the photo could not be turned into a JPEG")
+	errBytes  = errors.New("the photo cannot be made small enough to send")
 
-	errNoHelper = errors.New("the HEIC photo was not converted: the photo helper could not be started")
-	errStopped  = errors.New("the HEIC photo was not converted: the photo helper stopped while reading it")
-	errSlow     = errors.New("the HEIC photo was not converted: the photo helper took too long")
+	errNoHelper = errors.New("the photo was not converted: the photo helper could not be started")
+	errStopped  = errors.New("the photo was not converted: the photo helper stopped while reading it")
+	errSlow     = errors.New("the photo was not converted: the photo helper took too long")
 )
 
 // slot holds a token during a conversion: one decoded photo at a time.
@@ -36,6 +37,9 @@ var useHelper atomic.Bool
 // or, as at the start, in this process. A photo the helper cannot convert is an
 // error; it is never converted here instead.
 func UseHelper(on bool) { useHelper.Store(on) }
+
+// HelperOn reports whether photos are converted in the photo helper.
+func HelperOn() bool { return useHelper.Load() }
 
 // sample is a small photo for CheckHelper.
 //
@@ -99,18 +103,21 @@ func JPEGName(name string) string {
 	return name + ".jpg"
 }
 
-// ToJPEG turns a HEIC photo into an upright sRGB JPEG that carries none of the
-// photo's metadata. maxSide bounds the longer side in pixels and maxBytes the
-// size of the JPEG; 0 means no bound. Its errors can be shown to the person,
-// except the context's own.
+// ToJPEG turns a HEIC photo, or with the helper on a JPEG, into an upright sRGB
+// JPEG that carries none of the photo's metadata. maxSide bounds the longer side
+// in pixels and maxBytes the size of the JPEG; 0 means no bound. Its errors can
+// be shown to the person, except the context's own.
 func ToJPEG(ctx context.Context, data []byte, maxSide, maxBytes int) ([]byte, error) {
-	if !Is(data) || !whole(data) {
+	helper := useHelper.Load()
+	// A stranger's JPEG is opened by the helper only.
+	takes := Is(data) && whole(data) || helper && wholeJPEG(data)
+	if !takes {
 		return nil, errRead
 	}
-	return run(ctx, data, maxSide, maxBytes, useHelper.Load())
+	return run(ctx, data, maxSide, maxBytes, helper)
 }
 
-// run converts a whole HEIC photo, one at a time.
+// run converts a whole photo, one at a time.
 func run(ctx context.Context, data []byte, maxSide, maxBytes int, helper bool) ([]byte, error) {
 	select {
 	case slot <- struct{}{}:

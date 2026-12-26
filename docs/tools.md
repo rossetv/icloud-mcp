@@ -97,7 +97,8 @@ are written with stay. A message and subject are trimmed, spare spaces and more 
 the app asks; what it asks about is what goes.
 
 A HEIC photo copied to an app listed in [`upload_jpeg`](connect.md#upload-links) arrives as a JPEG, upright and without
-its place or other metadata. Otherwise it goes as it is.
+its place or other metadata. So does a JPEG over that app's limits, made smaller, when `heic_helper` is on. Otherwise a
+photo goes as it is.
 
 If an answer says a file may have been sent, look in Sent or in the conversation, and do not send it again. By iMessage
 the file goes first, then the text; whether the text arrives is not checked.

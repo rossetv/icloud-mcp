@@ -1,6 +1,9 @@
 package heic
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 // whole reports whether no part of the picture is missing. ImageIO calls a cut
 // photo complete and draws the missing picture white, so it cannot be asked.
@@ -19,6 +22,45 @@ func whole(data []byte) bool {
 		})
 	})
 	return !missing && (located || walked)
+}
+
+// wholeJPEG reports whether data is a JPEG that runs as far as the end of its
+// main picture. It steps over each segment, a thumbnail inside one with it, and
+// what follows the end is left alone: phones add their own there.
+func wholeJPEG(data []byte) bool {
+	if !bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) {
+		return false
+	}
+	scanned := false
+	for i := 2; i+1 < len(data); {
+		// What is no marker is the data of a scan, or padding.
+		m := data[i+1]
+		if data[i] != 0xff || m == 0xff {
+			i++
+			continue
+		}
+		i += 2
+		switch {
+		case m == 0xd9:
+			return scanned
+		case m == 0xd8:
+			// Another picture starts before this one ended: this one is cut.
+			return false
+		case m <= 0x01 || m >= 0xd0 && m <= 0xd7:
+			// A stuffed byte, a restart marker and their like have no length.
+		default:
+			if len(data)-i < 2 {
+				return false
+			}
+			n := int(binary.BigEndian.Uint16(data[i:]))
+			if n < 2 || n > len(data)-i {
+				return false
+			}
+			i += n
+			scanned = scanned || m == 0xda
+		}
+	}
+	return false
 }
 
 // boxes calls ok for each ISO box in data, and reports whether all passed and
