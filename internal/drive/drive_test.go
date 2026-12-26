@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1201,6 +1202,28 @@ func TestWriteRemovesOnlyOldLeftoverTempFiles(t *testing.T) {
 	}
 	if _, err := os.Lstat(link); err != nil {
 		t.Error("link removed")
+	}
+}
+
+// Run with the race detector, which sees a fetch given up on and the caller touch the same memory.
+func TestACopyGivenUpOnSharesNothingWithItsFetch(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "made up")
+	e.d.dataless = func(fs.FileInfo) bool { return true }
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	to := t.TempDir()
+	for i := range 40 {
+		if n, err := e.d.CopyTo(gone, "a.txt", filepath.Join(to, strconv.Itoa(i))); err != nil && n != 0 {
+			t.Fatalf("%d bytes with %v", n, err)
+		}
+		// Every slot taken and given back: the fetch has ended.
+		for range cap(e.d.downloads) {
+			e.d.downloads <- struct{}{}
+		}
+		for range cap(e.d.downloads) {
+			<-e.d.downloads
+		}
 	}
 }
 

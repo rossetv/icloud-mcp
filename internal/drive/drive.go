@@ -511,24 +511,25 @@ func (d *Drive) FileSince(ctx context.Context, p string) (data []byte, name stri
 }
 
 // CopyTo makes the new file dst hold what the file at p holds, as CloneFile does, and gives its size.
-func (d *Drive) CopyTo(ctx context.Context, p, dst string) (size int64, err error) {
+func (d *Drive) CopyTo(ctx context.Context, p, dst string) (int64, error) {
 	t, fi, err := d.file(p)
 	if err != nil {
 		return 0, err
 	}
+	var copied int64 // a fetch given up on may still write it
 	err = d.fetch(ctx, d.dataless(fi), func() error {
 		f, _, err := openFile(t)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = f.Close() }()
-		size, err = CloneFile(f, dst)
+		copied, err = CloneFile(f, dst)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	return size, nil
+	return copied, nil
 }
 
 // CloneFile makes dst, which must not exist, a private copy of src without holding the content in
