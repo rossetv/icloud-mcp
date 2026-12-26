@@ -66,10 +66,13 @@ jobs:
           [ "${#ents[@]}" -eq 1 ] || { echo "expected one packaging/*.entitlements file" >&2; exit 1; }
           app="$RUNNER_TEMP/out/iCloud MCP.app"
           [ -d "$app" ] || { echo "bundle not found" >&2; exit 1; }
+          [ -x "$app/Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc/Contents/MacOS/photo-helper" ] ||
+            { echo "photo helper not found in the bundle" >&2; exit 1; }
           name="icloud-mcp-$VERSION-darwin-$ARCH"
           mkdir -p "$RUNNER_TEMP/pack/$name" dist
           cp -R "$app" "$RUNNER_TEMP/pack/$name/"
           cp "${ents[0]}" "$RUNNER_TEMP/pack/$name/entitlements.plist"
+          cp packaging/photo-helper/photo.entitlements "$RUNNER_TEMP/pack/$name/photo-helper.entitlements.plist"
           cp "$app/Contents/Info.plist" "$RUNNER_TEMP/pack/$name/Info.plist"
           COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "dist/$name.tar.gz" -C "$RUNNER_TEMP/pack" "$name"
 

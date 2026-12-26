@@ -82,7 +82,12 @@ esac
 EOF
 stub codesign <<'EOF'
 case " $* " in
-*" -d "*) cat "$T/ctl/signed.plist" ;;
+*" -d "*)
+	case "${*: -1}" in
+	*.xpc) cat "$T/ctl/signed-helper.plist" ;;
+	*) cat "$T/ctl/signed.plist" ;;
+	esac
+	;;
 esac
 EOF
 # security -i reads its commands from stdin: only the command's name is logged, never the password.
@@ -205,11 +210,18 @@ if [ "$1" = print ]; then
 fi
 EOF
 
-# --- releases: the shipped one, and one that asks for an extra entitlement.
+# --- releases: the shipped one, ones that ask for an extra entitlement, and one without the helper.
 ents="$repo/packaging/icloud-mcp.entitlements"
+helper_ents="$repo/packaging/photo-helper/photo.entitlements"
+helper_path="Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc"
+broaden() { # entitlements, output
+	sed 's|<dict>|<dict><key>com.apple.security.files.downloads.read-write</key><true/>|' "$1" >"$2"
+}
 broad="$tmp/broad.entitlements"
-sed 's|<dict>|<dict><key>com.apple.security.files.downloads.read-write</key><true/>|' "$ents" >"$broad"
-make_release() { # name, entitlements
+broaden "$ents" "$broad"
+broad_helper="$tmp/broad-helper.entitlements"
+broaden "$helper_ents" "$broad_helper"
+make_release() { # name, entitlements, the helper's (none: no helper)
 	local d="$tmp/fx/$1/icloud-mcp-1.2.3-darwin-arm64"
 	mkdir -p "$d/iCloud MCP.app/Contents/MacOS"
 	cp "$repo/packaging/Info.plist" "$d/iCloud MCP.app/Contents/Info.plist"
@@ -217,11 +229,19 @@ make_release() { # name, entitlements
 	printf '#!/bin/sh\n' >"$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
 	chmod +x "$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
 	cp "$2" "$d/entitlements.plist"
+	if [ -n "${3:-}" ]; then
+		mkdir -p "$d/iCloud MCP.app/$helper_path/Contents/MacOS"
+		printf '#!/bin/sh\n' >"$d/iCloud MCP.app/$helper_path/Contents/MacOS/photo-helper"
+		chmod +x "$d/iCloud MCP.app/$helper_path/Contents/MacOS/photo-helper"
+		cp "$3" "$d/photo-helper.entitlements.plist"
+	fi
 	tar -czf "$tmp/fx/$1.tar.gz" -C "$tmp/fx/$1" "icloud-mcp-1.2.3-darwin-arm64"
 	shasum -a 256 "$tmp/fx/$1.tar.gz" | awk '{print $1}'
 }
-sha="$(make_release good "$ents")"
-broad_sha="$(make_release broad "$broad")"
+sha="$(make_release good "$ents" "$helper_ents")"
+broad_sha="$(make_release broad "$broad" "$helper_ents")"
+broad_helper_sha="$(make_release broad-helper "$ents" "$broad_helper")"
+alone_sha="$(make_release no-helper "$ents")"
 
 # --- each test gets a fresh Mac in its own folder.
 n=0
@@ -242,6 +262,7 @@ fresh() {
 	echo v3.1.5 >"$T/ctl/cosign-version"
 	echo 0 >"$T/ctl/cosign-status"
 	cp "$ents" "$T/ctl/signed.plist"
+	cp "$helper_ents" "$T/ctl/signed-helper.plist"
 	: >"$keychain"
 	chmod 0600 "$keychain"
 	install_args=(--version 1.2.3 --sha256 "$sha" --identity "Local Signer" --keychain "$keychain" --user testowner)
@@ -289,6 +310,10 @@ called "^launchctl bootstrap gui/4242 $agent\$" || fail "install: agent not boot
 called '^cosign verify-blob .*--certificate-identity https://github\.com/rossetv/icloud-mcp/\.github/workflows/release\.yml@refs/heads/main --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com ' ||
 	fail "install: signature not checked against the main-branch workflow"
 called "^codesign --force .*--entitlements $ents -s Local Signer " || fail "install: not signed with the checkout's entitlements"
+helper_at="$(grep -nE "^codesign --force .*--entitlements $helper_ents -s Local Signer .*/$helper_path\$" "$T/calls" | cut -d: -f1)"
+app_at="$(grep -nE "^codesign --force .*--entitlements $ents -s Local Signer " "$T/calls" | cut -d: -f1)"
+[ -n "$helper_at" ] && [ "$helper_at" -lt "$app_at" ] || fail "install: photo helper not signed with its own entitlements before the app"
+[ -x "$app/$helper_path/Contents/MacOS/photo-helper" ] || fail "install: photo helper not in place"
 called '^chown -R root:wheel .*/stage/iCloud MCP\.app$' || fail "install: app not root-owned before it is moved into place"
 called '^ditto .*/stage/iCloud MCP\.app$' || fail "install: app not staged in the work folder"
 grep -E '^(ditto|chown|chmod) ' "$T/calls" | grep -qF "$mac/Applications" && fail "install: copied or changed something under /Applications before the move"
@@ -419,6 +444,28 @@ run install.sh "${install_args[@]}"
 expect_refused "broadened signature"
 [ ! -e "$app" ] && [ ! -e "$app.new" ] || fail "broadened signature: app installed"
 
+# --- the photo helper: a release without it, or with other entitlements for it, is refused.
+fresh
+echo "$tmp/fx/no-helper.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]/$sha/$alone_sha}"
+expect_refused "release without the helper"
+case "$out" in *"missing the photo helper"*) ;; *) fail "release without the helper: no plain message: $out" ;; esac
+expect_untouched "release without the helper"
+fresh
+echo "$tmp/fx/broad-helper.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]/$sha/$broad_helper_sha}"
+expect_refused "broadened helper in the release"
+expect_untouched "broadened helper in the release"
+
+# --- a helper signed with more than the checkout's, or with nothing at all, is refused.
+for signed in "$broad_helper" /dev/null; do
+	fresh
+	cp "$signed" "$T/ctl/signed-helper.plist"
+	run install.sh "${install_args[@]}"
+	expect_refused "helper signed as $signed"
+	[ ! -e "$app" ] || fail "helper signed as $signed: app installed"
+done
+
 # --- a symbolic link at any path the install writes is refused, and its target left alone.
 for rel in "Applications/iCloud MCP.app" \
 	"Library/Application Support/icloud-mcp/gateway-secret" \
@@ -451,6 +498,8 @@ checkout_refused "checkout folder not root's" "$repo" install.sh "${install_args
 checkout_refused "config example not root's" "$deploy/config.example.json" install.sh "${install_args[@]}"
 checkout_refused "entitlements not root's" "$repo/packaging/icloud-mcp.entitlements" install.sh "${install_args[@]}"
 checkout_refused "packaging folder not root's" "$repo/packaging" install.sh "${install_args[@]}"
+checkout_refused "helper entitlements not root's" "$repo/packaging/photo-helper/photo.entitlements" install.sh "${install_args[@]}"
+checkout_refused "helper's folder not root's" "$repo/packaging/photo-helper" install.sh "${install_args[@]}"
 checkout_refused "make-identity from a checkout not root's" "$repo" install.sh --make-identity --identity "Local Signer" --keychain "$tmp/none.keychain-db"
 checkout_refused "uninstall from a checkout not root's" "$repo" uninstall.sh --user testowner
 expect_untouched "checkout not root's"
