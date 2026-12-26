@@ -104,6 +104,10 @@ the file goes first, then the text; whether the text arrives is not checked.
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
 
+Mail itself marks a body set by a script as quoted text: a mail from `mail_send_new` or `mail_send_draft` arrives with
+your words unchanged but shown as a quotation (coloured in Mail, `> ` in the plain text). Replies and forwards set
+their text the same way, so this likely applies to them too.
+
 A search knows only the mail that Mail on this Mac has fetched, so one already in iCloud, above all in Junk, may be
 missing. `mail_sync` asks Mail to fetch for every account. It only asks: its answer does not say that mail has arrived,
 an account Mail cannot reach just then is skipped, and whether it brings Junk in is not confirmed.
@@ -112,7 +116,8 @@ To trace phishing or spam, `mail_inspect` shows one mail's header lines as writt
 text and address, hidden ones too, and the addresses of its remote images. It opens none of them; they are for
 reporting. It lists up to 500 headers, 500 links and 200 images, and says when it left some out, shortened one, or the
 mail is not all there. It also marks links and images as possibly incomplete when the mail's headers disagree about its
-body, or its HTML does not fully decode. It does not look into a mail attached to this one; it says how many there
+body, its HTML does not fully decode, or its svg or math leaves it uncertain which links are shown. It does not look
+into a mail attached to this one; it says how many there
 were. `mail_read` counts the links that its text does not show, not those inside an attached mail.
 
 `mail_read` shows only a mail's own text, and replies and forwards quote no more. It says how many mails are attached,
