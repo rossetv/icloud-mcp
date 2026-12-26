@@ -95,7 +95,7 @@ func TestFilenameCannotCarryAPath(t *testing.T) {
 
 func TestNestedMessageIsWalked(t *testing.T) {
 	m := parseFixture(t, "forwarded.eml")
-	if !strings.Contains(m.Text, "Forwarding this.") || !strings.Contains(m.Text, "Inner words.") {
+	if m.Text != "Forwarding this." {
 		t.Errorf("text = %q", m.Text)
 	}
 	var idx []string
@@ -280,6 +280,61 @@ func TestQuoteForReply(t *testing.T) {
 	m.Text = strings.Repeat("x\n", 1000)
 	if n := strings.Count(QuoteForReply(m), "\n"); n > maxQuoteLines+1 {
 		t.Errorf("lines = %d", n)
+	}
+}
+
+// Made-up mails, in the shapes Mail stores them, that carry a mail written by someone else.
+const (
+	attachedPlain = "Content-Type: message/rfc822\n\nSubject: theirs\nContent-Type: text/plain\n\nstranger's words\n"
+	// Mail keeps only the shape of an attached mail in a partial file: no headers, no bodies.
+	attachedStub = "Content-Type: message/rfc822\n\n--i\nContent-Type: text/plain\n\n\n--i\nContent-Type: application/pdf; name=a.pdf\n\n\n--i--\n"
+)
+
+func sentShape(attached string) string {
+	return "Content-Type: multipart/alternative; boundary=a\n\n--a\nContent-Type: text/plain\n\nown words\n" +
+		"--a\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: text/html\n\n<p>own words</p>\n" +
+		"--m\nContent-Disposition: attachment; filename=original.eml\nContent-Transfer-Encoding: binary\n" + attached +
+		"--m\nContent-Type: text/html\n\n<p></p>\n--m--\n--a--\n"
+}
+
+func TestAnAttachedMailsTextIsNeverTheBody(t *testing.T) {
+	mixed := func(parts ...string) string {
+		return "Content-Type: multipart/mixed; boundary=b\n\n--b\n" + strings.Join(parts, "--b\n") + "--b--\n"
+	}
+	for _, c := range []struct{ name, raw, want string }{
+		{"own body in HTML only", mixed("Content-Type: text/html\n\n<p>own words</p>\n", attachedPlain), "own words"},
+		{"own plain and HTML around it", sentShape(attachedPlain), "own words"},
+		{"a stub of it", sentShape(attachedStub), "own words"},
+		{"shown inline", mixed("Content-Type: text/plain\n\nown words\n", "Content-Disposition: inline\n"+attachedPlain), "own words"},
+		{"one inside another", mixed("Content-Type: text/plain\n\nown words\n",
+			"Content-Type: message/rfc822\n\nContent-Type: multipart/mixed; boundary=n\n\n--n\nContent-Type: text/plain\n\nstranger\n--n\n"+
+				attachedPlain+"--n--\n"), "own words"},
+		{"nothing but an attached mail", attachedPlain, ""},
+	} {
+		m, err := Parse(strings.NewReader(c.raw), Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Text != c.want {
+			t.Errorf("%s: text = %q", c.name, m.Text)
+		}
+		if q := QuoteForReply(m); strings.Contains(q, "stranger") {
+			t.Errorf("%s: quoted %q", c.name, q)
+		}
+		if len(m.Parts) == 0 || m.Parts[0].ContentType != "message/rfc822" {
+			t.Errorf("%s: parts = %+v", c.name, m.Parts)
+		}
+	}
+}
+
+func TestASearchReadsTheOwnTextAndTheAttachedMails(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/html\n\n<p>own words</p>\n--b\n" + attachedPlain + "--b--\n"
+	m, err := Parse(strings.NewReader(raw), Limits{TextOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.Text, "own words") || !strings.Contains(m.Text, "stranger's words") || len(m.Parts) != 0 {
+		t.Errorf("text = %q, parts %+v", m.Text, m.Parts)
 	}
 }
 

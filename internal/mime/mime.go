@@ -14,6 +14,7 @@ import (
 	"net/mail"
 	"net/textproto"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ type Limits struct {
 	MaxTextChars       int
 	MaxHeaderBytes     int
 	MaxAttachmentBytes int
-	// TextOnly skips every part that is not body text: Parts stays empty.
+	// TextOnly is a search's reading: it skips every part that is not text, so Parts stays
+	// empty, and Text also holds the text of attached mails, which a search should find.
 	TextOnly bool
 }
 
@@ -107,6 +109,7 @@ type Part struct {
 	Size        int // decoded bytes
 	ContentID   string
 	Missing     bool // body is not stored in the message (partial emlx)
+	Stub        bool // an attached mail without its headers or content, as a partial emlx keeps it
 }
 
 // Message is a parsed mail message.
@@ -122,9 +125,9 @@ type Message struct {
 	InReplyTo  string
 	References []string
 
-	Text       string
-	Truncated  bool // Text was cut at MaxTextChars
-	Incomplete bool // a size, part-count or depth limit left something out
+	Text       string // never holds the text of an attached mail, except under Limits.TextOnly
+	Truncated  bool   // Text was cut at MaxTextChars
+	Incomplete bool   // a size, part-count or depth limit left something out
 	Parts      []Part
 }
 
@@ -316,17 +319,23 @@ type hit struct {
 	data []byte
 }
 
+// bodyText is the text collected for one mail: the message itself or one attached to it.
+type bodyText struct {
+	plain []string
+	html  []string
+	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing join would keep.
+	plainBytes, htmlBytes int
+}
+
 type walker struct {
 	lim   Limits
 	msg   *Message
 	count int
-	plain []string
-	html  []string
-	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing finish would keep.
-	plainBytes, htmlBytes int
-	target                string
-	keep                  int // ordinal of the part list entry whose bytes to keep; -1 none
-	hit                   *hit
+	bodyText
+	attachedTexts []string // the texts of attached mails, kept only under TextOnly
+	target        string
+	keep          int // ordinal of the part list entry whose bytes to keep; -1 none
+	hit           *hit
 	// shown, when set, is given every HTML part a mail program shows as the body,
 	// and nothing else is collected.
 	shown    func(params map[string]string, cte string, body []byte)
@@ -360,10 +369,20 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 		if !w.lim.TextOnly || w.target != "" {
 			p := w.partInfo(ct, h, path)
 			p.Size = len(data)
+			p.Stub = isStub(data)
 			w.record(p, data, false)
 		}
 		ih, ib, _ := splitEntity(data, w.lim.MaxHeaderBytes)
+		// What a stranger wrote in an attached mail must not pass as the sender's words.
+		own := w.bodyText
+		w.bodyText = bodyText{}
 		w.entity(ih, ib, path+".1", depth+1)
+		if w.lim.TextOnly && w.target == "" {
+			text, cut := w.join(w.lim.MaxTextChars)
+			w.attachedTexts = append(w.attachedTexts, text)
+			w.msg.Truncated = w.msg.Truncated || cut
+		}
+		w.bodyText = own
 	default:
 		if strings.HasPrefix(ct, "multipart/") {
 			ct = "text/plain"
@@ -523,21 +542,50 @@ func (w *walker) record(p Part, data []byte, isText bool) {
 	}
 }
 
-func (w *walker) finish() {
-	text := strings.Join(w.plain, "\n\n")
-	if strings.TrimSpace(text) == "" && len(w.html) > 0 {
-		var cut bool
-		text, cut = htmlToText(strings.NewReader(strings.Join(w.html, "\n")), w.lim.MaxTextChars)
-		w.msg.Truncated = cut || w.htmlBytes >= w.lim.MaxTextChars*4 // leaf keeps no more of the source
+// isStub reports whether an attached mail is stored as bare boundary lines and part headers.
+func isStub(data []byte) bool {
+	line, _, _ := bytes.Cut(bytes.TrimLeft(data, "\r\n"), []byte("\n"))
+	return len(line) == 0 || bytes.HasPrefix(line, []byte("--")) && !bytes.Contains(line, []byte(":"))
+}
+
+// join makes one text of what was collected, of at most max characters.
+func (t *bodyText) join(max int) (text string, cut bool) {
+	text = strings.Join(t.plain, "\n\n")
+	if strings.TrimSpace(text) == "" && len(t.html) > 0 {
+		text, cut = htmlToText(strings.NewReader(strings.Join(t.html, "\n")), max)
+		cut = cut || t.htmlBytes >= max*4 // leaf keeps no more of the source
 	} else {
 		text = cleanText(text)
 	}
 	text = strings.TrimSpace(text)
-	if utf8.RuneCountInString(text) > w.lim.MaxTextChars {
-		text = cutRunes(text, w.lim.MaxTextChars)
-		w.msg.Truncated = true
+	if utf8.RuneCountInString(text) > max {
+		text, cut = cutRunes(text, max), true
 	}
-	w.msg.Text = text
+	return text, cut
+}
+
+func (w *walker) finish() {
+	text, cut := w.join(w.lim.MaxTextChars)
+	if len(w.attachedTexts) > 0 {
+		text = strings.TrimSpace(strings.Join(append([]string{text}, w.attachedTexts...), "\n\n"))
+		if utf8.RuneCountInString(text) > w.lim.MaxTextChars {
+			text, cut = cutRunes(text, w.lim.MaxTextChars), true
+		}
+	}
+	w.msg.Text, w.msg.Truncated = text, w.msg.Truncated || cut
+}
+
+// AttachedMails counts the mails attached to the message itself, given its parts as
+// listed: one inside another goes along with it.
+func AttachedMails(parts []Part) int {
+	var found []string // their part indexes; a mail's parts follow it
+	for _, p := range parts {
+		inside := slices.ContainsFunc(found, func(i string) bool { return strings.HasPrefix(p.Index, i+".") })
+		if !inside && (p.ContentType == "message/rfc822" || strings.HasSuffix(strings.ToLower(p.Filename), ".eml")) {
+			found = append(found, p.Index)
+		}
+	}
+	return len(found)
 }
 
 func cutRunes(s string, n int) string {
