@@ -335,6 +335,9 @@ func TestUploadDoors(t *testing.T) {
 		"bound file": func(t *testing.T, u uploadEnv) {
 			code, id := u.uploadLink(t)
 			errorIs(t, u.do(upload(code, other)), http.StatusUnprocessableEntity, uploadOther+uploadAgain)
+			if !strings.Contains(uploadAgain, "size_bytes") {
+				t.Errorf("the argument for the size is not named: %q", uploadAgain)
+			}
 			if _, status := u.store.Lookup(id); status != waiting.Waiting {
 				t.Errorf("status of the file: %v", status)
 			}

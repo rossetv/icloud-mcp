@@ -32,7 +32,7 @@ const (
 
 // What follows the reason of a try that stored nothing.
 const (
-	uploadAgain = "the command still works until its upload_by time: run it once more with exactly the file you described, or call create_upload_link again with this file's own sha256 and size"
+	uploadAgain = "the command still works until its upload_by time: run it once more with exactly the file you described, or call create_upload_link again with this file's own sha256 and size_bytes"
 	uploadLast  = "that was the last of this link's 5 tries: call create_upload_link again and upload the file once; if that fails too, stop and report it"
 )
 
