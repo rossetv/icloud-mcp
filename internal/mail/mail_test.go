@@ -721,6 +721,50 @@ func TestAttachmentStoredBesideMessageListsItsFileSize(t *testing.T) {
 	}
 }
 
+func TestAnAttachedMailKeptAsAStubHasTheSizeOfItsStoredFile(t *testing.T) {
+	raw := mixedHead + "Content-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"original.eml\"\r\n\r\n" +
+		"--i\r\nContent-Type: text/plain\r\n\r\n\r\n--i--\r\n\r\n--b--\r\n"
+	f := newFixture(t, true)
+	f.add(msg{id: 2, subject: "stored", partial: true, raw: raw})
+	f.add(msg{id: 3, subject: "not stored", partial: true, raw: raw})
+	stored := "Subject: theirs\r\n\r\nstranger's words\r\n"
+	dir := filepath.Join(f.home, "Library", "Mail", "V10", acct, "INBOX.mbox", "UUID", "Data")
+	f.write(filepath.Join(dir, "Attachments", "2", "2", "original.eml"), stored)
+	s := f.open()
+	ctx := context.Background()
+	for id, size := range map[int64]int{2: len(stored), 3: 0} {
+		m, err := s.Message(ctx, id)
+		if err != nil || len(m.Attachments) != 1 {
+			t.Fatalf("%d: %+v %v", id, m.Attachments, err)
+		}
+		if a := m.Attachments[0]; a.Size != size || a.Available != (size > 0) {
+			t.Errorf("%d: %+v", id, a)
+		}
+		if m.Text != "See file." || !m.HasAttachments || m.AttachedMails != 1 {
+			t.Errorf("%d: text %q, has attachments %v, attached mails %d", id, m.Text, m.HasAttachments, m.AttachedMails)
+		}
+	}
+	if data, _, err := s.AttachmentBytes(ctx, 2, 0); err != nil || string(data) != stored {
+		t.Errorf("stored: %q %v", data, err)
+	}
+	if _, _, err := s.AttachmentBytes(ctx, 3, 0); !errors.Is(err, ErrNotDownloaded) {
+		t.Errorf("not stored: %v", err)
+	}
+	p, err := s.Search(ctx, Query{Text: "See file"})
+	if err != nil || len(p.Items) != 2 {
+		t.Errorf("search: %v %v", ids(p.Items), err)
+	}
+}
+
+func TestSearchFindsTextInsideAnAttachedMail(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, subject: "a", raw: mixedHead + "Content-Type: message/rfc822\r\n\r\nSubject: theirs\r\n\r\nthe needle\r\n--b--\r\n"})
+	p, err := f.open().Search(context.Background(), Query{Text: "needle"})
+	if err != nil || !slices.Equal(ids(p.Items), []int64{1}) {
+		t.Errorf("got %v %v", ids(p.Items), err)
+	}
+}
+
 func TestEachPartOpensItsOwnStoredFile(t *testing.T) {
 	missing := func(name string) string {
 		return "Content-Type: text/plain; name=\"" + name + "\"\r\nContent-Disposition: attachment; filename=\"" + name + "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\r\n"

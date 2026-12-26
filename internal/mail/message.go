@@ -43,6 +43,7 @@ type Message struct {
 	Attachments   []AttachmentInfo
 	LinksNotShown int  // addresses in the HTML part that Text does not hold
 	LinksCut      bool // not every link could be read, so LinksNotShown may be low
+	AttachedMails int  // mails attached to this one, whose text Text does not hold
 }
 
 const (
@@ -267,11 +268,22 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	out.Cc = addrStrings(msg.Cc)
 	for i, p := range msg.Parts {
 		avail, size := !p.Missing, p.Size
-		if !avail && partial {
-			_, size, avail = partialFile(path, id, msg.Parts, i)
+		if partial {
+			// What a partial message holds of an attached mail is not that mail; its file is.
+			if p.Stub {
+				avail, size = false, 0
+			}
+			if !avail || p.ContentType == "message/rfc822" {
+				if _, n, ok := partialFile(path, id, msg.Parts, i); ok {
+					size, avail = n, true
+				}
+			}
 		}
 		out.Attachments = append(out.Attachments, AttachmentInfo{Index: i, Name: p.Filename, Type: p.ContentType, Size: size, Available: avail})
 	}
+	// Mail's own flag, in the summary, can miss an attached mail.
+	out.HasAttachments = out.HasAttachments || len(out.Attachments) > 0
+	out.AttachedMails = mime.AttachedMails(msg.Parts)
 	return out, nil
 }
 
@@ -424,6 +436,10 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 			if b, err := os.ReadFile(p); err == nil {
 				return b, part, nil
 			}
+		}
+		if part.Stub {
+			part.Size = 0
+			return nil, part, nil
 		}
 	}
 	if err != nil {
