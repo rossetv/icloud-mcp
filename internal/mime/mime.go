@@ -110,6 +110,7 @@ type Part struct {
 	ContentID   string
 	Missing     bool // body is not stored in the message (partial emlx)
 	Stub        bool // an attached mail without its headers or content, as a partial emlx keeps it
+	Cut         bool // the content does not decode to its end; set only where it was decoded
 }
 
 // Message is a parsed mail message.
@@ -325,6 +326,8 @@ type bodyText struct {
 	html  []string
 	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing join would keep.
 	plainBytes, htmlBytes int
+	// plainLost and htmlLost say that some of that text could not be decoded.
+	plainLost, htmlLost bool
 }
 
 type walker struct {
@@ -370,10 +373,10 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 			w.attached++ // an attached mail is not this mail's body
 			return
 		}
-		data := decode(body, h.Get("Content-Transfer-Encoding"))
+		data, whole := decodeWhole(body, h.Get("Content-Transfer-Encoding"))
 		if !w.lim.TextOnly || w.target != "" {
 			p := w.partInfo(ct, h, path)
-			p.Size = len(data)
+			p.Size, p.Cut = len(data), !whole
 			p.Stub = isStub(data)
 			w.record(p, data, false)
 		}
@@ -521,17 +524,20 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 		if *kept >= w.lim.MaxTextChars*4 {
 			return
 		}
-		text := toUTF8(decode(body, cte), params["charset"], w.lim.MaxTextChars*4-*kept)
+		data, whole := decodeText(body, cte, w.lim.MaxTextChars*4-*kept)
+		text := toUTF8(data, params["charset"], w.lim.MaxTextChars*4-*kept)
 		*kept += len(text)
 		if ct == "text/html" {
 			w.html = append(w.html, text)
+			w.htmlLost = w.htmlLost || !whole
 		} else {
 			w.plain = append(w.plain, text)
+			w.plainLost = w.plainLost || !whole
 		}
 		return
 	}
-	data := decode(body, cte)
-	p.Size = len(data)
+	data, whole := decodeWhole(body, cte)
+	p.Size, p.Cut = len(data), !whole
 	if !isText && len(body) == 0 {
 		p.Missing = true
 	}
@@ -565,9 +571,9 @@ func (t *bodyText) join(max int) (text string, cut bool) {
 	text = strings.Join(t.plain, "\n\n")
 	if strings.TrimSpace(text) == "" && len(t.html) > 0 {
 		text, cut = htmlToText(strings.NewReader(strings.Join(t.html, "\n")), max)
-		cut = cut || t.htmlBytes >= max*4 // leaf keeps no more of the source
+		cut = cut || t.htmlBytes >= max*4 || t.htmlLost // leaf keeps no more of the source
 	} else {
-		text = cleanText(text)
+		text, cut = cleanText(text), t.plainLost
 	}
 	text = strings.TrimSpace(text)
 	if utf8.RuneCountInString(text) > max {
@@ -766,14 +772,60 @@ func addresses(h textproto.MIMEHeader, key string) []Address {
 
 // decode undoes the content transfer encoding, leniently.
 func decode(body []byte, cte string) []byte {
+	data, _ := decodeWhole(body, cte)
+	return data
+}
+
+// decodeWhole is decode, and says whether it got to the end of body.
+func decodeWhole(body []byte, cte string) (data []byte, whole bool) {
 	switch strings.ToLower(strings.TrimSpace(cte)) {
 	case "base64":
-		return decodeBase64(body)
+		end := bytes.IndexByte(body, '=')
+		return decodeBase64(body), end < 0 || !goesOn(body[end:])
 	case "quoted-printable":
-		out, _ := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
-		return out
+		out, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err != nil {
+			// A last "=" continues a line onto nothing, which loses nothing.
+			last := bytes.TrimSuffix(bytes.TrimRight(body, " \t\r\n"), []byte("="))
+			_, rerr := io.Copy(io.Discard, quotedprintable.NewReader(bytes.NewReader(last)))
+			return out, rerr == nil
+		}
+		return out, true
 	}
-	return body
+	return body, true
+}
+
+// goesOn says that what follows base64 padding is more base64 and not, say, a
+// list's footer or a stray byte.
+func goesOn(rest []byte) bool {
+	more := false
+	for _, c := range rest {
+		switch {
+		case base64Alphabet[c]:
+			more = true
+		case !strings.ContainsRune("= \t\r\n", rune(c)):
+			return false
+		}
+	}
+	return more
+}
+
+// decodeText is decode for a body's text: where decode stops short it reads on,
+// as a mail program does. It returns at most limit bytes, and reads no more of
+// body than they can need, or a hostile one would take seconds.
+func decodeText(body []byte, cte string, limit int) (data []byte, whole bool) {
+	// The longest form, "=XX" with soft line breaks, takes under four bytes for one.
+	cut := len(body)/4 > limit
+	if cut {
+		body = body[:limit*4]
+	}
+	if data, whole = decodeWhole(body, cte); !whole {
+		data, whole = decodeShown(body, strings.ToLower(strings.TrimSpace(cte)))
+	}
+	if len(data) > limit {
+		data, cut = data[:limit], true
+	}
+	return data, whole && !cut
 }
 
 // decodedSize is len(decode(body, cte)) without building the result.

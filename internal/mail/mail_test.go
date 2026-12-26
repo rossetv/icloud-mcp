@@ -1032,3 +1032,17 @@ func TestNewSinceMarkerStoredInTheFutureStillReportsRecentReadMail(t *testing.T)
 		t.Errorf("marker time %v is past now", pos.Time)
 	}
 }
+
+func TestOpeningAnAttachmentThatDoesNotDecodeToItsEndSaysSo(t *testing.T) {
+	f := newFixture(t, true)
+	f.add(msg{id: 1, raw: mixedHead + "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=a.txt\r\n" +
+		"Content-Transfer-Encoding: quoted-printable\r\n\r\nfirst\r\nbad =\rbyte\r\nlast\r\n--b\r\n" +
+		"Content-Type: text/plain\r\nContent-Disposition: attachment; filename=b.txt\r\n\r\nwhole\r\n--b--\r\n"})
+	s := f.open()
+	for index, cut := range []bool{true, false} {
+		res, err := s.Attachment(context.Background(), 1, index)
+		if err != nil || strings.Contains(res.Note, "cut short") != cut {
+			t.Errorf("attachment %d: note %q, %v", index, res.Note, err)
+		}
+	}
+}

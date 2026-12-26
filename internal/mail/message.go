@@ -434,6 +434,7 @@ func (s *Store) part(ctx context.Context, msgID int64, index int) ([]byte, mime.
 	if partial {
 		if p, _, ok := partialFile(path, msgID, msg.Parts, index); ok {
 			if b, err := os.ReadFile(p); err == nil {
+				part.Cut = false // the stored file is not the part that was decoded
 				return b, part, nil
 			}
 		}
@@ -470,7 +471,11 @@ func (s *Store) Attachment(ctx context.Context, msgID int64, index int) (attach.
 	if data == nil {
 		return attach.Result{Kind: attach.Other, Name: part.Filename, MIME: part.ContentType, Size: part.Size, Note: "not downloaded"}, nil
 	}
-	return attach.Open(ctx, data, part.Filename, part.ContentType, attach.DefaultLimits())
+	res, err := attach.Open(ctx, data, part.Filename, part.ContentType, attach.DefaultLimits())
+	if err == nil && part.Cut {
+		res.Note = strings.TrimPrefix(res.Note+"; cut short: it does not decode to its end", "; ")
+	}
+	return res, err
 }
 
 // NewSince returns the messages received since the stored position, oldest
