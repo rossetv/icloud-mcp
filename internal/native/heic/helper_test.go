@@ -153,6 +153,14 @@ func TestInsideTheBundle(t *testing.T) {
 		t.Fatalf("too slow: %d bytes, %v", len(out), err)
 	}
 	helperTime = old
+	// Sent while the helper is still held up, so it ends under this one.
+	same("straight after one that took too long", 0)
+
+	helperTime = time.Second
+	if _, err := ToJPEG(context.Background(), data, 2, 0); !errors.Is(err, errSlow) {
+		t.Fatalf("too slow again: %v", err)
+	}
+	helperTime = old
 	// Sooner than the idle time would end it.
 	gone("a photo that took too long", 3*time.Second)
 

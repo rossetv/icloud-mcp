@@ -23,7 +23,8 @@ type remote struct {
 	deadline time.Time
 	data     []byte
 	maxSide  int
-	width    int // the longer side of the last JPEG
+	width    int  // the longer side of the last JPEG
+	again    bool // the one second try is spent
 }
 
 func newRemote(ctx context.Context, data []byte, maxSide int) *remote {
@@ -47,8 +48,16 @@ func (r *remote) encode(quality float64) ([]byte, error) {
 	var out unsafe.Pointer
 	var n C.size_t
 	var side C.long
-	status := C.heic_ask(unsafe.Pointer(&r.data[0]), C.size_t(len(r.data)), C.long(r.maxSide), C.double(quality),
-		C.int64_t(max(0, time.Until(r.deadline))), &out, &n, &side)
+	ask := func() C.int {
+		return C.heic_ask(unsafe.Pointer(&r.data[0]), C.size_t(len(r.data)), C.long(r.maxSide), C.double(quality),
+			C.int64_t(max(0, time.Until(r.deadline))), &out, &n, &side)
+	}
+	status := ask()
+	// The helper may have ended over the photo before this one, which it was still busy with.
+	if status == C.HEIC_STOPPED && !r.again && time.Now().Before(r.deadline) {
+		r.again = true
+		status = ask()
+	}
 	switch status {
 	case C.HEIC_OK:
 		defer C.free(out)
