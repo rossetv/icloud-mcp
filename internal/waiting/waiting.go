@@ -10,8 +10,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +37,7 @@ const (
 
 	maxWaiting    = 20
 	maxKeptBytes  = 200 << 20
+	maxTries      = 5   // that one link allows
 	maxNameBytes  = 255 // what the file system takes
 	rememberFor   = time.Hour
 	sweepInterval = 5 * time.Second
@@ -47,8 +51,10 @@ var (
 	ErrNoRoom    = errors.New("the files already waiting leave no room for this one; use one of them, or try again later")
 	ErrNoLink    = errors.New("this link does not work: it is unknown, already used or expired")
 	ErrTooLarge  = errors.New("the file is too large: 30 MiB at most")
-	ErrBroken    = errors.New("the file did not arrive whole; make a new link")
-	ErrNotSaid   = errors.New("the bytes are not those of the file the link was made for; make a new link")
+	ErrBroken    = errors.New("the file did not arrive whole")
+	ErrSlow      = errors.New("the file came too slowly")
+	ErrNotSaid   = errors.New("the bytes are not those of the file the link was made for")
+	ErrSpent     = errors.New("this link has had its 5 tries; make a new link")
 	ErrBadSource = errors.New("the file does not say which app it comes from")
 	ErrNotHere   = errors.New("a file is not waiting: it has not arrived, has expired, is in use by another call, or was already sent, attached, saved or dropped")
 	ErrChanged   = errors.New("a file changed while it waited, so it was deleted; bring it here again with a new link")
@@ -105,6 +111,7 @@ const (
 	claimed
 	sent // kept a little longer for an app that reads it late
 	expired
+	spent // its tries are used up
 )
 
 type entry struct {
@@ -115,6 +122,7 @@ type entry struct {
 	upload   *Upload   // nil for a file another app hands over
 	deleteAt time.Time // of a sent file
 	kept     int64     // bytes of it counted in Store.kept
+	tries    int       // that stored nothing
 }
 
 // end is when e's time is up; an unused code may have less than a file.
@@ -139,10 +147,24 @@ type Store struct {
 // runs, and run Run beside it.
 func New(dir string) (*Store, error) {
 	folder := filepath.Join(dir, folderName)
-	if os.RemoveAll(folder) != nil || os.Mkdir(folder, 0o700) != nil {
+	if Clear(dir) != nil || os.Mkdir(folder, 0o700) != nil {
 		return nil, errors.New("the folder for waiting files cannot be prepared")
 	}
 	return &Store{folder: folder, files: map[string]*entry{}, codes: map[[sha256.Size]byte]*entry{}}, nil
+}
+
+// Clear deletes every waiting file under dir. Call it only while no other copy of the program runs.
+func Clear(dir string) error { return os.RemoveAll(filepath.Join(dir, folderName)) }
+
+// LogLink writes the line kept about a link and what became of it. It tells links apart without
+// holding the code, and says nothing of the file but its size.
+func LogLink(log *slog.Logger, code string, upload bool, bytes int64, outcome string) {
+	sum := sha256.Sum256([]byte(code))
+	kind := "app"
+	if upload {
+		kind = "public"
+	}
+	log.Info("upload link", "link", hex.EncodeToString(sum[:6]), "kind", kind, "bytes", bytes, "outcome", outcome)
 }
 
 // Run deletes what is out of time until ctx ends.
@@ -193,9 +215,16 @@ func (s *Store) create(useWithin time.Duration, u *Upload) (code, id string, exp
 	return code, id, e.Expires, nil
 }
 
-// Take reads the file sent with code. The code works once, whether or not the file arrives whole.
+// Take reads the file sent with code. A code stores one file; a try that stores nothing gives it
+// back, maxTries times. A try refused for want of room, or by a failure here, is not counted.
 func (s *Store) Take(code, name string, from Source, r io.Reader) (File, error) {
-	e, err := s.use(code, false)
+	return s.TakeSized(code, name, from, 0, r)
+}
+
+// TakeSized is Take for a file whose size is known: room for all of it is held before the code is
+// taken, so that files arriving together cannot run out of it half-way.
+func (s *Store) TakeSized(code, name string, from Source, size int64, r io.Reader) (File, error) {
+	e, err := s.use(code, false, size)
 	if err != nil {
 		return File{}, err
 	}
@@ -209,7 +238,11 @@ func (s *Store) Take(code, name string, from Source, r io.Reader) (File, error) 
 
 // TakeUpload is Take for a code of CreateUpload. It keeps only the file that was announced.
 func (s *Store) TakeUpload(code string, r io.Reader) (File, error) {
-	e, err := s.use(code, true)
+	size, err := s.UploadSize(code)
+	if err != nil {
+		return File{}, err
+	}
+	e, err := s.use(code, true, size)
 	if err != nil {
 		return File{}, err
 	}
@@ -221,60 +254,86 @@ func (s *Store) TakeUpload(code string, r io.Reader) (File, error) {
 	return s.settle(e, f, err)
 }
 
-// UploadSize gives the size an upload code was made for, and false for every code TakeUpload would
-// refuse. The code stays unused.
-func (s *Store) UploadSize(code string) (int64, bool) {
+// UploadSize gives the size an upload code was made for, or the error TakeUpload would refuse the
+// code with. The code stays unused.
+func (s *Store) UploadSize(code string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.unused(code, true)
-	if e == nil {
-		return 0, false
+	e, err := s.unused(code, true)
+	if err != nil {
+		return 0, err
 	}
-	return e.upload.Size, true
+	return e.upload.Size, nil
 }
 
-// settle ends the arrival of a file: it waits, or nothing of it is left.
+// Handed reports whether Take would take code.
+func (s *Store) Handed(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.unused(code, false)
+	return err == nil
+}
+
+// settle ends the arrival of a file: it waits, or nothing of it is left and its code is good again.
 func (s *Store) settle(e *entry, f File, err error) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case s.files[e.ID] != e: // dropped while it arrived
-		err = ErrNoLink
+	if s.files[e.ID] != e { // dropped while it arrived
 		s.remove(e)
-	case !time.Now().Before(e.Expires):
-		err = ErrNoLink
-		s.remove(e)
-		e.state = expired
-	case err != nil:
-		s.remove(e)
-		delete(s.files, e.ID)
-	default:
-		e.File, e.state = f, here
-		f.Path = ""
-		return f, nil
+		return File{}, ErrNoLink
 	}
-	return File{}, err
+	if err != nil {
+		s.remove(e)
+		if !errors.Is(err, ErrNoRoom) && !errors.Is(err, errStore) {
+			e.tries++
+		}
+		e.state = awaiting
+		if e.tries >= maxTries {
+			e.state = spent
+			err = fmt.Errorf("%w; %w", err, ErrSpent)
+		}
+		s.codes[e.code] = e
+		return File{}, err
+	}
+	// A file that began in time and ends after it waits from now.
+	if now := time.Now(); !now.Before(e.Expires) {
+		f.Expires = now.Add(TTL)
+	}
+	s.kept -= e.kept - f.Size
+	e.kept = f.Size
+	e.File, e.state = f, here
+	f.Path = ""
+	return f, nil
 }
 
-func (s *Store) use(code string, upload bool) (*entry, error) {
+// use takes a code for the file that is about to arrive, holding room for size bytes of it.
+func (s *Store) use(code string, upload bool, size int64) (*entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.unused(code, upload)
-	if e == nil {
-		return nil, ErrNoLink
+	e, err := s.unused(code, upload)
+	if err != nil {
+		return nil, err
 	}
+	if s.kept+size > maxKeptBytes {
+		return nil, ErrNoRoom
+	}
+	s.kept += size
+	e.kept = size
 	delete(s.codes, e.code)
 	e.state = receiving
 	return e, nil
 }
 
-// unused finds what a code still opens at one of the two doors, or nil. The caller holds s.mu.
-func (s *Store) unused(code string, upload bool) *entry {
+// unused finds what a code still opens at one of the two doors. The caller holds s.mu.
+func (s *Store) unused(code string, upload bool) (*entry, error) {
 	e := s.codes[sha256.Sum256([]byte(code))]
-	if e == nil || (e.upload != nil) != upload || !time.Now().Before(e.useBy) {
-		return nil
+	switch {
+	case e == nil || (e.upload != nil) != upload || !time.Now().Before(e.useBy):
+		return nil, ErrNoLink
+	case e.state == spent:
+		return nil, ErrSpent
 	}
-	return e
+	return e, nil
 }
 
 func (s Source) valid() bool {
@@ -311,7 +370,7 @@ func (s *Store) write(e *entry, name string, r io.Reader) (File, error) {
 		if size += int64(n); size > MaxFileBytes {
 			return File{}, ErrTooLarge
 		}
-		if !s.reserve(e, int64(n)) {
+		if size > e.kept && !s.reserve(e, size-e.kept) {
 			return File{}, ErrNoRoom
 		}
 		head = append(head, buf[:min(n, 512-len(head))]...)
@@ -321,6 +380,9 @@ func (s *Store) write(e *entry, name string, r io.Reader) (File, error) {
 		}
 		if readErr == io.EOF {
 			break
+		}
+		if errors.Is(readErr, os.ErrDeadlineExceeded) {
+			return File{}, ErrSlow
 		}
 		if readErr != nil {
 			return File{}, ErrBroken
@@ -516,7 +578,7 @@ func (s *Store) Lookup(id string) (File, Status) {
 	defer s.mu.Unlock()
 	e := s.files[id]
 	switch {
-	case e == nil || e.state == claimed || e.state == sent:
+	case e == nil || e.state == claimed || e.state == sent || e.state == spent:
 		return File{}, NotThere
 	case e.state == expired || !time.Now().Before(e.end()):
 		return File{ID: id, Expires: e.Expires}, Expired
@@ -652,8 +714,9 @@ func (s *Store) sweep() {
 			s.remove(e)
 			delete(s.codes, e.code)
 			e.state = expired
-		case e.state == expired && now.Sub(e.Expires) > rememberFor:
+		case (e.state == expired || e.state == spent) && now.Sub(e.Expires) > rememberFor:
 			delete(s.files, id)
+			delete(s.codes, e.code)
 		}
 	}
 }

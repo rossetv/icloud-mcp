@@ -117,8 +117,8 @@ type front struct {
 	wake     chan struct{} // closed and replaced each time weight is released
 
 	rate, dropRate, uploadRate bucket
-	// Each holds one entry for each file being taken in.
-	drops, uploads chan struct{}
+	// Holds one entry for each file being taken in, at /upload and /drop together.
+	uploads chan struct{}
 }
 
 // bucket is a token bucket refilled over a minute.
@@ -173,7 +173,6 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		rate:       newBucket(opts.RequestsPerMinute, opts.now()),
 		dropRate:   newBucket(dropsPerMinute, opts.now()),
 		uploadRate: newBucket(uploadsPerMinute, opts.now()),
-		drops:      make(chan struct{}, dropsAtOnce),
 		uploads:    make(chan struct{}, uploadsAtOnce),
 		fails:      make(chan struct{}, failSlots),
 		wake:       make(chan struct{}),
@@ -485,7 +484,7 @@ func (f *front) release(weight int64) {
 
 // quietKinds are refusals that need no secret of the caller's own; only a
 // few of them a second are logged, so they cannot fill the log.
-var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "method": true, "content_type": true}
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "upload_spent": true, "method": true, "content_type": true}
 
 const refusedLogsPerSecond = 5
 

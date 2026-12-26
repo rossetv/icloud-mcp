@@ -2,10 +2,14 @@ package server
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,7 +107,7 @@ func TestUploadRefusesBeforeReadingTheBodyOrUsingTheCode(t *testing.T) {
 		"the /mcp secret":         {mod: set("X-Upload-Secret", secret+secret), status: 403},
 		"another method":          {mod: func(r *http.Request) { r.Method = http.MethodPut }, status: 405},
 		"two codes":               {mod: func(r *http.Request) { r.Header.Add("X-Upload-Token", strings.Repeat("a", 43)) }, status: 404},
-		"a byte more":             {mod: length(int64(len(picture)) + 1), status: 413},
+		"a byte more":             {mod: length(int64(len(picture)) + 1), status: 422},
 		"a byte less":             {mod: length(int64(len(picture)) - 1), status: 422},
 		"no length":               {mod: length(-1), status: 422},
 	}
@@ -200,69 +204,30 @@ func TestMadeUpCodesAndSecretsUseUpNothing(t *testing.T) {
 	}
 }
 
-func TestUploadsAreBoundedAtOnceAndByTheMinuteAndHoldUpNoOtherDoor(t *testing.T) {
+func TestUploadsAreBoundedByTheMinuteAndHoldUpNoOtherDoor(t *testing.T) {
 	u := newUploadEnv(t)
 	f := u.h.(*front)
 	code, _ := u.uploadLink(t)
-	busy := func(want int) {
-		t.Helper()
-		r := upload(code, picture)
-		r.Body = io.NopCloser(untouched{t})
-		w := u.do(r)
-		wait := w.Header().Get("Retry-After")
-		if w.Code != want || wait == "" || !strings.Contains(errorOf(t, w), " "+wait+" seconds") {
-			t.Errorf("status %d, want %d, Retry-After %q: %s", w.Code, want, wait, w.Body)
-		}
-		handed, _ := u.link(t)
-		if w := u.do(drop(handed, "x", nil)); w.Code != http.StatusCreated {
-			t.Errorf("/drop: %d", w.Code)
-		}
-		if w := u.do(req(func(r *http.Request) { r.Header.Set(gatewayHeader, secret+secret) })); w.Code != http.StatusOK {
-			t.Errorf("/mcp: %d", w.Code)
-		}
-	}
-	for range uploadsAtOnce {
-		f.uploads <- struct{}{}
-	}
-	busy(http.StatusServiceUnavailable)
-	for range uploadsAtOnce {
-		<-f.uploads
-	}
 	for range uploadsPerMinute {
 		f.uploadRate.take(u.clk.now())
 	}
-	busy(http.StatusTooManyRequests)
+	r := upload(code, picture)
+	r.Body = io.NopCloser(untouched{t})
+	w := u.do(r)
+	wait := w.Header().Get("Retry-After")
+	if w.Code != http.StatusTooManyRequests || wait == "" || !strings.Contains(errorOf(t, w), " "+wait+" seconds") {
+		t.Errorf("status %d, Retry-After %q: %s", w.Code, wait, w.Body)
+	}
+	handed, _ := u.link(t)
+	if w := u.do(drop(handed, "x", nil)); w.Code != http.StatusCreated {
+		t.Errorf("/drop: %d", w.Code)
+	}
+	if w := u.do(req(func(r *http.Request) { r.Header.Set(gatewayHeader, secret+secret) })); w.Code != http.StatusOK {
+		t.Errorf("/mcp: %d", w.Code)
+	}
 	u.clk.t = u.clk.t.Add(time.Minute)
 	if w := u.do(upload(code, picture)); w.Code != http.StatusCreated {
 		t.Errorf("the same code once there is room: %d", w.Code)
-	}
-}
-
-func TestUploadKeepsNothingButTheFileItWasMadeFor(t *testing.T) {
-	other := strings.Replace(picture, "made", "fake", 1)
-	for name, c := range map[string]struct {
-		body io.Reader
-		want string
-	}{
-		"other bytes":   {strings.NewReader(other), uploadOther},
-		"cut short":     {strings.NewReader(picture[:5]), uploadOther},
-		"a broken line": {failingBody{io.ErrUnexpectedEOF}, uploadBroken},
-	} {
-		t.Run(name, func(t *testing.T) {
-			u := newUploadEnv(t)
-			code, id := u.uploadLink(t)
-			r := upload(code, picture)
-			r.Body = io.NopCloser(c.body)
-			if w := u.do(r); w.Code != http.StatusUnprocessableEntity || errorOf(t, w) != c.want {
-				t.Errorf("status %d: %s", w.Code, w.Body)
-			}
-			if _, status := u.store.Lookup(id); status != waiting.NotThere {
-				t.Errorf("status of the file: %v", status)
-			}
-			if w := u.do(upload(code, picture)); w.Code != http.StatusNotFound {
-				t.Errorf("the code worked again: %d", w.Code)
-			}
-		})
 	}
 }
 
@@ -336,23 +301,219 @@ type deadlines struct {
 func (d *deadlines) SetReadDeadline(t time.Time) error  { d.read = t; return nil }
 func (d *deadlines) SetWriteDeadline(t time.Time) error { d.write = t; return nil }
 
-func TestASlowUploadIsWaitedForAndAnswered(t *testing.T) {
-	const largest = waiting.MaxFileBytes
-	if perSecond := largest / uploadTime(largest).Seconds(); perSecond > 100<<10 {
-		t.Errorf("the largest file needs %.0f bytes a second", perSecond)
-	}
-	if end := waiting.UploadBy + uploadTime(largest); end >= waiting.TTL {
-		t.Errorf("a file that starts in time may still arrive %v after its link was made, when it no longer waits", end)
-	}
-	synctest.Test(t, func(t *testing.T) {
-		u := newUploadEnv(t)
-		code, _ := u.uploadLink(t)
-		w := &deadlines{ResponseRecorder: httptest.NewRecorder()}
-		u.h.ServeHTTP(w, upload(code, picture))
-		if want := time.Now().Add(uploadTime(int64(len(picture)))); !w.read.Equal(want) || !w.write.After(want) {
-			t.Errorf("read until %v, want %v; write until %v", w.read, want, w.write)
+// The rules every upload door keeps, each tried with a real link.
+func TestUploadDoors(t *testing.T) {
+	other := strings.Replace(picture, "made", "fake", 1)
+	errorIs := func(t *testing.T, w *httptest.ResponseRecorder, status int, want string) {
+		t.Helper()
+		if w.Code != status || errorOf(t, w) != want {
+			t.Errorf("status %d, want %d: %s", w.Code, status, w.Body)
 		}
-	})
+	}
+	stored := func(t *testing.T, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusCreated {
+			t.Errorf("status %d: %s", w.Code, w.Body)
+		}
+	}
+	unread := func(t *testing.T, r *http.Request) *http.Request {
+		r.Body = io.NopCloser(untouched{t})
+		return r
+	}
+	failing := func(r *http.Request, err error) *http.Request {
+		r.Body = io.NopCloser(failingBody{err})
+		return r
+	}
+	cases := map[string]func(t *testing.T, u uploadEnv){
+		"bound size": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			for _, body := range []string{picture + "x", picture[1:]} {
+				errorIs(t, u.do(unread(t, upload(code, body))), http.StatusUnprocessableEntity, uploadSize)
+			}
+			stored(t, u.do(upload(code, picture)))
+		},
+		"bound file": func(t *testing.T, u uploadEnv) {
+			code, id := u.uploadLink(t)
+			errorIs(t, u.do(upload(code, other)), http.StatusUnprocessableEntity, uploadOther+uploadAgain)
+			if _, status := u.store.Lookup(id); status != waiting.Waiting {
+				t.Errorf("status of the file: %v", status)
+			}
+			if kept, _ := filepath.Glob(filepath.Join(u.dir, "*", "*", "*")); len(kept) != 0 {
+				t.Errorf("on disk %q", kept)
+			}
+		},
+		"given back": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			errorIs(t, u.do(failing(upload(code, picture), io.ErrUnexpectedEOF)), http.StatusUnprocessableEntity, uploadBroken+uploadAgain)
+			stored(t, u.do(upload(code, picture)))
+			handed, _ := u.link(t)
+			r := failing(drop(handed, "x", nil), io.ErrUnexpectedEOF)
+			errorIs(t, u.do(r), http.StatusUnprocessableEntity, dropBroken+dropAgain)
+			stored(t, u.do(drop(handed, "x", nil)))
+		},
+		"five tries": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			for range 4 {
+				errorIs(t, u.do(upload(code, other)), http.StatusUnprocessableEntity, uploadOther+uploadAgain)
+				errorIs(t, u.do(failing(drop(handed, "x", nil), io.ErrUnexpectedEOF)), http.StatusUnprocessableEntity, dropBroken+dropAgain)
+			}
+			errorIs(t, u.do(upload(code, other)), http.StatusUnprocessableEntity, uploadOther+uploadLast)
+			errorIs(t, u.do(failing(drop(handed, "x", nil), io.ErrUnexpectedEOF)), http.StatusUnprocessableEntity, dropBroken+dropLast)
+			errorIs(t, u.do(unread(t, upload(code, picture))), http.StatusTooManyRequests, uploadSpent)
+			errorIs(t, u.do(drop(handed, "x", nil)), http.StatusTooManyRequests, dropSpent)
+		},
+		"stored once": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			stored(t, u.do(upload(code, picture)))
+			errorIs(t, u.do(unread(t, upload(code, picture))), http.StatusNotFound, uploadNoLink)
+		},
+		"late": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			time.Sleep(waiting.UploadBy)
+			errorIs(t, u.do(unread(t, upload(code, picture))), http.StatusNotFound, uploadNoLink)
+			time.Sleep(waiting.TTL - waiting.UploadBy)
+			errorIs(t, u.do(drop(handed, "x", nil)), http.StatusNotFound, dropNoLink)
+		},
+		"wrong door": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			errorIs(t, u.do(unread(t, upload(handed, picture))), http.StatusNotFound, uploadNoLink)
+			errorIs(t, u.do(drop(code, picture, nil)), http.StatusNotFound, dropNoLink)
+			stored(t, u.do(upload(code, picture)))
+			stored(t, u.do(drop(handed, "x", nil)))
+		},
+		"busy": func(t *testing.T, u uploadEnv) {
+			// Four under way, two at each door.
+			release, finished := make(chan struct{}), make(chan int)
+			for i := range 4 {
+				var r *http.Request
+				g := &gate{reached: make(chan struct{}), go_: release}
+				if i%2 == 0 {
+					code, _ := u.link(t)
+					r = drop(code, "x", nil)
+				} else {
+					code, _ := u.uploadLink(t)
+					r = upload(code, picture)
+				}
+				r.Body = io.NopCloser(g)
+				go func() {
+					w := httptest.NewRecorder()
+					u.h.ServeHTTP(w, r)
+					finished <- w.Code
+				}()
+				<-g.reached
+			}
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			for r, want := range map[*http.Request]string{upload(code, picture): uploadBusy, drop(handed, "x", nil): dropBusy} {
+				w := u.do(unread(t, r))
+				errorIs(t, w, http.StatusServiceUnavailable, want)
+				if got := w.Header().Get("Retry-After"); got != "10" {
+					t.Errorf("Retry-After %q", got)
+				}
+			}
+			close(release)
+			for range 4 {
+				<-finished
+			}
+			stored(t, u.do(upload(code, picture)))
+			stored(t, u.do(drop(handed, "x", nil)))
+		},
+		"no room": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			release, finished := make(chan struct{}), make(chan struct{})
+			// Files still on their way hold the room they have yet to fill: 200 MiB of it.
+			sizes := []int64{20 << 20}
+			for range 6 {
+				sizes = append(sizes, waiting.MaxFileBytes)
+			}
+			for _, size := range sizes {
+				other, _ := u.link(t)
+				g := &gate{reached: make(chan struct{}), go_: release}
+				go func() {
+					_, _ = u.store.TakeSized(other, "big", waiting.Source{App: "archive"}, size, g)
+					finished <- struct{}{}
+				}()
+				<-g.reached
+			}
+			for r, want := range map[*http.Request]string{upload(code, picture): uploadNoRoom, drop(handed, "x", nil): dropNoRoom} {
+				w := u.do(unread(t, r))
+				errorIs(t, w, http.StatusServiceUnavailable, want)
+				if got := w.Header().Get("Retry-After"); got != "30" {
+					t.Errorf("Retry-After %q", got)
+				}
+			}
+			close(release)
+			for range sizes {
+				<-finished
+			}
+			stored(t, u.do(upload(code, picture)))
+			stored(t, u.do(drop(handed, "x", nil)))
+		},
+		"slow": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			const size = 1 << 20 // 4 seconds at 256 KiB a second, after the 30
+			big := drop(handed, strings.Repeat("x", size), nil)
+			for r, want := range map[*http.Request]time.Duration{upload(code, picture): 30*time.Second + time.Duration(len(picture))*time.Second/(256<<10), big: 34 * time.Second} {
+				w := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+				u.h.ServeHTTP(w, failing(r, os.ErrDeadlineExceeded))
+				if at := time.Now().Add(want); !w.read.Equal(at) || !w.write.After(at) {
+					t.Errorf("read until %v, want %v; write until %v", w.read, at, w.write)
+				}
+				if w.Code != http.StatusRequestTimeout {
+					t.Errorf("status %d: %s", w.Code, w.Body)
+				}
+			}
+			stored(t, u.do(upload(code, picture)))
+			stored(t, u.do(drop(handed, "x", nil)))
+		},
+		"log": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			handed, _ := u.link(t)
+			u.do(upload(code, picture+"x"))
+			u.do(upload(code, other))
+			u.do(failing(upload(code, picture), os.ErrDeadlineExceeded))
+			u.do(upload(code, picture))
+			u.do(failing(drop(handed, "x", nil), io.ErrUnexpectedEOF))
+			u.do(drop(handed, "xyz", nil))
+			// Neither of these had a link that works.
+			u.do(upload(code, picture))
+			u.do(drop(strings.Repeat("a", 43), "x", nil))
+			line := func(code, kind string, bytes int, outcome string) string {
+				sum := sha256.Sum256([]byte(code))
+				return fmt.Sprintf(`msg="upload link" link=%x kind=%s bytes=%d outcome=%s`, sum[:6], kind, bytes, outcome)
+			}
+			var got []string
+			for l := range strings.Lines(u.logs.String()) {
+				if i := strings.Index(l, `msg="upload link"`); i >= 0 {
+					got = append(got, strings.TrimSpace(l[i:]))
+				}
+			}
+			want := []string{
+				line(code, "public", 17, `"wrong size"`), line(code, "public", 16, `"wrong file"`),
+				line(code, "public", 16, `"too slow"`), line(code, "public", 16, "stored"),
+				line(handed, "app", 1, `"broken off"`), line(handed, "app", 3, "stored"),
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("logged\n%s\nnot\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			sum := sha256.Sum256([]byte(picture))
+			for _, private := range []string{code, handed, "plan", "Boiler", hex.EncodeToString(sum[:])} {
+				if strings.Contains(u.logs.String(), private) {
+					t.Errorf("the log holds %q", private)
+				}
+			}
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { run(t, newUploadEnv(t)) })
+		})
+	}
 }
 
 func TestTheUploadSecretOpensNothingElse(t *testing.T) {
