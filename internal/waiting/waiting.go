@@ -32,6 +32,8 @@ const (
 	TTL = 15 * time.Minute
 	// UploadBy is how long after its link is made an upload may start.
 	UploadBy = 5 * time.Minute
+	// TooOld is the age at which a waiting copy should long have gone.
+	TooOld = 17 * time.Minute
 	// MaxFileBytes is the largest file taken in, the same as the largest read from iCloud Drive.
 	MaxFileBytes = 30 << 20
 
@@ -179,6 +181,19 @@ func (s *Store) Run(ctx context.Context) {
 			s.sweep()
 		}
 	}
+}
+
+// Old lists the files that arrived TooOld or more before now. It looks at the disk and not at
+// what the store knows, to find what was not deleted.
+func (s *Store) Old(now time.Time) []string {
+	var old []string
+	found, _ := filepath.Glob(filepath.Join(s.folder, "*", "*")) // fails only on a bad pattern
+	for _, p := range found {
+		if info, err := os.Lstat(p); err == nil && now.Sub(info.ModTime()) >= TooOld {
+			old = append(old, p)
+		}
+	}
+	return old
 }
 
 // Create makes a one-time code for Take and the id by which the file is known afterwards.

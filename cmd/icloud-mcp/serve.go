@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/messages"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/heic"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/places"
 	"github.com/rossetv/icloud-mcp/internal/notes"
@@ -36,9 +38,10 @@ import (
 const (
 	readTimeout  = 15 * time.Second
 	shutdownWait = 15 * time.Second
-	// Messages reads a sent file after the send returns, and Calendar may too, so a staged file is kept this long.
-	sweepEvery   = time.Hour
-	stagedMaxAge = time.Hour
+	// Messages and Calendar may read a staged file after a call that did not end well, so it is kept
+	// this long, which is also as long as a call may take.
+	sweepEvery   = time.Minute
+	stagedMaxAge = 10 * time.Minute
 	// writeSlack is added to the call timeout. The write deadline runs from the end
 	// of the headers, so it covers reading the body, the front's wait past the
 	// call timeout, and writing the answer.
@@ -124,7 +127,18 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	driveStore := lazyDrive{newLazy("drive", "iCloud Drive is not turned on for this Mac",
 		func() (*drive.Drive, error) { return drive.New(home) }, log)}
 
-	stage := func(name string, data []byte) (string, func(), error) { return mailapp.Stage(stageDir, name, data) }
+	// Neither holds its folder against the sweep: what a call leaves there is for it to take.
+	stageWith := func(name string, fill func(string) error) (string, func(), error) {
+		return mailapp.StageWith(stageDir, name, fill)
+	}
+	stage := func(name string, data []byte) (string, func(), error) {
+		return stageWith(name, func(p string) error { return os.WriteFile(p, data, 0o600) })
+	}
+	removeCopy := func(p string) {
+		if mailapp.RemoveCopy(stageDir, p) != nil {
+			log.Warn("old temporary files could not be removed")
+		}
+	}
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -171,7 +185,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		MaxRequestBytes: cfg.Limits.MaxRequestBytes,
 		Tools: []mcp.Register{
 			mcp.MailTools(mailStore, mailer, markers, stageDir, copies),
-			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Handed: handed, Stage: stage}),
+			mcp.CalendarTools(events, places.Find, mcp.EventFiles{Drive: driveStore, Mail: mailStore, Handed: handed, Stage: stageWith, RemoveCopy: removeCopy}),
 			mcp.ReminderTools(events, places.Find),
 			mcp.ContactTools(mcp.NativeContacts{}, contactsByClaude),
 			mcp.NoteTools(notes.New(notesScript)),
@@ -218,27 +232,67 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		return err
 	}
 
-	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, log)
+	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, handed, log)
+	heic.UseHelper(cfg.HEICHelper)
+	if cfg.HEICHelper {
+		go checkHelper(ctx, log)
+	}
 	srv := httpServer(front, timeout, log)
 	go askUndecided(ctx, p, log)
 	log.Info("serving", "listen", ln.Addr().String(), "auth", cfg.Auth.Mode)
 	return run(ctx, srv, ln, log)
 }
 
-// sweepStaged removes staged folders older than maxAge every interval until ctx ends.
-func sweepStaged(ctx context.Context, dir string, every, maxAge time.Duration, now func() time.Time, log *slog.Logger) {
+// sweepStaged removes staged folders older than maxAge every interval until ctx ends, and says once
+// of each staged or waiting copy that is older than any should be. handed may be nil.
+func sweepStaged(ctx context.Context, dir string, every, maxAge time.Duration, now func() time.Time, handed *waiting.Store, log *slog.Logger) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	said := map[string]bool{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := mailapp.ClearOlder(dir, maxAge, now()); err != nil {
+			at := now()
+			if err := mailapp.ClearOlder(dir, maxAge, at); err != nil {
 				log.Warn("old temporary files could not be removed")
+			}
+			old := mailapp.Older(dir, waiting.TooOld, at)
+			if handed != nil {
+				old = append(old, handed.Old(at)...)
+			}
+			for _, p := range old {
+				if !said[p] {
+					said[p] = true
+					log.Warn("waiting copy too old")
+				}
 			}
 		}
 	}
+}
+
+// checkHelper says once whether the photo helper converts. A photo it cannot convert is an error,
+// so this only tells the owner early.
+func checkHelper(ctx context.Context, log *slog.Logger) {
+	if err := heic.CheckHelper(ctx); err != nil {
+		log.Warn("the photo helper does not work", "error", err)
+		return
+	}
+	log.Info("the photo helper works")
+}
+
+// The streams of iCloud Drive, which is opened on first use as the rest of it is.
+func (d lazyDrive) CopyTo(ctx context.Context, p, dst string) (int64, error) {
+	s, err := d.get()
+	if err != nil {
+		return 0, err
+	}
+	return s.CopyTo(ctx, p, dst)
+}
+
+func (d lazyDrive) WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (drive.Written, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.WriteFrom(ctx, p, r, size, overwrite) })
 }
 
 // listenAddr resolves the configured address to the one to bind, refusing

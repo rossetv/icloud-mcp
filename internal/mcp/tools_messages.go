@@ -336,16 +336,17 @@ func MessageTools(s MessageStore, snd MessageSender, markers *marker.Store, stag
 			if err := to.Validate(); err != nil {
 				return messageSentOut{}, err
 			}
-			// Messages may read the file after send returns, so it is left for the sweep of old staged files.
-			path, _, err := stage(in.Name, data)
+			path, remove, err := stage(in.Name, data)
 			if err != nil {
 				return messageSentOut{}, errors.Join(Problem("could not prepare the file"), err)
 			}
 			start := time.Now()
 			sent, err := snd.SendFile(ctx, to, path)
-			if err != nil {
+			if err != nil { // Messages may still read the file: it is left for the sweep of old staged files
 				return messageSentOut{}, messagesTimeout(err)
 			}
+			// Messages may read the file after send returns.
+			time.AfterFunc(handedKeep, remove)
 			return confirmSend(ctx, s, to, start, toMessageSentOut(sent, in.Name))
 		})
 	}

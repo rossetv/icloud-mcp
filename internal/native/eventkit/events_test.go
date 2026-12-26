@@ -485,6 +485,27 @@ func TestFilesKeepTheirNamesOnAnEvent(t *testing.T) {
 	}
 }
 
+func TestAFileMacOSCopiedIsNamed(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "ticket.pdf")
+	if err := os.WriteFile(p, []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := newEvent(draft{full: true})
+	d.create(t, EventPlan{Start: "2026-03-02T18:00:00Z"})
+	e, err := d.AddFiles(t.Context(), "e", nil, ThisEvent, []string{p}, Guests{})
+	if err != nil || len(e.Copies) != 1 || e.Copies[0] == p {
+		t.Fatalf("copies %q, %v", e.Copies, err)
+	}
+	// In a folder of its own, where the sweep looks for it.
+	folder := filepath.Dir(e.Copies[0])
+	if in := filepath.Dir(folder); filepath.Base(in) != "TemporaryItems" || !strings.HasPrefix(filepath.Base(folder), "NSIRD_") {
+		t.Errorf("the copy is at %q", e.Copies[0])
+	}
+	if b, err := os.ReadFile(e.Copies[0]); err != nil || string(b) != "made up" {
+		t.Errorf("the copy holds %q, %v", b, err)
+	}
+}
+
 func TestFilesAreRefusedBeforeAnythingIsAttached(t *testing.T) {
 	dir := t.TempDir()
 	small, big := filepath.Join(dir, "small.txt"), filepath.Join(dir, "big.bin")

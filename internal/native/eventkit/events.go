@@ -91,6 +91,8 @@ type Event struct {
 	Modified      *time.Time  `json:"modified,omitempty"`
 
 	Also string `json:"-"` // what a change did besides what was asked, or did not do
+	// Copies are the files macOS made of those just attached, which it does not delete itself.
+	Copies []string `json:"-"`
 }
 
 // Attachment is a file on an event.
@@ -145,6 +147,7 @@ type wireEvent struct {
 	HadIDs            []string // and their ids
 	Synced            bool     // its calendar syncs to a server
 	Also              []string // fixed words of the bridge
+	Copies            []string // macOS's own copies of the files just attached
 
 	// the files whose copy the sync still cannot read while this Mac is locked, with the errno
 	Protected []struct {
@@ -168,7 +171,7 @@ func (w wireEvent) event() (Event, error) {
 	e := Event{ID: w.ID, CalendarID: w.CalendarID, CalendarTitle: w.CalendarTitle, Title: w.Title,
 		Start: start, End: end, AllDay: w.AllDay, Floating: w.Floating, Location: w.Location, Notes: w.Notes, URL: w.URL,
 		TimeZone: w.TimeZone, Availability: w.Availability, Status: w.Status, Privacy: w.Privacy, ChangedAlone: w.ChangedAlone,
-		TravelTime: w.TravelTime, Alarms: w.Alarms, Attachments: w.Attachments, Other: w.Other, Place: w.Place, Also: strings.Join(w.Also, "; ")}
+		TravelTime: w.TravelTime, Alarms: w.Alarms, Attachments: w.Attachments, Other: w.Other, Place: w.Place, Also: strings.Join(w.Also, "; "), Copies: w.Copies}
 	for _, f := range []struct {
 		src []string
 		dst *[]time.Time

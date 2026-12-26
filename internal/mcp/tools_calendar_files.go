@@ -5,25 +5,31 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/rossetv/icloud-mcp/internal/drive"
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 // EventFiles is where the files for an event come from: iCloud Drive, the
-// attachments of mails and the files handed over. Stage keeps a copy until the sweep of old staged files.
+// attachments of mails and the files handed over.
 type EventFiles struct {
 	Drive interface {
-		File(ctx context.Context, path string) (data []byte, name string, err error)
+		// CopyTo makes the new file dst hold what the file at path holds, and gives its size.
+		CopyTo(ctx context.Context, path, dst string) (int64, error)
 	}
 	Mail interface {
 		AttachmentBytes(ctx context.Context, id int64, index int) ([]byte, string, error)
 	}
 	Handed *waiting.Store // nil when this app takes none
-	Stage  StageFile
+	// Stage has fill make a file called name in a private folder; cleanup removes the folder.
+	Stage func(name string, fill func(path string) error) (path string, cleanup func(), err error)
+	// RemoveCopy deletes a copy macOS made of an attached file.
+	RemoveCopy func(path string)
 }
 
 const (
@@ -100,12 +106,21 @@ func addEventFiles(ts *Toolset, s CalendarStore, files EventFiles) {
 			}
 			attached := false
 			defer func() { files.settle(handed, attached) }()
-			paths, err := files.stage(ctx, in.Files, handed, room)
+			paths, done, err := files.stage(ctx, in.Files, handed, room)
 			if err != nil {
 				return eventOut{}, err
 			}
 			e, err := s.AddFiles(ctx, in.ID, occ, span, paths, eventkit.Guests{Known: in.Guests, Unsure: in.UnknownGuests})
 			attached = err == nil
+			// After a call that did not end well the bridge may still read them: the sweep takes them.
+			if attached {
+				for _, remove := range done {
+					remove()
+				}
+				for _, p := range e.Copies {
+					files.RemoveCopy(p)
+				}
+			}
 			out := changedEvent(e, "", span)
 			out.guests, out.handed = in.Guests, handedIDs(in.Files)
 			return out, err
@@ -188,38 +203,58 @@ func (f EventFiles) settle(handed map[string]waiting.File, attached bool) {
 	}
 }
 
-// stage copies the files for EventKit, one at a time. The copies are left for the sweep of old
-// staged files: what a call that ran out of time still reads must not go from under it.
-func (f EventFiles) stage(ctx context.Context, in []eventFileIn, handed map[string]waiting.File, room int) ([]string, error) {
-	paths := make([]string, len(in))
+// stage copies the files for EventKit, one at a time, and gives what removes each copy. Only a file
+// from a mail is held in memory.
+func (f EventFiles) stage(ctx context.Context, in []eventFileIn, handed map[string]waiting.File, room int) (paths []string, done []func(), err error) {
+	paths = make([]string, len(in))
 	for i, file := range in {
-		var data []byte
 		var name string
-		var err error
+		var fill func(string) error
+		var size int64 // of what claim has not counted
+		var unread error
 		switch {
 		case file.FileID != "":
 			w := handed[file.FileID]
 			name = w.Name
-			data, err = os.ReadFile(w.Path)
+			fill = func(dst string) error {
+				src, err := os.Open(w.Path)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = src.Close() }()
+				_, err = drive.CloneFile(src, dst)
+				return err
+			}
 		case file.Path != "":
-			data, name, err = f.Drive.File(ctx, file.Path)
+			name = path.Base(file.Path)
+			fill = func(dst string) (err error) {
+				size, err = f.Drive.CopyTo(ctx, file.Path, dst)
+				unread = err
+				return err
+			}
 		default:
+			var data []byte
 			data, name, err = mailPart(ctx, f.Mail, mailPartIn{MessageID: file.MessageID, Index: file.Index})
+			unread = err
+			size = int64(len(data))
+			fill = func(dst string) error { return os.WriteFile(dst, data, 0o600) }
 		}
-		if err != nil {
-			return nil, errors.Join(Problem(fmt.Sprintf("nothing was attached: file %d: %s", i+1, message(err, false))), err)
+		var remove func()
+		if unread == nil {
+			paths[i], remove, err = f.Stage(syncedName(name), fill)
 		}
-		if file.FileID == "" { // claim has counted the handed-over ones
-			room -= len(data)
+		switch {
+		case unread != nil:
+			return nil, nil, errors.Join(Problem(fmt.Sprintf("nothing was attached: file %d: %s", i+1, message(unread, false))), unread)
+		case err != nil:
+			return nil, nil, errors.Join(Problem("nothing was attached: could not prepare the file"), err)
 		}
-		if room < 0 {
-			return nil, noRoom
-		}
-		if paths[i], _, err = f.Stage(syncedName(name), data); err != nil {
-			return nil, errors.Join(Problem("nothing was attached: could not prepare the file"), err)
+		done = append(done, remove)
+		if room -= int(size); room < 0 {
+			return nil, nil, noRoom
 		}
 	}
-	return paths, nil
+	return paths, done, nil
 }
 
 // syncedName replaces what iCloud does not sync in the name of an attachment: https://support.apple.com/103188

@@ -22,6 +22,24 @@ var whatsapp = Source{App: "whatsapp"}
 
 const pdf = "%PDF-1.7 made up"
 
+func TestAFileStillThereAfter17MinutesIsListedAsTooOld(t *testing.T) {
+	s := newStore(t)
+	code, _, _, err := s.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	arrived := time.Now()
+	if old := s.Old(arrived.Add(TooOld - time.Minute)); len(old) != 0 {
+		t.Errorf("too soon: %v", old)
+	}
+	if old := s.Old(arrived.Add(TooOld + time.Second)); len(old) != 1 {
+		t.Errorf("listed %v", old)
+	}
+}
+
 func newStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := New(t.TempDir())
