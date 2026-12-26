@@ -31,7 +31,9 @@ Both are in `/Library/Logs/icloud-mcp/`.
 | File | Holds |
 |---|---|
 | `audit.log` | one line per tool call: time, tool, outcome, ids and counts, never content |
-| `stderr.log` | starts, stops, refused requests and wrong settings |
+| `stderr.log` | starts, stops, refused requests, wrong settings, and a line for each file link made and each try to use one that works: a short fingerprint of the link, its kind, a size and what happened |
+
+With `heic_helper` set, it also says at each start whether the photo helper works.
 
 Every Sunday at 03:17 a job starts a new `audit.log` and keeps the old one, and empties `stderr.log` if it is over
 10 MiB. Audit logs can only be added to. To delete an old one:
@@ -52,7 +54,12 @@ This keeps your settings, logs and signing identity. Add `--purge` to remove the
 `--remove-identity --identity "iCloud MCP Local" --keychain /Library/Keychains/icloud-mcp-signing.keychain-db` to
 remove the identity.
 
+With any of these, macOS keeps the sandbox's folders in `~/Library/Containers`: `io.github.rossetv.icloud-mcp`, and
+`io.github.rossetv.icloud-mcp.photo` if the photo helper ran. The permissions you gave in System Settings, the checkout
+and a keychain password file also stay.
+
 ## Forks
 
 Pass `--label` (your launchd label) and `--repo` (your `OWNER/REPO`) to the installer, and change the bundle id in
-`packaging/Info.plist`.
+`packaging/Info.plist`. The photo helper's id, in `packaging/photo-helper/Info.plist`, must be that id followed by
+`.photo`.

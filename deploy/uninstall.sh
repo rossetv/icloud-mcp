@@ -109,3 +109,5 @@ if [ "$remove_identity" = 1 ]; then
 	security delete-keychain "$keychain"
 fi
 echo "removed iCloud MCP for $user"
+# macOS made these for the sandbox, and guards them: they are left to the user.
+echo "kept by macOS in $home/Library/Containers: io.github.rossetv.icloud-mcp, and io.github.rossetv.icloud-mcp.photo if the photo helper ran"
