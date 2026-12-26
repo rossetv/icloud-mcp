@@ -333,6 +333,7 @@ type walker struct {
 	count int
 	bodyText
 	attachedTexts []string // the texts of attached mails, kept only under TextOnly
+	attachedChars int      // characters in attachedTexts
 	target        string
 	keep          int // ordinal of the part list entry whose bytes to keep; -1 none
 	hit           *hit
@@ -359,7 +360,11 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	ct, params := parseType(h.Get("Content-Type"))
 	switch {
 	case strings.HasPrefix(ct, "multipart/") && params["boundary"] != "":
-		w.multipart(params["boundary"], body, path, depth)
+		partType := ""
+		if ct == "multipart/digest" {
+			partType = "message/rfc822" // what an untyped part of a digest is (RFC 2046, 5.1.5)
+		}
+		w.multipart(params["boundary"], body, path, depth, partType)
 	case ct == "message/rfc822":
 		if w.shown != nil {
 			w.attached++ // an attached mail is not this mail's body
@@ -379,7 +384,13 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 		w.entity(ih, ib, path+".1", depth+1)
 		if w.lim.TextOnly && w.target == "" {
 			text, cut := w.join(w.lim.MaxTextChars)
-			w.attachedTexts = append(w.attachedTexts, text)
+			// finish keeps no more than the limit, so no more is held.
+			if w.attachedChars < w.lim.MaxTextChars {
+				w.attachedTexts = append(w.attachedTexts, text)
+				w.attachedChars += utf8.RuneCountInString(text)
+			} else {
+				cut = cut || text != ""
+			}
 			w.msg.Truncated = w.msg.Truncated || cut
 		}
 		w.bodyText = own
@@ -393,7 +404,8 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	}
 }
 
-func (w *walker) multipart(boundary string, body []byte, path string, depth int) {
+// multipart walks the parts of body; partType is the type of one that names none, "" for text.
+func (w *walker) multipart(boundary string, body []byte, path string, depth int, partType string) {
 	n := 0
 	dash := []byte("--" + boundary)
 	_, pos, closing, ok := findDelimiter(body, dash, 0)
@@ -416,7 +428,7 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 			// A last delimiter with nothing after it opens no part.
 			break
 		}
-		h, data, complete := w.split(body[pos:end:end])
+		h, data, complete := w.split(body[pos:end:end], partType)
 		if !complete && !found {
 			// Cut off inside its headers: there is no part to show. A part a
 			// delimiter ends is header-only, not cut off.
@@ -467,9 +479,9 @@ func findDelimiter(body, dash []byte, from int) (start, next int, closing, found
 func (w *walker) partInfo(ct string, h textproto.MIMEHeader, path string) Part {
 	return Part{
 		Index:       path,
-		ContentType: ct,
+		ContentType: clean(ct),
 		Filename:    filename(h),
-		ContentID:   strings.Trim(strings.TrimSpace(h.Get("Content-Id")), "<>"),
+		ContentID:   strings.Trim(clean(h.Get("Content-Id")), "<>"),
 	}
 }
 
@@ -545,7 +557,7 @@ func (w *walker) record(p Part, data []byte, isText bool) {
 // isStub reports whether an attached mail is stored as bare boundary lines and part headers.
 func isStub(data []byte) bool {
 	line, _, _ := bytes.Cut(bytes.TrimLeft(data, "\r\n"), []byte("\n"))
-	return len(line) == 0 || bytes.HasPrefix(line, []byte("--")) && !bytes.Contains(line, []byte(":"))
+	return len(line) == 0 || bytes.HasPrefix(line, []byte("--"))
 }
 
 // join makes one text of what was collected, of at most max characters.
@@ -581,7 +593,9 @@ func AttachedMails(parts []Part) int {
 	var found []string // their part indexes; a mail's parts follow it
 	for _, p := range parts {
 		inside := slices.ContainsFunc(found, func(i string) bool { return strings.HasPrefix(p.Index, i+".") })
-		if !inside && (p.ContentType == "message/rfc822" || strings.HasSuffix(strings.ToLower(p.Filename), ".eml")) {
+		attached := p.ContentType == "message/rfc822" || p.ContentType == "message/global" ||
+			strings.HasSuffix(strings.ToLower(p.Filename), ".eml")
+		if !inside && attached {
 			found = append(found, p.Index)
 		}
 	}
@@ -634,14 +648,28 @@ func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byt
 	if len(hdr) > maxHeader {
 		hdr = hdr[:maxHeader]
 	}
-	var b bytes.Buffer
-	b.Write(hdr)
-	b.WriteString("\r\n\r\n")
-	h, _ = textproto.NewReader(bufio.NewReader(&b)).ReadMIMEHeader()
-	if h == nil {
-		h = textproto.MIMEHeader{}
+	return readFields(hdr), body, complete
+}
+
+// readFields reads every header line of hdr. It passes over a line that is no
+// header rather than stop there, or a junk line would hide the type that follows.
+func readFields(hdr []byte) textproto.MIMEHeader {
+	h := textproto.MIMEHeader{}
+	for len(hdr) > 0 {
+		var name, value string
+		name, value, hdr = nextLine(hdr)
+		if name != "" {
+			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
+		}
 	}
-	return h, body, complete
+	return h
+}
+
+// defaultType gives a part that names no type the one its container implies.
+func defaultType(h textproto.MIMEHeader, t string) {
+	if t != "" && h.Get("Content-Type") == "" {
+		h.Set("Content-Type", t)
+	}
 }
 
 func parseType(v string) (string, map[string]string) {
@@ -654,6 +682,11 @@ func parseType(v string) (string, map[string]string) {
 		t = strings.ToLower(strings.TrimSpace(strings.SplitN(v, ";", 2)[0]))
 		if err != nil && !strings.Contains(t, "/") {
 			t = "text/plain"
+		}
+		// A comment after the type does not stop it naming an attached mail.
+		if strings.HasPrefix(t, "message/") {
+			t, _, _ = strings.Cut(t, "(")
+			t = strings.TrimSpace(t)
 		}
 	}
 	return t, params

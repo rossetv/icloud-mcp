@@ -76,7 +76,7 @@ func Inspect(data []byte) Inspection {
 
 	s := &scanner{in: &in, left: maxHTMLBytes, seen: map[string]bool{}}
 	w := &walker{lim: lim, msg: &Message{}, keep: -1, shown: s.part}
-	h, body, _ := w.split(data)
+	h, body, _ := w.split(data, "")
 	w.entity(h, body, "1", 0)
 	in.Attached = w.attached
 	missed := over || w.msg.Incomplete
@@ -189,12 +189,13 @@ func bodyStart(hdr []byte, ended bool) (start int, skipped bool) {
 	return start, skipped || start >= 0 && base64
 }
 
-// split is splitEntity, or for an inspection a reading that no malformed header
-// line stops and that finds a body with no empty line before it: mail programs
-// show the HTML of both.
-func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
+// split is splitEntity, or for an inspection a reading that also finds a body
+// with no empty line before it: mail programs show its HTML.
+func (w *walker) split(data []byte, partType string) (textproto.MIMEHeader, []byte, bool) {
 	if w.shown == nil {
-		return splitEntity(data, w.lim.MaxHeaderBytes)
+		h, body, complete := splitEntity(data, w.lim.MaxHeaderBytes)
+		defaultType(h, partType)
+		return h, body, complete
 	}
 	hdr, body, complete := headerBlock(data)
 	start, skipped := bodyStart(hdr, body != nil)
@@ -206,14 +207,8 @@ func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 		// What is left out may say where the HTML is.
 		hdr, w.msg.Incomplete = hdr[:w.lim.MaxHeaderBytes], true
 	}
-	h := textproto.MIMEHeader{}
-	for len(hdr) > 0 {
-		var name, value string
-		name, value, hdr = nextLine(hdr)
-		if name != "" {
-			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
-		}
-	}
+	h := readFields(hdr)
+	defaultType(h, partType)
 	w.settleHTML(h)
 	if isMailFile(h) {
 		w.attached++

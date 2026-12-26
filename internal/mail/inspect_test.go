@@ -86,7 +86,7 @@ func TestMessageReadCountsLinksNotShownAndKeepsItsText(t *testing.T) {
 		"<a href=\"https://example.net/r?c=1001\">again</a><a href=\" https://example.com/ok \">ok</a>\r\n--b--\r\n"})
 	f.add(msg{id: 2, body: "Hello."})
 	// The reader takes this one for plain text, and the address is encoded there.
-	f.add(msg{id: 3, raw: "From sender@example.com Tue Mar 10 12:00:00 2026\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+	f.add(msg{id: 3, raw: "Content-Type: text/html\r\nContent-Transfer-Encoding: base64 (sic)\r\n\r\n" +
 		"PGEgaHJlZj0iaHR0cHM6Ly9leGFtcGxlLm5ldC9nbyI+R288L2E+\r\n"})
 	f.add(msg{id: 4, raw: "Content-Type: multipart/mixed\r\n\r\nno parts to find\r\n"})
 	s := f.open()
