@@ -121,7 +121,7 @@ var mailErrors = []plainError{
 	{mailapp.ErrIsTrash, errMoveToTrashText},
 	{mailapp.ErrIsDrafts, errMoveToDraftsText},
 	{mailapp.ErrNotOwnSender, errNotOwnSenderText},
-	{mailapp.ErrMailNotCarried, "a mail is attached that Mail does not hand on, so nothing was saved or sent; send or forward it from the Mail app, or send a new mail with attach_message"},
+	{mailapp.ErrMailNotCarried, "a mail is attached that Mail does not hand on, so nothing was saved or sent; forward with skip_attachments, which leaves out the attachments, that mail too, or send a new mail with attach_message, which sends a whole mail as a file; a draft can be sent from the Mail app"},
 	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},

@@ -1463,7 +1463,7 @@ func TestMailSendDraftSaysAnAttachedMailWouldBeLost(t *testing.T) {
 	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
 	r.app.err = mailapp.ErrMailNotCarried
 	res := r.call(t, "mail_send_draft", map[string]any{"id": 5})
-	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent; send or forward it from the Mail app") {
+	if !res.IsError || !strings.Contains(res.text(), "a draft can be sent from the Mail app") {
 		t.Errorf("%s", res.text())
 	}
 }
@@ -1491,7 +1491,8 @@ func TestMailForwardTellsMailOfTheAttachedMailsAndSaysWhenOneWouldBeLost(t *test
 	}
 	r.app.err = mailapp.ErrMailNotCarried
 	res := r.call(t, "mail_send_forward", args)
-	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent") || strings.Contains(res.text(), "this draft") {
+	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent") || strings.Contains(res.text(), "this draft") ||
+		!strings.Contains(res.text(), "skip_attachments") || !strings.Contains(res.text(), "attach_message") {
 		t.Errorf("%s", res.text())
 	}
 }
