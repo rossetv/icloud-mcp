@@ -29,7 +29,8 @@ sign-in and runs no tool, and it is made to be reached from the internet, so two
 This app takes a file only with the path, your `public_host`, no `Origin`, the upload secret and a one-time code from
 `create_upload_link`, with an upload that begins within 5 minutes. The code is for one file, once, whose size and
 SHA-256 Claude gave beforehand: another length is refused before the body is read, and other bytes are deleted, never
-opened. A code allows five tries. A request without a live code is refused before its body is read, and uses up none of
+opened. A code allows five tries, and either of those uses one. A request without a live code is refused before its
+body is read, and uses up none of
 the four uploads at a time and 60 a minute that real ones get.
 
 Your proxy does the rest: [it says who may call, and how often](docs/connect.md#files-claude-uploads). The upload secret

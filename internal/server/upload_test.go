@@ -328,9 +328,17 @@ func TestUploadDoors(t *testing.T) {
 		"bound size": func(t *testing.T, u uploadEnv) {
 			code, _ := u.uploadLink(t)
 			for _, body := range []string{picture + "x", picture[1:]} {
-				errorIs(t, u.do(unread(t, upload(code, body))), http.StatusUnprocessableEntity, uploadSize)
+				errorIs(t, u.do(unread(t, upload(code, body))), http.StatusUnprocessableEntity, uploadSize+uploadAgain)
 			}
 			stored(t, u.do(upload(code, picture)))
+		},
+		"five wrong sizes": func(t *testing.T, u uploadEnv) {
+			code, _ := u.uploadLink(t)
+			for range 4 {
+				errorIs(t, u.do(unread(t, upload(code, picture+"x"))), http.StatusUnprocessableEntity, uploadSize+uploadAgain)
+			}
+			errorIs(t, u.do(unread(t, upload(code, picture+"x"))), http.StatusUnprocessableEntity, uploadSize+uploadLast)
+			errorIs(t, u.do(unread(t, upload(code, picture))), http.StatusTooManyRequests, uploadSpent)
 		},
 		"bound file": func(t *testing.T, u uploadEnv) {
 			code, id := u.uploadLink(t)
