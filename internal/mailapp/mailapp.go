@@ -63,6 +63,8 @@ type Acted struct {
 	Subject string
 	Mailbox string
 	Account string
+	// Quoted says that the text of a new message went in as content, which Mail shows as a quotation.
+	Quoted bool
 	// Copy is set by a send; it is zero for a saved draft.
 	Copy LeftCopy
 }
@@ -454,5 +456,5 @@ func acted(v any, err error) (Acted, error) {
 	subj, _ := l[1].(string)
 	box, _ := l[2].(string)
 	acct, _ := l[3].(string)
-	return Acted{ID: id, Subject: subj, Mailbox: box, Account: acct}, nil
+	return Acted{ID: id, Subject: subj, Mailbox: box, Account: acct, Quoted: len(l) > 4 && l[len(l)-1] == "quoted"}, nil
 }

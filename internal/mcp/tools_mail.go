@@ -784,6 +784,7 @@ type mailDraftOut struct {
 	Subject    string `json:"subject"`
 	Mailbox    string `json:"mailbox,omitempty"`
 	Recipients int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply, the app's own estimate from the original's headers, made before Mail acts"`
+	Note       string `json:"note,omitempty"`
 
 	handed []string // file_ids of the handed-over files on it
 }
@@ -852,13 +853,31 @@ func (o draftCopyOut) audit(e *audit.Entry) {
 	}
 }
 
+// quotedNote is what a tool says when Mail took the text only as content.
+func quotedNote(a mailapp.Acted) string {
+	if !a.Quoted {
+		return ""
+	}
+	return "the text could not be put in as your own, so Mail shows it as a quotation"
+}
+
+// sentNote is the answer's fields and note for a message that was sent.
+func sentNote(a mailapp.Acted) (draftCopyOut, string) {
+	o, note := leftCopy(a.Copy)
+	quoted := quotedNote(a)
+	if quoted != "" && note != "" {
+		quoted += "; "
+	}
+	return o, quoted + note
+}
+
 func mailSaved(a mailapp.Acted, n int) mailDraftOut {
-	return mailDraftOut{Saved: true, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, Recipients: n}
+	return mailDraftOut{Saved: true, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, Recipients: n, Note: quotedNote(a)}
 }
 
 func mailSent(a mailapp.Acted, n int) mailSentOut {
 	out := mailSentOut{Sent: true, Subject: a.Subject, Recipients: n}
-	out.draftCopyOut, out.Note = leftCopy(a.Copy)
+	out.draftCopyOut, out.Note = sentNote(a)
 	return out
 }
 

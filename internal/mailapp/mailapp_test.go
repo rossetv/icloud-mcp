@@ -88,6 +88,44 @@ func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	}
 }
 
+// arguments counts those of a list opened just before s, or -1 if it never closes.
+func arguments(s string) int {
+	n, depth, quoted := 1, 0, false
+	for i, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '(' || r == '{':
+			depth++
+		case (r == ')' || r == '}') && depth > 0:
+			depth--
+		case r == ')':
+			if i == 0 {
+				return 0
+			}
+			return n
+		case r == ',' && depth == 0:
+			n++
+		}
+	}
+	return -1
+}
+
+func TestTheScriptCallsItsHandlersWithTheArgumentsTheyTake(t *testing.T) {
+	// AppleScript compiles a call with the wrong number of arguments, and fails only when it runs.
+	takes := map[string]int{}
+	for _, m := range regexp.MustCompile(`(?m)^on (\w+)\(`).FindAllStringSubmatchIndex(source, -1) {
+		takes[source[m[2]:m[3]]] = arguments(source[m[1]:])
+	}
+	for _, m := range regexp.MustCompile(`\bmy (\w+)\(`).FindAllStringSubmatchIndex(source, -1) {
+		name := source[m[2]:m[3]]
+		if got, want := arguments(source[m[1]:]), takes[name]; got != want {
+			t.Errorf("%s takes %d arguments and is given %d", name, want, got)
+		}
+	}
+}
+
 func TestEmbeddedScriptCompiles(t *testing.T) {
 	if compiled == nil {
 		t.Fatal("not compiled")
@@ -194,9 +232,97 @@ func TestSendDraftReportsAKeptDraft(t *testing.T) {
 
 func TestScriptNeverDeletesInPlace(t *testing.T) {
 	// Setting a message's deleted status makes Mail abort, and mail must never be erased; only moves will do.
-	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(source); m != "" {
+	// The one thing the script may delete is a signature.
+	rest := strings.ReplaceAll(source, "delete signature ", "")
+	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(rest); m != "" {
 		t.Errorf("the script uses %q", m)
 	}
+}
+
+func TestOnlyTheSignaturesMadeForABodyAreRemoved(t *testing.T) {
+	for name, want := range map[string]bool{
+		"icloud-mcp body 00000000-0000-0000-0000-000000000000": true,
+		"iCloud-MCP body 00000000-0000-0000-0000-000000000000": false,
+		"icloud-mcp bodywork": false,
+		"icloud-mcp":          false,
+		"Work":                false,
+		"":                    false,
+	} {
+		got, err := compiled.Call(context.Background(), "isOurs", name)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v %v, want %v", name, got, err, want)
+		}
+	}
+	inOrder(t, "removeLeftSignatures", "if my isOurs(contents of n) then my removeSignature(contents of n)")
+}
+
+func TestTheSignatureOutlivesTheAttachingAndIsRemovedOnEveryWayOut(t *testing.T) {
+	// Attaching a file rebuilds the message, and Mail then loses a body whose signature is gone.
+	inOrder(t, "deliver", "my prepareBody(m, pBody)", "my addRecipients(", "my attachFiles(", "my finish(",
+		"on error msg number n", "my removeSignature(sigName)", "error msg number n")
+	if n := strings.Count(source, "my attachFiles("); n != 1 {
+		t.Errorf("files are attached in %d places", n)
+	}
+	inOrder(t, "finish", "my applySignature(m, pSig)", "send m", "my removeSignature(pSig)")
+	inOrder(t, "finish", "my applySignature(m, pSig)", "save m", "my removeSignature(pSig)", "my savedDraft(")
+	inOrder(t, "applySignature", "set message signature of m to signature pName", "name of message signature of m", "is not pName then error")
+}
+
+func TestASignatureHoldsTheBodyWhenOnlyWhiteSpaceDiffers(t *testing.T) {
+	for _, c := range []struct {
+		got, want string
+		same      bool
+	}{
+		{"one two\nthree ", "one two\r\n\r\nthree", true},
+		{"a\u00a0b\ufffc\u2028c", "a b\tc", true},
+		{"Jos\u00e9 \u5c71\u7530 \U0001F600 <b>&amp;</b>", "Jos\u00e9 \u5c71\u7530 \U0001F600 <b>&amp;</b>", true},
+		{"one two", "one Two", false},
+		{"one", "one two", false},
+		{"bold", "<b>bold</b>", false},
+		{"", "text", false},
+	} {
+		got, err := compiled.Call(context.Background(), "sameText", c.got, c.want)
+		if err != nil || got != c.same {
+			t.Errorf("%q and %q: got %v %v, want %v", c.got, c.want, got, err, c.same)
+		}
+	}
+}
+
+func TestADraftsTextLosesOnlyTheBlankLinesAtItsEnds(t *testing.T) {
+	for in, want := range map[string]string{
+		"\n\nHello\n\n\nbye\n\n":            "Hello\n\n\nbye",
+		"\r\n \u00a0\r\n  indented\r\n\t\n": "  indented",
+		"\u2028\ufffc\n\nHello\n\ufffc\n":   "Hello",
+		"Hello":                             "Hello",
+		"\n \n":                             "",
+		"":                                  "",
+	} {
+		got, err := compiled.Call(context.Background(), "trimBlankLines", in)
+		if err != nil || got != want {
+			t.Errorf("%q: got %q %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestTheAnswerSaysWhenTheTextWentInAsAQuotation(t *testing.T) {
+	for _, c := range []struct {
+		ret    []any
+		quoted bool
+	}{
+		{row(1), false},
+		{append(row(1), "quoted"), true},
+		{[]any{int64(0), "S", "", "", true, nil, nil}, false},
+		{[]any{int64(0), "S", "", "", true, nil, nil, "quoted"}, true},
+	} {
+		a, err := New(&fake{ret: c.ret}).Compose(context.Background(), Draft{Subject: "s"})
+		if err != nil || a.Quoted != c.quoted {
+			t.Errorf("%v: %+v %v", c.ret, a, err)
+		}
+	}
+}
+
+func TestADraftsTextIsTrimmedBeforeItIsMadeAnew(t *testing.T) {
+	inOrder(t, "sendDraft", "my trimBlankLines(", "my buildMessage(")
 }
 
 // handlerOf returns the body of one handler of the script.
@@ -259,7 +385,7 @@ func TestAnAttachmentNotDownloadedStopsTheCallBeforeAnythingIsMade(t *testing.T)
 	inOrder(t, "saveAttachments", `if not (downloaded of a) then error "attachment not downloaded" number 9009`, "save a in")
 	inOrder(t, "sendDraft", "my saveAttachments(", "my buildMessage(")
 	inOrder(t, "forwardMessage", "my saveAttachments(", "to forward orig")
-	inOrder(t, "forwardMessage", "paths & pAtts", "my attachFiles(r, paths)")
+	inOrder(t, "forwardMessage", "paths & pAtts", "my deliver(r, pBody, pTo, {}, {}, paths,")
 }
 
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {

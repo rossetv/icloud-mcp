@@ -1467,3 +1467,17 @@ func TestMailSendDraftSaysAnAttachedMailWouldBeLost(t *testing.T) {
 		t.Errorf("%s", res.text())
 	}
 }
+
+func TestMailToolsSayWhenTheTextIsShownAsAQuotation(t *testing.T) {
+	args := map[string]any{"to": []string{"a@example.org"}, "subject": "s", "body": "text"}
+	for _, tool := range []string{"mail_draft_new", "mail_send_new"} {
+		for _, quoted := range []bool{false, true} {
+			r := newMailRig(t)
+			r.app.acted = mailapp.Acted{Quoted: quoted}
+			res := r.call(t, tool, args)
+			if res.IsError || strings.Contains(string(res.StructuredContent), "as a quotation") != quoted {
+				t.Errorf("%s, quoted %v: %q %s", tool, quoted, res.text(), res.StructuredContent)
+			}
+		}
+	}
+}
