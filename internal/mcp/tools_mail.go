@@ -441,7 +441,7 @@ type mailMessageOut struct {
 	Text          string              `json:"text"`
 	Truncated     bool                `json:"truncated,omitempty"`
 	BodyAvailable bool                `json:"body_available"`
-	Note          string              `json:"note,omitempty" jsonschema:"why text is empty when the message is downloaded"`
+	Note          string              `json:"note,omitempty" jsonschema:"why text is empty when the message is downloaded, or that it leaves out attached mails"`
 	Attachments   []mailAttachmentOut `json:"attachments"`
 	LinksNotShown int                 `json:"links_not_shown"`
 	LinksCut      bool                `json:"links_cut,omitempty"`
@@ -464,9 +464,21 @@ func (m *mailTools) read(ctx context.Context, in mailIdIn) (mailMessageOut, erro
 	}
 	if out.BodyAvailable && out.Text == "" {
 		out.Note = "the message has no text"
-		if len(out.Attachments) > 0 {
+		if msg.AttachedMails > 0 {
+			out.Note += " of its own"
+		} else if len(out.Attachments) > 0 {
 			out.Note += "; its content is in its attachments or images"
 		}
+	}
+	if n := msg.AttachedMails; n > 0 {
+		attached := "1 mail is attached to it, and its text is not shown here: mail_open_attachment opens it"
+		if n > 1 {
+			attached = fmt.Sprintf("%d mails are attached to it, and their text is not shown here: mail_open_attachment opens them", n)
+		}
+		if out.Note != "" {
+			attached = out.Note + "; " + attached
+		}
+		out.Note = attached
 	}
 	return out, nil
 }
@@ -1108,7 +1120,7 @@ func (m *mailTools) draftMails(ctx context.Context, id int64) (mails int, read b
 	for look := 0; ; look++ {
 		msg, _, err := m.original(ctx, id)
 		if err == nil {
-			return attachedMails(msg), true
+			return mime.AttachedMails(msg.Parts), true
 		}
 		if look == draftLooks {
 			return 0, false
@@ -1119,18 +1131,6 @@ func (m *mailTools) draftMails(ctx context.Context, id int64) (mails int, read b
 		case <-time.After(m.pause):
 		}
 	}
-}
-
-// attachedMails counts the mails attached to msg itself: one inside another goes along with it.
-func attachedMails(msg *mime.Message) int {
-	var found []string // their part indexes; a mail's parts follow it
-	for _, p := range msg.Parts {
-		inside := slices.ContainsFunc(found, func(i string) bool { return strings.HasPrefix(p.Index, i+".") })
-		if !inside && (p.ContentType == "message/rfc822" || strings.HasSuffix(strings.ToLower(p.Filename), ".eml")) {
-			found = append(found, p.Index)
-		}
-	}
-	return len(found)
 }
 
 // draftSenderIsOwn refuses a draft whose sender is plainly not one of Mail's own

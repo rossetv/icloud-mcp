@@ -526,6 +526,25 @@ func TestMailReadSaysWhyADownloadedMessageHasNoText(t *testing.T) {
 	}
 }
 
+func TestMailReadSaysThatAttachedMailsAreNotInTheText(t *testing.T) {
+	r := newMailRig(t)
+	for text, c := range map[string]struct {
+		mails int
+		want  string
+	}{
+		"own words": {1, `"note":"1 mail is attached`},
+		"":          {2, `"note":"the message has no text of its own; 2 mails are attached`},
+	} {
+		r.store.message = mail.Message{Summary: mail.Summary{ID: 5}, BodyAvailable: true, Text: text, AttachedMails: c.mails,
+			Attachments: []mail.AttachmentInfo{{Index: 0, Name: "original.eml", Type: "message/rfc822"}}}
+		res := r.call(t, "mail_read", map[string]any{"id": 5})
+		s := string(res.StructuredContent)
+		if res.IsError || !strings.Contains(s, c.want) || !strings.Contains(s, "mail_open_attachment") {
+			t.Errorf("%q: got %s", text, s)
+		}
+	}
+}
+
 func TestMailOpenAttachmentReturnsImagesAsImagesAndTextAsText(t *testing.T) {
 	r := newMailRig(t)
 	r.store.opened = attach.Result{Kind: attach.Image, Bytes: []byte{1, 2, 3}, MIME: "image/png", Name: "p.png", Size: 3}
@@ -775,6 +794,21 @@ func TestAReplyToOnesOwnMailCountsTheAnsweredAddressOnlyWhenThereIsNobodyElse(t 
 		res := r.call(t, "mail_draft_reply", map[string]any{"id": id, "body": "x", "all": true})
 		if res.IsError || !strings.Contains(res.text(), `"recipients":1`) {
 			t.Errorf("%d: got %q", id, res.text())
+		}
+	}
+}
+
+func TestMailReplyAndForwardLeaveOutTheTextOfAnAttachedMail(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822("From: alex@example.org\nSubject: Look\nContent-Type: multipart/mixed; boundary=b\n\n" +
+		"--b\nContent-Type: text/html\n\n<p>own words</p>\n--b\nContent-Type: message/rfc822\n\nSubject: theirs\n\nstranger's words\n--b--\n")}
+	for name, body := range map[string]func() string{
+		"mail_draft_reply":   func() string { return r.app.reply.Body },
+		"mail_draft_forward": func() string { return r.app.forward.Body },
+	} {
+		res := r.call(t, name, map[string]any{"id": 5, "body": "x"})
+		if res.IsError || !strings.Contains(body(), "own words") || strings.Contains(body(), "stranger") {
+			t.Errorf("%s: %q %s", name, body(), res.text())
 		}
 	}
 }
