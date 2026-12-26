@@ -127,8 +127,9 @@ and `mail_open_attachment` opens them; a search for words looks inside them too.
 `mail_send_new` and `mail_draft_new` can attach a mail whole, as an `.eml` file (`attach_message`), within the 10 files
 and 30 MiB of the attachments. It carries every header, your address that received it among them. A mail that Mail
 keeps only in part is refused, which is common for mail with attachments, and then nothing is saved or sent.
-`mail_send_draft` refuses to send if it finds that Mail does not hand an attached mail on. A draft made a moment ago it
-may not be able to read yet: it then sends it unchecked and says so. Mail sends the `.eml` as an attached mail, which
+`mail_send_draft`, and a forward that takes the original's attachments, are refused if Mail is found not to hand an
+attached mail on. A draft made a moment ago may not be readable yet: it is then sent unchecked, and the answer says so.
+Mail sends the `.eml` as an attached mail, which
 arrives with its headers and links intact, also after `mail_send_draft`.
 
 If Mail leaves its own copy of a sent mail in Drafts, the send tools move it to Trash and say so. Looking for it takes
