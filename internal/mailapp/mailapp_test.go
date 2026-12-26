@@ -88,6 +88,44 @@ func TestEveryHandlerTheGoCodeCallsExistsInTheScript(t *testing.T) {
 	}
 }
 
+// arguments counts those of a list opened just before s, or -1 if it never closes.
+func arguments(s string) int {
+	n, depth, quoted := 1, 0, false
+	for i, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '(' || r == '{':
+			depth++
+		case (r == ')' || r == '}') && depth > 0:
+			depth--
+		case r == ')':
+			if i == 0 {
+				return 0
+			}
+			return n
+		case r == ',' && depth == 0:
+			n++
+		}
+	}
+	return -1
+}
+
+func TestTheScriptCallsItsHandlersWithTheArgumentsTheyTake(t *testing.T) {
+	// AppleScript compiles a call with the wrong number of arguments, and fails only when it runs.
+	takes := map[string]int{}
+	for _, m := range regexp.MustCompile(`(?m)^on (\w+)\(`).FindAllStringSubmatchIndex(source, -1) {
+		takes[source[m[2]:m[3]]] = arguments(source[m[1]:])
+	}
+	for _, m := range regexp.MustCompile(`\bmy (\w+)\(`).FindAllStringSubmatchIndex(source, -1) {
+		name := source[m[2]:m[3]]
+		if got, want := arguments(source[m[1]:]), takes[name]; got != want {
+			t.Errorf("%s takes %d arguments and is given %d", name, want, got)
+		}
+	}
+}
+
 func TestEmbeddedScriptCompiles(t *testing.T) {
 	if compiled == nil {
 		t.Fatal("not compiled")
@@ -155,7 +193,7 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	if _, err := m.Reply(context.Background(), ref, ReplyOpts{All: true, Body: hostile[1]}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true, Attachments: []string{"/staged/a.txt"}}); err != nil {
+	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true, Attachments: []string{"/staged/a.txt"}, Mails: 2}); err != nil {
 		t.Fatal(err)
 	}
 	r, fw := f.made()[0], f.made()[1]
@@ -167,6 +205,9 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	}
 	if got, _ := fw.args[9].([]string); len(got) != 1 || got[0] != "/staged/a.txt" {
 		t.Errorf("forward attachments %+v", fw.args[9])
+	}
+	if len(fw.args) != 11 || fw.args[10] != 2 {
+		t.Errorf("forward was not told of the attached mails: %+v", fw.args)
 	}
 	dir := fw.args[6].(string)
 	if _, err := os.Stat(dir); err == nil {
@@ -194,9 +235,135 @@ func TestSendDraftReportsAKeptDraft(t *testing.T) {
 
 func TestScriptNeverDeletesInPlace(t *testing.T) {
 	// Setting a message's deleted status makes Mail abort, and mail must never be erased; only moves will do.
-	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(source); m != "" {
+	// The one thing the script may delete is a signature.
+	rest := strings.ReplaceAll(source, "delete signature ", "")
+	if m := regexp.MustCompile(`(?i)deleted\s+status|\bdelete\b`).FindString(rest); m != "" {
 		t.Errorf("the script uses %q", m)
 	}
+}
+
+func TestOnlyTheSignaturesMadeForABodyAreRemoved(t *testing.T) {
+	for name, want := range map[string]bool{
+		"icloud-mcp body 00000000-0000-0000-0000-000000000000": true,
+		"iCloud-MCP body 00000000-0000-0000-0000-000000000000": false,
+		"icloud-mcp bodywork": false,
+		"icloud-mcp":          false,
+		"Work":                false,
+		"":                    false,
+	} {
+		got, err := compiled.Call(context.Background(), "isOurs", name)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v %v, want %v", name, got, err, want)
+		}
+	}
+	inOrder(t, "removeLeftSignatures", "if my isOurs(contents of n) then my removeSignature(contents of n)")
+}
+
+func TestTheSignatureOutlivesTheAttachingAndIsRemovedOnEveryWayOut(t *testing.T) {
+	// Attaching a file rebuilds the message, and Mail then loses a body whose signature is gone.
+	inOrder(t, "deliver", "my prepareBody(m, pBody, pSigned)", "my addRecipients(", "my attachFiles(", "my finish(",
+		"on error msg number n", "my removeSignature(sigName)", "error msg number n")
+	if n := strings.Count(source, "my attachFiles("); n != 1 {
+		t.Errorf("files are attached in %d places", n)
+	}
+	inOrder(t, "finish", "my applySignature(m, pSig)", "send m", "my removeSignature(pSig)")
+	inOrder(t, "finish", "my applySignature(m, pSig)", "save m", "my removeSignature(pSig)", "my savedDraft(")
+	inOrder(t, "applySignature", "set message signature of m to signature pName", "name of message signature of m", "is not pName then error")
+}
+
+func TestASignatureHoldsTheBodyWhenOnlyWhiteSpaceDiffers(t *testing.T) {
+	for _, c := range []struct {
+		got, want string
+		same      bool
+	}{
+		{"one two\nthree ", "one two\r\n\r\nthree", true},
+		{"a\u00a0b\ufffc\u2028c", "a b\tc", true},
+		{"Jos\u00e9 \u5c71\u7530 \U0001F600 <b>&amp;</b>", "Jos\u00e9 \u5c71\u7530 \U0001F600 <b>&amp;</b>", true},
+		{"one two", "one Two", false},
+		{"one", "one two", false},
+		{"bold", "<b>bold</b>", false},
+		{"", "text", false},
+	} {
+		got, err := compiled.Call(context.Background(), "sameText", c.got, c.want)
+		if err != nil || got != c.same {
+			t.Errorf("%q and %q: got %v %v, want %v", c.got, c.want, got, err, c.same)
+		}
+	}
+}
+
+func TestADraftsTextLosesOnlyTheBlankLinesAtItsEnds(t *testing.T) {
+	for in, want := range map[string]string{
+		"\n\nHello\n\n\nbye\n\n":            "Hello\n\n\nbye",
+		"\r\n \u00a0\r\n  indented\r\n\t\n": "  indented",
+		"\u2028\ufffc\n\nHello\n\ufffc\n":   "Hello",
+		"Hello":                             "Hello",
+		"\n \n":                             "",
+		"":                                  "",
+	} {
+		got, err := compiled.Call(context.Background(), "trimBlankLines", in)
+		if err != nil || got != want {
+			t.Errorf("%q: got %q %v, want %q", in, got, err, want)
+		}
+	}
+}
+
+// The script runs on the main thread, where no time-out stops it.
+func TestManyBlankLinesAreTrimmedQuickly(t *testing.T) {
+	blank := strings.Repeat("\n", 200_000)
+	for name, c := range map[string]struct{ in, want string }{
+		"in the middle": {"a\n" + blank + "b", "a\n" + blank + "b"},
+		"at the start":  {blank + "b", "b"},
+		"at the end":    {"a" + blank, "a"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		got, err := compiled.Call(ctx, "trimBlankLines", c.in)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if s, _ := got.(string); s != c.want {
+			t.Errorf("%s: got %d bytes, want %d", name, len(s), len(c.want))
+		}
+	}
+}
+
+func TestAForwardIsRefusedWhenAnAttachedMailIsNotAmongTheOriginalsFiles(t *testing.T) {
+	// Checked before the caller's own files are added, and only when the original's go along.
+	inOrder(t, "forwardMessage", "if pWithAtts then\n", "my saveAttachments(orig, pDir)", "my requireMails(paths, pMails)",
+		"end if", "paths & pAtts", "to forward orig")
+}
+
+func TestASentDraftIsNotSignedTwice(t *testing.T) {
+	// A draft's text already ends with the person's signature.
+	inOrder(t, "sendDraft", "my deliver(m, theBody, toL, ccL, bccL, paths, true, earlier, true)")
+	inOrder(t, "composeMessage", "pSend, earlier, false)")
+	inOrder(t, "replyTo", "pSend, earlier, false)")
+	inOrder(t, "forwardMessage", "pSend, earlier, false)")
+	inOrder(t, "deliver", "my prepareBody(m, pBody, pSigned)")
+	inOrder(t, "prepareBody", `if pBody is "" then`, "if pSigned then my dropSignature(m)", "if not pSigned then",
+		"content of own", "my removeSignature(sigName)", "if pSigned then my dropSignature(m)", "set content of m to pBody")
+	inOrder(t, "dropSignature", "try", "set message signature of m to missing value")
+}
+
+func TestTheAnswerSaysWhenTheTextWentInAsAQuotation(t *testing.T) {
+	for _, c := range []struct {
+		ret    []any
+		quoted bool
+	}{
+		{row(1), false},
+		{append(row(1), "quoted"), true},
+		{[]any{int64(0), "S", "", "", true, nil, nil}, false},
+		{[]any{int64(0), "S", "", "", true, nil, nil, "quoted"}, true},
+	} {
+		a, err := New(&fake{ret: c.ret}).Compose(context.Background(), Draft{Subject: "s"})
+		if err != nil || a.Quoted != c.quoted {
+			t.Errorf("%v: %+v %v", c.ret, a, err)
+		}
+	}
+}
+
+func TestADraftsTextIsTrimmedBeforeItIsMadeAnew(t *testing.T) {
+	inOrder(t, "sendDraft", "my trimBlankLines(", "my buildMessage(")
 }
 
 // handlerOf returns the body of one handler of the script.
@@ -259,7 +426,7 @@ func TestAnAttachmentNotDownloadedStopsTheCallBeforeAnythingIsMade(t *testing.T)
 	inOrder(t, "saveAttachments", `if not (downloaded of a) then error "attachment not downloaded" number 9009`, "save a in")
 	inOrder(t, "sendDraft", "my saveAttachments(", "my buildMessage(")
 	inOrder(t, "forwardMessage", "my saveAttachments(", "to forward orig")
-	inOrder(t, "forwardMessage", "paths & pAtts", "my attachFiles(r, paths)")
+	inOrder(t, "forwardMessage", "paths & pAtts", "my deliver(r, pBody, pTo, {}, {}, paths, pSend,")
 }
 
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {

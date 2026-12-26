@@ -76,7 +76,7 @@ func Inspect(data []byte) Inspection {
 
 	s := &scanner{in: &in, left: maxHTMLBytes, seen: map[string]bool{}}
 	w := &walker{lim: lim, msg: &Message{}, keep: -1, shown: s.part}
-	h, body, _ := w.split(data)
+	h, body, _ := w.split(data, "")
 	w.entity(h, body, "1", 0)
 	in.Attached = w.attached
 	missed := over || w.msg.Incomplete
@@ -189,12 +189,13 @@ func bodyStart(hdr []byte, ended bool) (start int, skipped bool) {
 	return start, skipped || start >= 0 && base64
 }
 
-// split is splitEntity, or for an inspection a reading that no malformed header
-// line stops and that finds a body with no empty line before it: mail programs
-// show the HTML of both.
-func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
+// split is splitEntity, or for an inspection a reading that also finds a body
+// with no empty line before it: mail programs show its HTML.
+func (w *walker) split(data []byte, partType string) (textproto.MIMEHeader, []byte, bool) {
 	if w.shown == nil {
-		return splitEntity(data, w.lim.MaxHeaderBytes)
+		h, body, complete := splitEntity(data, w.lim.MaxHeaderBytes)
+		defaultType(h, partType)
+		return h, body, complete
 	}
 	hdr, body, complete := headerBlock(data)
 	start, skipped := bodyStart(hdr, body != nil)
@@ -206,21 +207,30 @@ func (w *walker) split(data []byte) (textproto.MIMEHeader, []byte, bool) {
 		// What is left out may say where the HTML is.
 		hdr, w.msg.Incomplete = hdr[:w.lim.MaxHeaderBytes], true
 	}
-	h := textproto.MIMEHeader{}
-	for len(hdr) > 0 {
-		var name, value string
-		name, value, hdr = nextLine(hdr)
-		if name != "" {
-			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
-		}
-	}
+	h := readFields(hdr)
+	defaultType(h, partType)
 	w.settleHTML(h)
+	if isMailFile(h) {
+		w.attached++
+	}
 	// A body whose type is not one that is scanned would be passed over unsaid.
 	if ct, _ := parseType(h.Get("Content-Type")); start >= 0 && ct != "text/html" &&
 		!strings.HasPrefix(ct, "multipart/") && markup.Match(body) {
 		w.msg.Incomplete = true
 	}
 	return h, body, complete
+}
+
+// isMailFile says that a part is a mail attached as a file of another type, and
+// one neither counted by its type nor read as the body or for its parts.
+func isMailFile(h textproto.MIMEHeader) bool {
+	if !strings.HasSuffix(strings.ToLower(filename(h)), ".eml") {
+		return false
+	}
+	ct, _ := parseType(h.Get("Content-Type"))
+	disp, _ := parseType(h.Get("Content-Disposition"))
+	return ct != "message/rfc822" && ct != "message/global" && !strings.HasPrefix(ct, "multipart/") &&
+		(ct != "text/html" || disp == "attachment")
 }
 
 // settleHTML marks headers a mail program might read otherwise than here, where
@@ -434,18 +444,60 @@ var leavesForeign = func() map[string]bool {
 	return m
 }()
 
+// rawInHTML is the elements whose content HTML reads as text, and svg and math
+// as markup.
+var rawInHTML = map[string]bool{
+	"iframe": true, "noembed": true, "noframes": true, "plaintext": true, "script": true,
+	"style": true, "textarea": true, "title": true, "xmp": true,
+}
+
+// plainContent is content with no tag in it, up to and with the name of the end
+// tag that follows.
+var plainContent = regexp.MustCompile(`^(?:[^<]|<!--[^<]*-->|<!\[CDATA\[[^<]*\]\]>)*</([A-Za-z]+)[\t\n\f\r />]`)
+
+// readsBothWays says that what follows the tag of a rawInHTML element reads the
+// same as text and as markup: it closes with no tag in between, or no tag is left.
+func readsBothWays(name, rest string) bool {
+	// Nothing closes plaintext in HTML.
+	if m := plainContent.FindStringSubmatchIndex(rest); m != nil && name != "plaintext" && strings.EqualFold(rest[m[2]:m[3]], name) {
+		return true
+	}
+	return !strings.Contains(rest, "<")
+}
+
+// cdataReadsBothWays says the same of a comment that starts a CDATA section,
+// which HTML ends at its first ">" and svg and math at "]]>". rest follows the
+// comment. It looks no further than the next "<", so all looks stay linear.
+func cdataReadsBothWays(comment []byte, rest string) bool {
+	i := strings.IndexByte(rest, '<')
+	return bytes.HasSuffix(comment, []byte("]]>")) || i < 0 || strings.Contains(rest[:i], "]]>")
+}
+
 // scan reads the tokens of one HTML document. It builds no tree, so it stays
 // linear however the elements are nested.
+//
+// Without a tree it cannot tell for sure whether a place is inside svg or math.
+// After one has started, it marks both lists as cut wherever the two readings
+// could differ.
 func (s *scanner) scan(doc string) {
 	z := html.NewTokenizer(strings.NewReader(doc))
 	inStyle := false
 	foreign := 0 // svg and math elements open, inside which no element's text is raw
 	s.sizes = s.sizes[:0]
+	var sheet strings.Builder // what the open style element has held so far
+	pos := 0                  // the end of the token in doc
+	drawn := false            // an svg or math element has started
+	unsure := func() { s.in.LinksCut, s.in.ImagesCut = true, true }
+	looking := func() bool { return drawn && (!s.in.LinksCut || !s.in.ImagesCut) }
 	for {
-		z.AllowCDATA(foreign > 0 && inStyle)
 		tt := z.Next()
+		pos += len(z.Raw())
 		style := inStyle
 		inStyle = false
+		if style && tt != html.TextToken && tt != html.CommentToken {
+			s.styleSheet(sheet.String())
+			sheet.Reset()
+		}
 		switch tt {
 		case html.ErrorToken:
 			s.close(&s.a)
@@ -454,12 +506,27 @@ func (s *scanner) scan(doc string) {
 		case html.TextToken:
 			text := string(z.Text())
 			if style {
-				s.css(importOrFont.ReplaceAllString(text, ""))
+				sheet.WriteString(text)
+				inStyle = true
 			}
 			for _, l := range []*openLink{s.a, s.button} {
 				if l != nil && l.skipDepth == 0 && !s.zeroed() && !l.words.full() {
 					l.words.text(text)
 				}
+			}
+		case html.CommentToken:
+			// In an svg style a CDATA section reads as a comment up to its first ">".
+			// Letting the tokenizer read it whole would swallow HTML that follows.
+			raw := z.Raw()
+			cdata := bytes.HasPrefix(raw, []byte("<![CDATA["))
+			if cdata && looking() && !cdataReadsBothWays(raw, doc[pos:]) {
+				unsure()
+			}
+			if style {
+				if cdata {
+					sheet.Write(raw)
+				}
+				inStyle = true
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tok := z.Token()
@@ -467,6 +534,11 @@ func (s *scanner) scan(doc string) {
 			case tok.Data == "svg" || tok.Data == "math":
 				if tt == html.StartTagToken {
 					foreign++
+					drawn = true
+				}
+			case rawInHTML[tok.Data]:
+				if looking() && !readsBothWays(tok.Data, doc[pos:]) {
+					unsure()
 				}
 			case leavesForeign[tok.Data]:
 				foreign = 0
@@ -727,10 +799,19 @@ func srcset(v string) []string {
 var (
 	// Every branch ends where the text does, so an unclosed one is consumed rather
 	// than scanned again from each later position.
-	importOrFont = regexp.MustCompile(`(?i)@import\s*(?:url\([^)]*(?:\)|$)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
-	cssURL       = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
-	urlScheme    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+	// The first group is what is kept as it stands: strings, escapes and unquoted
+	// addresses, in which nothing starts a comment or a rule.
+	notImages = regexp.MustCompile(`(?is)("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|url\(\s*(?:[^"'\s)][^)]*)?)` +
+		`|/\*.*?(?:\*/|$)|@import\s*(?:url\([^)]*(?:\)|$)|"[^"]*"|'[^']*')?[^;{}]*;?|@font-face\s*\{[^}]*\}?`)
+	cssURL    = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)`)
+	urlScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 )
+
+// styleSheet is css for the text of a style element, whose comments, imports and
+// fonts hold no images.
+func (s *scanner) styleSheet(text string) {
+	s.css(notImages.ReplaceAllString(text, "$1"))
+}
 
 func (s *scanner) css(style string) {
 	for _, m := range cssURL.FindAllStringSubmatch(style, -1) {

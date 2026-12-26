@@ -14,6 +14,7 @@ import (
 	"net/mail"
 	"net/textproto"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ type Limits struct {
 	MaxTextChars       int
 	MaxHeaderBytes     int
 	MaxAttachmentBytes int
-	// TextOnly skips every part that is not body text: Parts stays empty.
+	// TextOnly is a search's reading: it skips every part that is not text, so Parts stays
+	// empty, and Text also holds the text of attached mails, which a search should find.
 	TextOnly bool
 }
 
@@ -107,6 +109,8 @@ type Part struct {
 	Size        int // decoded bytes
 	ContentID   string
 	Missing     bool // body is not stored in the message (partial emlx)
+	Stub        bool // an attached mail without its headers or content, as a partial emlx keeps it
+	Cut         bool // the content does not decode to its end; set only where it was decoded
 }
 
 // Message is a parsed mail message.
@@ -122,9 +126,9 @@ type Message struct {
 	InReplyTo  string
 	References []string
 
-	Text       string
-	Truncated  bool // Text was cut at MaxTextChars
-	Incomplete bool // a size, part-count or depth limit left something out
+	Text       string // never holds the text of an attached mail, except under Limits.TextOnly
+	Truncated  bool   // Text was cut at MaxTextChars
+	Incomplete bool   // a size, part-count or depth limit left something out
 	Parts      []Part
 }
 
@@ -316,17 +320,26 @@ type hit struct {
 	data []byte
 }
 
+// bodyText is the text collected for one mail: the message itself or one attached to it.
+type bodyText struct {
+	plain []string
+	html  []string
+	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing join would keep.
+	plainBytes, htmlBytes int
+	// plainLost and htmlLost say that some of that text could not be decoded.
+	plainLost, htmlLost bool
+}
+
 type walker struct {
 	lim   Limits
 	msg   *Message
 	count int
-	plain []string
-	html  []string
-	// plainBytes and htmlBytes count the text kept; past MaxTextChars*4 more adds nothing finish would keep.
-	plainBytes, htmlBytes int
-	target                string
-	keep                  int // ordinal of the part list entry whose bytes to keep; -1 none
-	hit                   *hit
+	bodyText
+	attachedTexts []string // the texts of attached mails, kept only under TextOnly
+	attachedChars int      // characters in attachedTexts
+	target        string
+	keep          int // ordinal of the part list entry whose bytes to keep; -1 none
+	hit           *hit
 	// shown, when set, is given every HTML part a mail program shows as the body,
 	// and nothing else is collected.
 	shown    func(params map[string]string, cte string, body []byte)
@@ -350,20 +363,40 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	ct, params := parseType(h.Get("Content-Type"))
 	switch {
 	case strings.HasPrefix(ct, "multipart/") && params["boundary"] != "":
-		w.multipart(params["boundary"], body, path, depth)
+		partType := ""
+		if ct == "multipart/digest" {
+			partType = "message/rfc822" // what an untyped part of a digest is (RFC 2046, 5.1.5)
+		}
+		w.multipart(params["boundary"], body, path, depth, partType)
 	case ct == "message/rfc822":
 		if w.shown != nil {
 			w.attached++ // an attached mail is not this mail's body
 			return
 		}
-		data := decode(body, h.Get("Content-Transfer-Encoding"))
+		data, whole := decodeWhole(body, h.Get("Content-Transfer-Encoding"))
 		if !w.lim.TextOnly || w.target != "" {
 			p := w.partInfo(ct, h, path)
-			p.Size = len(data)
+			p.Size, p.Cut = len(data), !whole
+			p.Stub = isStub(data)
 			w.record(p, data, false)
 		}
 		ih, ib, _ := splitEntity(data, w.lim.MaxHeaderBytes)
+		// What a stranger wrote in an attached mail must not pass as the sender's words.
+		own := w.bodyText
+		w.bodyText = bodyText{}
 		w.entity(ih, ib, path+".1", depth+1)
+		if w.lim.TextOnly && w.target == "" {
+			text, cut := w.join(w.lim.MaxTextChars)
+			// finish keeps no more than the limit, so no more is held.
+			if w.attachedChars < w.lim.MaxTextChars {
+				w.attachedTexts = append(w.attachedTexts, text)
+				w.attachedChars += utf8.RuneCountInString(text)
+			} else {
+				cut = cut || text != ""
+			}
+			w.msg.Truncated = w.msg.Truncated || cut
+		}
+		w.bodyText = own
 	default:
 		if strings.HasPrefix(ct, "multipart/") {
 			ct = "text/plain"
@@ -374,7 +407,8 @@ func (w *walker) entity(h textproto.MIMEHeader, body []byte, path string, depth 
 	}
 }
 
-func (w *walker) multipart(boundary string, body []byte, path string, depth int) {
+// multipart walks the parts of body; partType is the type of one that names none, "" for text.
+func (w *walker) multipart(boundary string, body []byte, path string, depth int, partType string) {
 	n := 0
 	dash := []byte("--" + boundary)
 	_, pos, closing, ok := findDelimiter(body, dash, 0)
@@ -397,7 +431,7 @@ func (w *walker) multipart(boundary string, body []byte, path string, depth int)
 			// A last delimiter with nothing after it opens no part.
 			break
 		}
-		h, data, complete := w.split(body[pos:end:end])
+		h, data, complete := w.split(body[pos:end:end], partType)
 		if !complete && !found {
 			// Cut off inside its headers: there is no part to show. A part a
 			// delimiter ends is header-only, not cut off.
@@ -448,9 +482,9 @@ func findDelimiter(body, dash []byte, from int) (start, next int, closing, found
 func (w *walker) partInfo(ct string, h textproto.MIMEHeader, path string) Part {
 	return Part{
 		Index:       path,
-		ContentType: ct,
+		ContentType: clean(ct),
 		Filename:    filename(h),
-		ContentID:   strings.Trim(strings.TrimSpace(h.Get("Content-Id")), "<>"),
+		ContentID:   strings.Trim(clean(h.Get("Content-Id")), "<>"),
 	}
 }
 
@@ -490,17 +524,20 @@ func (w *walker) leaf(ct string, params map[string]string, h textproto.MIMEHeade
 		if *kept >= w.lim.MaxTextChars*4 {
 			return
 		}
-		text := toUTF8(decode(body, cte), params["charset"], w.lim.MaxTextChars*4-*kept)
+		data, whole := decodeText(body, cte, w.lim.MaxTextChars*4-*kept)
+		text := toUTF8(data, params["charset"], w.lim.MaxTextChars*4-*kept)
 		*kept += len(text)
 		if ct == "text/html" {
 			w.html = append(w.html, text)
+			w.htmlLost = w.htmlLost || !whole
 		} else {
 			w.plain = append(w.plain, text)
+			w.plainLost = w.plainLost || !whole
 		}
 		return
 	}
-	data := decode(body, cte)
-	p.Size = len(data)
+	data, whole := decodeWhole(body, cte)
+	p.Size, p.Cut = len(data), !whole
 	if !isText && len(body) == 0 {
 		p.Missing = true
 	}
@@ -523,21 +560,52 @@ func (w *walker) record(p Part, data []byte, isText bool) {
 	}
 }
 
-func (w *walker) finish() {
-	text := strings.Join(w.plain, "\n\n")
-	if strings.TrimSpace(text) == "" && len(w.html) > 0 {
-		var cut bool
-		text, cut = htmlToText(strings.NewReader(strings.Join(w.html, "\n")), w.lim.MaxTextChars)
-		w.msg.Truncated = cut || w.htmlBytes >= w.lim.MaxTextChars*4 // leaf keeps no more of the source
+// isStub reports whether an attached mail is stored as bare boundary lines and part headers.
+func isStub(data []byte) bool {
+	line, _, _ := bytes.Cut(bytes.TrimLeft(data, "\r\n"), []byte("\n"))
+	return len(line) == 0 || bytes.HasPrefix(line, []byte("--"))
+}
+
+// join makes one text of what was collected, of at most max characters.
+func (t *bodyText) join(max int) (text string, cut bool) {
+	text = strings.Join(t.plain, "\n\n")
+	if strings.TrimSpace(text) == "" && len(t.html) > 0 {
+		text, cut = htmlToText(strings.NewReader(strings.Join(t.html, "\n")), max)
+		cut = cut || t.htmlBytes >= max*4 || t.htmlLost // leaf keeps no more of the source
 	} else {
-		text = cleanText(text)
+		text, cut = cleanText(text), t.plainLost
 	}
 	text = strings.TrimSpace(text)
-	if utf8.RuneCountInString(text) > w.lim.MaxTextChars {
-		text = cutRunes(text, w.lim.MaxTextChars)
-		w.msg.Truncated = true
+	if utf8.RuneCountInString(text) > max {
+		text, cut = cutRunes(text, max), true
 	}
-	w.msg.Text = text
+	return text, cut
+}
+
+func (w *walker) finish() {
+	text, cut := w.join(w.lim.MaxTextChars)
+	if len(w.attachedTexts) > 0 {
+		text = strings.TrimSpace(strings.Join(append([]string{text}, w.attachedTexts...), "\n\n"))
+		if utf8.RuneCountInString(text) > w.lim.MaxTextChars {
+			text, cut = cutRunes(text, w.lim.MaxTextChars), true
+		}
+	}
+	w.msg.Text, w.msg.Truncated = text, w.msg.Truncated || cut
+}
+
+// AttachedMails counts the mails attached to the message itself, given its parts as
+// listed: one inside another goes along with it.
+func AttachedMails(parts []Part) int {
+	var found []string // their part indexes; a mail's parts follow it
+	for _, p := range parts {
+		inside := slices.ContainsFunc(found, func(i string) bool { return strings.HasPrefix(p.Index, i+".") })
+		attached := p.ContentType == "message/rfc822" || p.ContentType == "message/global" ||
+			strings.HasSuffix(strings.ToLower(p.Filename), ".eml")
+		if !inside && attached {
+			found = append(found, p.Index)
+		}
+	}
+	return len(found)
 }
 
 func cutRunes(s string, n int) string {
@@ -586,14 +654,28 @@ func splitEntity(data []byte, maxHeader int) (h textproto.MIMEHeader, body []byt
 	if len(hdr) > maxHeader {
 		hdr = hdr[:maxHeader]
 	}
-	var b bytes.Buffer
-	b.Write(hdr)
-	b.WriteString("\r\n\r\n")
-	h, _ = textproto.NewReader(bufio.NewReader(&b)).ReadMIMEHeader()
-	if h == nil {
-		h = textproto.MIMEHeader{}
+	return readFields(hdr), body, complete
+}
+
+// readFields reads every header line of hdr. It passes over a line that is no
+// header rather than stop there, or a junk line would hide the type that follows.
+func readFields(hdr []byte) textproto.MIMEHeader {
+	h := textproto.MIMEHeader{}
+	for len(hdr) > 0 {
+		var name, value string
+		name, value, hdr = nextLine(hdr)
+		if name != "" {
+			h.Add(strings.TrimRight(name, " \t"), strings.Trim(value, " \t\r\n"))
+		}
 	}
-	return h, body, complete
+	return h
+}
+
+// defaultType gives a part that names no type the one its container implies.
+func defaultType(h textproto.MIMEHeader, t string) {
+	if t != "" && h.Get("Content-Type") == "" {
+		h.Set("Content-Type", t)
+	}
 }
 
 func parseType(v string) (string, map[string]string) {
@@ -606,6 +688,11 @@ func parseType(v string) (string, map[string]string) {
 		t = strings.ToLower(strings.TrimSpace(strings.SplitN(v, ";", 2)[0]))
 		if err != nil && !strings.Contains(t, "/") {
 			t = "text/plain"
+		}
+		// A comment after the type does not stop it naming an attached mail.
+		if strings.HasPrefix(t, "message/") {
+			t, _, _ = strings.Cut(t, "(")
+			t = strings.TrimSpace(t)
 		}
 	}
 	return t, params
@@ -685,14 +772,60 @@ func addresses(h textproto.MIMEHeader, key string) []Address {
 
 // decode undoes the content transfer encoding, leniently.
 func decode(body []byte, cte string) []byte {
+	data, _ := decodeWhole(body, cte)
+	return data
+}
+
+// decodeWhole is decode, and says whether it got to the end of body.
+func decodeWhole(body []byte, cte string) (data []byte, whole bool) {
 	switch strings.ToLower(strings.TrimSpace(cte)) {
 	case "base64":
-		return decodeBase64(body)
+		end := bytes.IndexByte(body, '=')
+		return decodeBase64(body), end < 0 || !goesOn(body[end:])
 	case "quoted-printable":
-		out, _ := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
-		return out
+		out, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err != nil {
+			// A last "=" continues a line onto nothing, which loses nothing.
+			last := bytes.TrimSuffix(bytes.TrimRight(body, " \t\r\n"), []byte("="))
+			_, rerr := io.Copy(io.Discard, quotedprintable.NewReader(bytes.NewReader(last)))
+			return out, rerr == nil
+		}
+		return out, true
 	}
-	return body
+	return body, true
+}
+
+// goesOn says that what follows base64 padding is more base64 and not, say, a
+// list's footer or a stray byte.
+func goesOn(rest []byte) bool {
+	more := false
+	for _, c := range rest {
+		switch {
+		case base64Alphabet[c]:
+			more = true
+		case !strings.ContainsRune("= \t\r\n", rune(c)):
+			return false
+		}
+	}
+	return more
+}
+
+// decodeText is decode for a body's text: where decode stops short it reads on,
+// as a mail program does. It returns at most limit bytes, and reads no more of
+// body than they can need, or a hostile one would take seconds.
+func decodeText(body []byte, cte string, limit int) (data []byte, whole bool) {
+	// The longest form, "=XX" with soft line breaks, takes under four bytes for one.
+	cut := len(body)/4 > limit
+	if cut {
+		body = body[:limit*4]
+	}
+	if data, whole = decodeWhole(body, cte); !whole {
+		data, whole = decodeShown(body, strings.ToLower(strings.TrimSpace(cte)))
+	}
+	if len(data) > limit {
+		data, cut = data[:limit], true
+	}
+	return data, whole && !cut
 }
 
 // decodedSize is len(decode(body, cte)) without building the result.

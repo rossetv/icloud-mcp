@@ -36,10 +36,11 @@ type fakeMailStore struct {
 	noFile  bool // Inspect finds no file of the message
 	inPart  bool // and here, only part of it
 
-	partialIDs []int64
-	noFileIDs  []int64
-	rawFails   int // Raw fails this many times before it answers
-	rawReads   int
+	partialIDs  []int64
+	noFileIDs   []int64
+	originalErr map[int64]error
+	rawFails    int // Raw fails this many times before it answers
+	rawReads    int
 
 	lookupErr  error // Lookup answers this alone, as the database does for a message it does not have
 	newest     int64 // the highest message id the database holds
@@ -93,6 +94,9 @@ func (f *fakeMailStore) Thread(context.Context, int64) ([]mail.Summary, error) {
 }
 
 func (f *fakeMailStore) Original(ctx context.Context, id int64) ([]byte, error) {
+	if err := f.originalErr[id]; err != nil {
+		return nil, err
+	}
 	switch {
 	case slices.Contains(f.partialIDs, id):
 		return nil, mail.ErrPartial
@@ -522,6 +526,25 @@ func TestMailReadSaysWhyADownloadedMessageHasNoText(t *testing.T) {
 	}
 }
 
+func TestMailReadSaysThatAttachedMailsAreNotInTheText(t *testing.T) {
+	r := newMailRig(t)
+	for text, c := range map[string]struct {
+		mails int
+		want  string
+	}{
+		"own words": {1, `"note":"1 mail is attached`},
+		"":          {2, `"note":"the message has no text of its own; 2 mails are attached`},
+	} {
+		r.store.message = mail.Message{Summary: mail.Summary{ID: 5}, BodyAvailable: true, Text: text, AttachedMails: c.mails,
+			Attachments: []mail.AttachmentInfo{{Index: 0, Name: "original.eml", Type: "message/rfc822"}}}
+		res := r.call(t, "mail_read", map[string]any{"id": 5})
+		s := string(res.StructuredContent)
+		if res.IsError || !strings.Contains(s, c.want) || !strings.Contains(s, "mail_open_attachment") {
+			t.Errorf("%q: got %s", text, s)
+		}
+	}
+}
+
 func TestMailOpenAttachmentReturnsImagesAsImagesAndTextAsText(t *testing.T) {
 	r := newMailRig(t)
 	r.store.opened = attach.Result{Kind: attach.Image, Bytes: []byte{1, 2, 3}, MIME: "image/png", Name: "p.png", Size: 3}
@@ -771,6 +794,21 @@ func TestAReplyToOnesOwnMailCountsTheAnsweredAddressOnlyWhenThereIsNobodyElse(t 
 		res := r.call(t, "mail_draft_reply", map[string]any{"id": id, "body": "x", "all": true})
 		if res.IsError || !strings.Contains(res.text(), `"recipients":1`) {
 			t.Errorf("%d: got %q", id, res.text())
+		}
+	}
+}
+
+func TestMailReplyAndForwardLeaveOutTheTextOfAnAttachedMail(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822("From: alex@example.org\nSubject: Look\nContent-Type: multipart/mixed; boundary=b\n\n" +
+		"--b\nContent-Type: text/html\n\n<p>own words</p>\n--b\nContent-Type: message/rfc822\n\nSubject: theirs\n\nstranger's words\n--b--\n")}
+	for name, body := range map[string]func() string{
+		"mail_draft_reply":   func() string { return r.app.reply.Body },
+		"mail_draft_forward": func() string { return r.app.forward.Body },
+	} {
+		res := r.call(t, name, map[string]any{"id": 5, "body": "x"})
+		if res.IsError || !strings.Contains(body(), "own words") || strings.Contains(body(), "stranger") {
+			t.Errorf("%s: %q %s", name, body(), res.text())
 		}
 	}
 }
@@ -1348,6 +1386,8 @@ func TestMailAttachMessageRefusesTheWholeCallBeforeMailIsAsked(t *testing.T) {
 		"eleven files":            {eleven, "at most 10"},
 		"too large":               {[]int{7, 7}, "too large"},
 		"partly downloaded":       {[]int{5, 12}, "message 12 is only partly downloaded"},
+		"cut short":               {[]int{5, 14}, "message 14 is cut short on the server"},
+		"over the size limit":     {[]int{5, 15}, "message 15 is too large to be read whole"},
 		"not downloaded":          {[]int{5, 13}, "message 13 is not downloaded"},
 		"no such message":         {[]int{5, 99}, "message 99 was not found"},
 		"a good file beside it":   {[]int{12}, "nothing was saved or sent"},
@@ -1356,6 +1396,7 @@ func TestMailAttachMessageRefusesTheWholeCallBeforeMailIsAsked(t *testing.T) {
 		r := newMailRig(t)
 		r.store.raw = map[int64][]byte{5: rfc822(mailOriginal), 7: big, 12: rfc822(mailOriginal)}
 		r.store.partialIDs, r.store.noFileIDs = []int64{12}, []int64{13}
+		r.store.originalErr = map[int64]error{14: mail.ErrCutShort, 15: mail.ErrTooLarge}
 		res := r.call(t, "mail_send_new", map[string]any{"to": []string{"a@example.org"}, "attach_message": c.ids,
 			"attachments": []map[string]any{{"name": "a.txt", "data_base64": "YQ=="}}})
 		if !res.IsError || !strings.Contains(res.text(), c.want) {
@@ -1422,7 +1463,36 @@ func TestMailSendDraftSaysAnAttachedMailWouldBeLost(t *testing.T) {
 	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
 	r.app.err = mailapp.ErrMailNotCarried
 	res := r.call(t, "mail_send_draft", map[string]any{"id": 5})
-	if !res.IsError || !strings.Contains(res.text(), "nothing was sent; send the draft from the Mail app") {
+	if !res.IsError || !strings.Contains(res.text(), "a draft can be sent from the Mail app") {
+		t.Errorf("%s", res.text())
+	}
+}
+
+func TestMailToolsSayWhenTheTextIsShownAsAQuotation(t *testing.T) {
+	args := map[string]any{"to": []string{"a@example.org"}, "subject": "s", "body": "text"}
+	for _, tool := range []string{"mail_draft_new", "mail_send_new"} {
+		for _, quoted := range []bool{false, true} {
+			r := newMailRig(t)
+			r.app.acted = mailapp.Acted{Quoted: quoted}
+			res := r.call(t, tool, args)
+			if res.IsError || strings.Contains(string(res.StructuredContent), "as a quotation") != quoted {
+				t.Errorf("%s, quoted %v: %q %s", tool, quoted, res.text(), res.StructuredContent)
+			}
+		}
+	}
+}
+
+func TestMailForwardTellsMailOfTheAttachedMailsAndSaysWhenOneWouldBeLost(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
+	args := map[string]any{"id": 5, "to": []string{"z@example.org"}, "body": "FYI"}
+	if res := r.call(t, "mail_send_forward", args); res.IsError || r.app.forward.Mails != 2 {
+		t.Errorf("told of %d mails: %s", r.app.forward.Mails, res.text())
+	}
+	r.app.err = mailapp.ErrMailNotCarried
+	res := r.call(t, "mail_send_forward", args)
+	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent") || strings.Contains(res.text(), "this draft") ||
+		!strings.Contains(res.text(), "skip_attachments") || !strings.Contains(res.text(), "attach_message") {
 		t.Errorf("%s", res.text())
 	}
 }

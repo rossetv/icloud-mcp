@@ -41,8 +41,8 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 	}{
 		1: {stored: true, complete: true},
 		2: {stored: true, err: ErrPartial},
-		3: {stored: true, err: ErrPartial},
-		4: {stored: true, err: ErrPartial},
+		3: {stored: true, err: ErrCutShort},
+		4: {stored: true, err: ErrTooLarge},
 		7: {err: ErrNotDownloaded},
 	} {
 		in, err := s.Inspect(ctx, id)
@@ -61,7 +61,7 @@ func TestOriginalAndInspectAgreeOnWhetherAMessageIsWhole(t *testing.T) {
 			t.Errorf("message %d: inspected cut %v %v, read cut %v", id, in.LinksCut, in.ImagesCut, m.LinksCut)
 		}
 		raw, err := s.Original(ctx, id)
-		if !errors.Is(err, c.err) {
+		if !errors.Is(err, c.err) || id == 2 && (errors.Is(err, ErrCutShort) || errors.Is(err, ErrTooLarge)) || c.stored && !c.complete && !errors.Is(err, ErrPartial) {
 			t.Errorf("Original(%d): %v, want %v", id, err, c.err)
 		}
 		if want := map[bool]string{true: rawMail}[c.complete]; string(raw) != want {
@@ -86,7 +86,7 @@ func TestMessageReadCountsLinksNotShownAndKeepsItsText(t *testing.T) {
 		"<a href=\"https://example.net/r?c=1001\">again</a><a href=\" https://example.com/ok \">ok</a>\r\n--b--\r\n"})
 	f.add(msg{id: 2, body: "Hello."})
 	// The reader takes this one for plain text, and the address is encoded there.
-	f.add(msg{id: 3, raw: "From sender@example.com Tue Mar 10 12:00:00 2026\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+	f.add(msg{id: 3, raw: "Content-Type: text/html\r\nContent-Transfer-Encoding: base64 (sic)\r\n\r\n" +
 		"PGEgaHJlZj0iaHR0cHM6Ly9leGFtcGxlLm5ldC9nbyI+R288L2E+\r\n"})
 	f.add(msg{id: 4, raw: "Content-Type: multipart/mixed\r\n\r\nno parts to find\r\n"})
 	s := f.open()

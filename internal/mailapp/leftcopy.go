@@ -128,18 +128,15 @@ func (m *Mailer) clearCopy(ctx context.Context, result any, ownDraft int64, over
 	if !ok {
 		return LeftCopy{State: CopyUnchecked}
 	}
-	var last int64 // the one match of the look before
-	seen := false
+	var last int64    // the one match of the look before, to be seen again
+	var sighted int64 // the one match of the latest look that succeeded
+	seen, failed := false, false
 	for look, limit := 1, looks; look <= limit; look++ {
 		rows, err := m.lookAtDrafts(ctx, sent.subject)
-		if err != nil {
-			switch {
-			case last != 0:
-				return LeftCopy{State: CopyUnsure, IDs: []int64{last}}
-			case seen:
-				return LeftCopy{State: CopyNone}
-			}
-			return LeftCopy{State: CopyUnchecked}
+		failed = err != nil
+		if failed {
+			last = 0
+			continue
 		}
 		var found []int64
 		present := make(map[int64]bool, len(rows))
@@ -150,7 +147,7 @@ func (m *Mailer) clearCopy(ctx context.Context, result any, ownDraft int64, over
 			}
 		}
 		if len(found) == 0 {
-			last = 0
+			last, sighted = 0, 0
 			continue
 		}
 		// Mail may give an older draft a new id, which would then pass for the copy.
@@ -171,10 +168,13 @@ func (m *Mailer) clearCopy(ctx context.Context, result any, ownDraft int64, over
 		if !seen && look == looks {
 			limit++
 		}
-		last, seen = found[0], true
+		last, sighted, seen = found[0], found[0], true
 	}
-	if last != 0 {
-		return LeftCopy{State: CopyUnsure, IDs: []int64{last}}
+	switch {
+	case sighted != 0:
+		return LeftCopy{State: CopyUnsure, IDs: []int64{sighted}}
+	case failed && !seen:
+		return LeftCopy{State: CopyUnchecked}
 	}
 	return LeftCopy{State: CopyNone}
 }

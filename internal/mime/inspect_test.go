@@ -133,6 +133,23 @@ func TestInspectListsRemoteImagesHiddenOnesIncluded(t *testing.T) {
 	}
 }
 
+func TestInspectReadsAStyleBlockWithItsCommentsLeftOut(t *testing.T) {
+	const image = "https://img.example.com/a/*b.png"
+	const rule = `.x{background:url(` + image + `)}`
+	for name, style := range map[string]string{
+		"the start of an import in a comment": `/* @import url( */ ` + rule,
+		"the start of a font in a comment":    `/* @font-face { */ ` + rule,
+		"an import in a string":               `.a::after{content:"@import url("} ` + rule,
+		"a comment's start in a string":       `.a::after{content:"/*"} ` + rule,
+		"a comment that is never closed":      rule + ` /* url(https://img.example.com/commented.png)`,
+		"a quoted address":                    `.x{background:url("` + image + `")} /* */`,
+	} {
+		if got := Inspect(htmlMail("<style>" + style + "</style>")); !slices.Equal(got.Images, []string{image}) {
+			t.Errorf("%s: images = %q", name, got.Images)
+		}
+	}
+}
+
 func TestInspectGivesTheBaseAddressAndCountsRelativeImagesAsRemote(t *testing.T) {
 	got := Inspect(htmlMail(`<img src="logo.png"><base href="https://example.net/a/"><base href="https://example.org/"><a href="go">Go</a><img src="cid:x">`))
 	if got.Base != "https://example.net/a/" || !slices.Equal(got.Images, []string{"logo.png"}) || got.Links[0].URL != "go" {
@@ -156,6 +173,19 @@ func TestInspectLeavesOutAttachedFilesAndAttachedMail(t *testing.T) {
 	}
 	if got = Inspect([]byte("Content-Type: message/global\r\n\r\nSubject: x\r\n")); got.Attached != 1 || got.LinksCut {
 		t.Errorf("a whole body that is a mail: %d, cut %v", got.Attached, got.LinksCut)
+	}
+}
+
+func TestInspectCountsAMailAttachedAsAFile(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=Old.EML\r\n\r\nSubject: x\r\n" +
+		"--b\r\nContent-Type: text/plain; name=two.eml\r\n\r\nSubject: y\r\n" +
+		"--b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=three.eml\r\n\r\nSubject: z\r\n" +
+		"--b\r\nContent-Type: message/global; name=four.eml\r\n\r\nSubject: z\r\n" +
+		"--b\r\nContent-Type: text/html; name=body.eml\r\n\r\n<p>read as the body</p>\r\n" +
+		"--b--\r\n"
+	if got := Inspect([]byte(raw)); got.Attached != 4 {
+		t.Errorf("attached mails = %d, want 4", got.Attached)
 	}
 }
 
@@ -334,6 +364,7 @@ func TestInspectSaysWhenItDidNotReadAllTheHTML(t *testing.T) {
 func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 	start := time.Now()
 	Inspect(htmlMail("<style>" + strings.Repeat("@import url(;", 10_000) + "</style>"))
+	Inspect(htmlMail("<style>" + strings.Repeat(`/* "`, 30_000) + "</style>"))
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("took %v", d)
 	}
@@ -341,10 +372,13 @@ func TestInspectReadsAStyleBlockOfUnclosedImportsInLinearTime(t *testing.T) {
 
 func TestInspectComparesRepeatedHeadersInLinearTime(t *testing.T) {
 	long := "Content-Type: text/html"
-	for i := range 4000 {
+	for i := range 11_500 {
 		long += fmt.Sprintf("; p%d=a", i)
 	}
-	raw := long + "\r\n" + strings.Repeat("Content-Type: text/html\r\n", 6000) + "\r\nhello"
+	raw := long + "\r\n" + strings.Repeat("Content-Type: text/html\r\n", 5000) + "\r\nhello"
+	if len(raw) > DefaultLimits().MaxHeaderBytes {
+		t.Fatalf("%d bytes of headers are over the limit and would be cut", len(raw))
+	}
 	start := time.Now()
 	Inspect([]byte(raw))
 	if d := time.Since(start); d > time.Second {
@@ -425,6 +459,8 @@ func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
 		"svg":                             `<svg><style><p>` + link + `<img src="` + image + `">`,
 		"math":                            `<math><style><p>` + link + `<img src="` + image + `">`,
 		"CDATA in an svg style":           link + `<svg><style><![CDATA[.a{background:url(` + image + `)}]]></style></svg>`,
+		"CDATA past a > and a line break": link + "<svg><style>\n<![CDATA[g>.a{background:url(" + image + ")}]]></style></svg>",
+		"HTML style inside an svg":        `<svg><foreignObject><section><style><![CDATA[</style>` + link + `<img src="` + image + `">`,
 		"a style once the svg is left":    `<svg><p>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a closed svg":      `<svg><g></g></svg>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
 		"a style after a self-closed svg": `<svg/>` + link + `<style><!-- .a{background:url(` + image + `)} --></style>`,
@@ -433,6 +469,42 @@ func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
 		got := Inspect(htmlMail(html))
 		if urls(got) != "https://example.com/one" || !slices.Equal(got.Images, []string{image}) {
 			t.Errorf("%s: links %q, images %q", name, urls(got), got.Images)
+		}
+	}
+}
+
+func TestInspectListsOrMarksALinkAnSVGOrMathLeavesInDoubt(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	for name, html := range map[string]string{
+		"a style in HTML inside an svg":        `<svg><foreignObject><style><!--</style>` + link,
+		"a style after an outer end tag":       `<div><svg></div><style><!--</style>` + link,
+		"a style back in an svg":               `<svg><foreignObject><p></p></foreignObject><style>` + link,
+		"plaintext back in an svg":             `<svg><foreignObject><p></p></foreignObject><plaintext></plaintext>` + link,
+		"a CDATA section that holds a comment": `<svg><![CDATA[><!--]]></svg>` + link,
+	} {
+		got := Inspect(htmlMail(html))
+		if urls(got) != "https://example.com/one" && (!got.LinksCut || !got.ImagesCut) {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
+		}
+	}
+}
+
+func TestInspectDoesNotMarkAnOrdinarySVG(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	for name, html := range map[string]string{
+		"a title and a style":           `<svg><title>Logo &amp; name</title><style>.a > b{fill:red}</style><path/></svg>` + link,
+		"a style in a comment":          `<svg><style><!-- .a{fill:red} --></STYLE ></svg>` + link,
+		"a style in CDATA":              `<svg><style><![CDATA[.a > b{fill:red}]]></style></svg>` + link,
+		"CDATA with a > in svg text":    `<svg><text><![CDATA[a > b]]></text></svg>` + link,
+		"an empty script and textarea":  `<math></math><script src="x"></script><textarea></textarea>` + link,
+		"a raw element with no tag on":  link + `<svg></svg><textarea>a > b`,
+		"no svg":                        `<style>a::after{content:"<b>"}</style><![CDATA[><b></b>]]>` + link,
+		"a style before the first svg":  `<style>a::after{content:"<b>"}</style><svg></svg>` + link,
+		"only a self-closed svg before": `<svg/><title><b></title>` + link,
+	} {
+		got := Inspect(htmlMail(html))
+		if urls(got) != "https://example.com/one" || got.LinksCut || got.ImagesCut {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
 		}
 	}
 }

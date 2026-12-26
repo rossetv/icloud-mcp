@@ -91,7 +91,7 @@ func (m *mailTools) register(ts *Toolset) {
 	Read(ts, Tool{Name: "mail_inspect", OpenWorld: true, Description: inspectDescription}, m.inspect)
 	Read(ts, Tool{Name: "mail_thread", OpenWorld: true, Description: "List the messages of the conversation a message belongs to, oldest first, including the owner's replies." + untrusted}, m.thread)
 	Read(ts, Tool{Name: "mail_open_attachment", OpenWorld: true, Description: "Open one attachment of a message: PDF and text come back as text, common images as images, anything else as name, type and size." + m.copies.pointer("file an attachment", uploadTool) + untrusted}, m.openAttachment)
-	Read(ts, Tool{Name: "mail_new_since", OpenWorld: true, Description: "Return the mail that arrived since this tool's previous call (not Sent, Drafts, Trash or Junk); the first call returns the last 24 hours. It moves its own marker, a note kept by this server and not in your mail, so a message it returned is not returned again; if more is waiting, more is true: call again." + untrusted}, m.newSince)
+	Read(ts, Tool{Name: "mail_new_since", OpenWorld: true, Description: "Return the mail that arrived since this tool's previous call (not Sent, Drafts, Trash or Junk); the first call returns the last 24 hours. It moves its own marker, a note kept by this server and not in your mail, so a message it returned is not returned again; if more is waiting, more is true: call again. It knows only the mail that Mail on the server has fetched; mail_sync asks Mail to fetch." + untrusted}, m.newSince)
 	Read(ts, Tool{Name: "mail_sync", OpenWorld: true, Description: syncDescription}, m.sync)
 
 	Write(ts, Tool{Name: "mail_draft_new", Description: "Save a new message in Drafts. Nothing is sent. attach_message attaches other messages whole, as .eml files."}, m.draftNew)
@@ -121,7 +121,7 @@ var mailErrors = []plainError{
 	{mailapp.ErrIsTrash, errMoveToTrashText},
 	{mailapp.ErrIsDrafts, errMoveToDraftsText},
 	{mailapp.ErrNotOwnSender, errNotOwnSenderText},
-	{mailapp.ErrMailNotCarried, "this draft has a mail attached that Mail does not hand on, so nothing was sent; send the draft from the Mail app, or send a new mail with attach_message"},
+	{mailapp.ErrMailNotCarried, "a mail is attached that Mail does not hand on, so nothing was saved or sent; forward with skip_attachments, which leaves out the attachments, that mail too, or send a new mail with attach_message, which sends a whole mail as a file; a draft can be sent from the Mail app"},
 	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
@@ -441,7 +441,7 @@ type mailMessageOut struct {
 	Text          string              `json:"text"`
 	Truncated     bool                `json:"truncated,omitempty"`
 	BodyAvailable bool                `json:"body_available"`
-	Note          string              `json:"note,omitempty" jsonschema:"why text is empty when the message is downloaded"`
+	Note          string              `json:"note,omitempty" jsonschema:"why text is empty when the message is downloaded, or that it leaves out attached mails"`
 	Attachments   []mailAttachmentOut `json:"attachments"`
 	LinksNotShown int                 `json:"links_not_shown"`
 	LinksCut      bool                `json:"links_cut,omitempty"`
@@ -464,9 +464,21 @@ func (m *mailTools) read(ctx context.Context, in mailIdIn) (mailMessageOut, erro
 	}
 	if out.BodyAvailable && out.Text == "" {
 		out.Note = "the message has no text"
-		if len(out.Attachments) > 0 {
+		if msg.AttachedMails > 0 {
+			out.Note += " of its own"
+		} else if len(out.Attachments) > 0 {
 			out.Note += "; its content is in its attachments or images"
 		}
+	}
+	if n := msg.AttachedMails; n > 0 {
+		attached := "1 mail is attached to it, and its text is not shown here: mail_open_attachment opens it"
+		if n > 1 {
+			attached = fmt.Sprintf("%d mails are attached to it, and their text is not shown here: mail_open_attachment opens them", n)
+		}
+		if out.Note != "" {
+			attached = out.Note + "; " + attached
+		}
+		out.Note = attached
 	}
 	return out, nil
 }
@@ -681,6 +693,10 @@ func (m *mailTools) wholeOriginal(ctx context.Context, id int64) ([]byte, error)
 	data, err := m.store.Original(ctx, id)
 	var why string
 	switch {
+	case errors.Is(err, mail.ErrTooLarge):
+		why = "is too large to be read whole, so its original cannot be attached"
+	case errors.Is(err, mail.ErrCutShort):
+		why = "is cut short on the server, so its original cannot be attached whole"
 	case errors.Is(err, mail.ErrPartial):
 		why = "is only partly downloaded on the server, so its original cannot be attached whole"
 	case errors.Is(err, mail.ErrNotDownloaded):
@@ -768,6 +784,7 @@ type mailDraftOut struct {
 	Subject    string `json:"subject"`
 	Mailbox    string `json:"mailbox,omitempty"`
 	Recipients int    `json:"recipients" jsonschema:"how many addresses it goes to; for a reply, the app's own estimate from the original's headers, made before Mail acts"`
+	Note       string `json:"note,omitempty"`
 
 	handed []string // file_ids of the handed-over files on it
 }
@@ -836,13 +853,31 @@ func (o draftCopyOut) audit(e *audit.Entry) {
 	}
 }
 
+// quotedNote is what a tool says when Mail took the text only as content.
+func quotedNote(a mailapp.Acted) string {
+	if !a.Quoted {
+		return ""
+	}
+	return "the text could not be put in as your own, so Mail shows it as a quotation"
+}
+
+// sentNote is the answer's fields and note for a message that was sent.
+func sentNote(a mailapp.Acted) (draftCopyOut, string) {
+	o, note := leftCopy(a.Copy)
+	quoted := quotedNote(a)
+	if quoted != "" && note != "" {
+		quoted += "; "
+	}
+	return o, quoted + note
+}
+
 func mailSaved(a mailapp.Acted, n int) mailDraftOut {
-	return mailDraftOut{Saved: true, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, Recipients: n}
+	return mailDraftOut{Saved: true, ID: a.ID, Subject: a.Subject, Mailbox: a.Mailbox, Recipients: n, Note: quotedNote(a)}
 }
 
 func mailSent(a mailapp.Acted, n int) mailSentOut {
 	out := mailSentOut{Sent: true, Subject: a.Subject, Recipients: n}
-	out.draftCopyOut, out.Note = leftCopy(a.Copy)
+	out.draftCopyOut, out.Note = sentNote(a)
 	return out
 }
 
@@ -1007,7 +1042,7 @@ func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (m
 	}
 	defer m.app.AfterCall(ctx, done)
 	a, err := m.app.Forward(ctx, l.ref, mailapp.ForwardOpts{To: in.To, Body: in.Body + "\n\n" + mailForwarded(msg),
-		From: in.From, IncludeAttachments: !in.SkipAttachments, Attachments: paths, Send: send})
+		From: in.From, IncludeAttachments: !in.SkipAttachments, Attachments: paths, Send: send, Mails: mime.AttachedMails(msg.Parts)})
 	return a, len(in.To), fixLocal(err, l.local)
 }
 
@@ -1104,7 +1139,7 @@ func (m *mailTools) draftMails(ctx context.Context, id int64) (mails int, read b
 	for look := 0; ; look++ {
 		msg, _, err := m.original(ctx, id)
 		if err == nil {
-			return attachedMails(msg), true
+			return mime.AttachedMails(msg.Parts), true
 		}
 		if look == draftLooks {
 			return 0, false
@@ -1115,18 +1150,6 @@ func (m *mailTools) draftMails(ctx context.Context, id int64) (mails int, read b
 		case <-time.After(m.pause):
 		}
 	}
-}
-
-// attachedMails counts the mails attached to msg itself: one inside another goes along with it.
-func attachedMails(msg *mime.Message) int {
-	var found []string // their part indexes; a mail's parts follow it
-	for _, p := range msg.Parts {
-		inside := slices.ContainsFunc(found, func(i string) bool { return strings.HasPrefix(p.Index, i+".") })
-		if !inside && (p.ContentType == "message/rfc822" || strings.HasSuffix(strings.ToLower(p.Filename), ".eml")) {
-			found = append(found, p.Index)
-		}
-	}
-	return len(found)
 }
 
 // draftSenderIsOwn refuses a draft whose sender is plainly not one of Mail's own

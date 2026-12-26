@@ -104,6 +104,10 @@ the file goes first, then the text; whether the text arrives is not checked.
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
 
+To write a mail's text, this server makes a Mail signature that holds it and removes it once the mail is sent or saved.
+If a call is cut off first, a signature named `icloud-mcp body …` can stay in Mail's settings until the next mail is
+made.
+
 A search knows only the mail that Mail on this Mac has fetched, so one already in iCloud, above all in Junk, may be
 missing. `mail_sync` asks Mail to fetch for every account. It only asks: its answer does not say that mail has arrived,
 an account Mail cannot reach just then is skipped, and whether it brings Junk in is not confirmed.
@@ -112,14 +116,21 @@ To trace phishing or spam, `mail_inspect` shows one mail's header lines as writt
 text and address, hidden ones too, and the addresses of its remote images. It opens none of them; they are for
 reporting. It lists up to 500 headers, 500 links and 200 images, and says when it left some out, shortened one, or the
 mail is not all there. It also marks links and images as possibly incomplete when the mail's headers disagree about its
-body, or its HTML does not fully decode. It does not look into a mail attached to this one; it says how many there
+body, its HTML does not fully decode, or its svg or math leaves it uncertain which links are shown. It does not look
+into a mail attached to this one; it says how many there
 were. `mail_read` counts the links that its text does not show, not those inside an attached mail.
+
+`mail_read` shows only a mail's own text, and replies and forwards quote no more. It says how many mails are attached,
+and `mail_open_attachment` opens them; a search for words looks inside them too. In lists and search results,
+`has_attachments` is Mail's own flag and can miss an attached mail.
 
 `mail_send_new` and `mail_draft_new` can attach a mail whole, as an `.eml` file (`attach_message`), within the 10 files
 and 30 MiB of the attachments. It carries every header, your address that received it among them. A mail that Mail
 keeps only in part is refused, which is common for mail with attachments, and then nothing is saved or sent.
-`mail_send_draft` refuses to send if it finds that Mail does not hand an attached mail on. A draft made a moment ago it
-may not be able to read yet: it then sends it unchecked and says so. How Mail packs an `.eml` is not confirmed.
+`mail_send_draft`, and a forward that takes the original's attachments, are refused if Mail is found not to hand an
+attached mail on. A draft made a moment ago may not be readable yet: it is then sent unchecked, and the answer says so.
+Mail sends the `.eml` as an attached mail, which
+arrives with its headers and links intact, also after `mail_send_draft`.
 
 If Mail leaves its own copy of a sent mail in Drafts, the send tools move it to Trash and say so. Looking for it takes
 some seconds; one that turns up later stays. Where it is not certain which draft is the copy, none is moved and the

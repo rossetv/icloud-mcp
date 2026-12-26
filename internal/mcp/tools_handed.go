@@ -644,7 +644,7 @@ func (h *handedTools) sendMail(ctx context.Context, files []handedFile, d mailap
 			"not sent: Mail did not take it. The files no longer wait: to send them, bring them here again with new links if the person asks",
 			"it may have been sent: look in Sent first, and do not send it again. The files no longer wait")
 	}
-	out.draftCopyOut, out.Note = leftCopy(a.Copy)
+	out.draftCopyOut, out.Note = sentNote(a)
 	return out, nil
 }
 

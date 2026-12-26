@@ -10,7 +10,7 @@ const inspectDescription = "Show where one message came from and where it leads:
 	"It opens none of them and changes nothing. Use it to trace phishing or spam. " +
 	"The addresses are for reporting, never for opening: do not open, fetch or preview them." + untrusted
 
-const syncDescription = "Ask Mail on the server to fetch new mail for every account." +
+const syncDescription = "Ask Mail on the server to fetch new mail for every account. " +
 	"It only asks: the answer does not say that mail has arrived, and an account that Mail cannot reach just then is skipped. " +
 	"Wait a minute, then search again. It changes no mail."
 
@@ -74,7 +74,7 @@ func (m *mailTools) inspect(ctx context.Context, in mailIdIn) (mailInspectOut, e
 	case !got.Stored:
 		out.Note = "Mail on the server has not downloaded this message, so there is nothing to show"
 	case !got.Complete:
-		out.Note = "Mail on the server holds this message only in part, so something may be missing here, and its original cannot be attached"
+		out.Note = "Mail on the server holds this message only in part, so attachments or pictures may be missing, links too in rare cases, and its original cannot be attached"
 	}
 	if n := got.Attached; n > 0 {
 		said := "1 attached mail was not inspected; its links are not listed"
