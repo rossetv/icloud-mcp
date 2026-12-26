@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,10 +14,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/rossetv/icloud-mcp/internal/native/files"
 	"github.com/rossetv/icloud-mcp/internal/paging"
@@ -345,6 +349,106 @@ func TestReadRefusals(t *testing.T) {
 	_ = f.Close()
 	if _, err := e.d.Read(ctx, "big"); err == nil {
 		t.Fatal("read a huge file")
+	}
+}
+
+func TestAContentNotOfTheSaidLengthIsNotSaved(t *testing.T) {
+	e := newEnv(t, false)
+	for _, content := range []string{"four!", "tw"} {
+		if _, err := e.d.WriteFrom(ctx, "a.txt", strings.NewReader(content), 4, false); err == nil {
+			t.Errorf("%q was saved as 4 bytes", content)
+		}
+	}
+	if ents, _ := os.ReadDir(e.base); len(ents) != 0 {
+		t.Errorf("left %v", ents)
+	}
+	w, err := e.d.WriteFrom(ctx, "a.txt", strings.NewReader("four"), 4, false)
+	if b, _ := os.ReadFile(filepath.Join(e.base, "a.txt")); err != nil || w.Size != 4 || string(b) != "four" {
+		t.Errorf("%+v %q %v", w, b, err)
+	}
+}
+
+func TestACopyOfAFileIsPrivateAndCanBeRemoved(t *testing.T) {
+	e := newEnv(t, false)
+	src := filepath.Join(e.base, "locked.txt")
+	if err := os.WriteFile(src, []byte("made up"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// As "Locked" in the Finder.
+	if err := unix.Chflags(src, unix.UF_IMMUTABLE); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Chflags(src, 0) })
+	dst := filepath.Join(t.TempDir(), "copy.txt")
+	n, err := e.d.CopyTo(ctx, "locked.txt", dst)
+	if err != nil || n != 7 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	fi, err := os.Stat(dst)
+	if b, _ := os.ReadFile(dst); err != nil || string(b) != "made up" || fi.Mode().Perm() != 0o600 {
+		t.Errorf("%q %v %v", b, fi.Mode(), err)
+	}
+	if err := os.Remove(dst); err != nil {
+		t.Errorf("the copy cannot be removed: %v", err)
+	}
+	if _, err := e.d.CopyTo(ctx, "../up.txt", dst); !errors.Is(err, ErrBadPath) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestACopyOfACompressedFileHoldsAllOfIt(t *testing.T) {
+	e := newEnv(t, false)
+	want := strings.Repeat("made up ", 20_000)
+	plain := filepath.Join(t.TempDir(), "plain")
+	write(t, plain, want)
+	src := filepath.Join(e.base, "small.txt")
+	if out, err := exec.Command("ditto", "--noclone", "--hfsCompression", plain, src).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(src, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Flags&unix.UF_COMPRESSED == 0 {
+		t.Skip("this disk does not compress files")
+	}
+	dst := filepath.Join(t.TempDir(), "copy.txt")
+	n, err := e.d.CopyTo(ctx, "small.txt", dst)
+	if b, _ := os.ReadFile(dst); err != nil || n != int64(len(want)) || string(b) != want {
+		t.Errorf("%d bytes said, %d there, %v", n, len(b), err)
+	}
+}
+
+func TestACopyThatIsShortOrTooLargeIsNotKept(t *testing.T) {
+	short := filepath.Join(t.TempDir(), "short")
+	write(t, short, "made up")
+	big := filepath.Join(t.TempDir(), "big")
+	if err := os.WriteFile(big, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, maxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		src  string
+		read int64 // taken before the copy, so that fewer bytes are left than the size says
+		want error
+	}{{short, 2, ErrChanged}, {big, 0, ErrTooBig}} {
+		f, err := os.Open(c.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.Seek(c.read, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(t.TempDir(), "copy")
+		if _, err := CloneFile(f, to); !errors.Is(err, c.want) {
+			t.Errorf("err = %v, want %v", err, c.want)
+		}
+		if _, err := os.Stat(to); !os.IsNotExist(err) {
+			t.Errorf("a refused copy stays: %v", err)
+		}
 	}
 }
 
@@ -1098,6 +1202,28 @@ func TestWriteRemovesOnlyOldLeftoverTempFiles(t *testing.T) {
 	}
 	if _, err := os.Lstat(link); err != nil {
 		t.Error("link removed")
+	}
+}
+
+// Run with the race detector, which sees a fetch given up on and the caller touch the same memory.
+func TestACopyGivenUpOnSharesNothingWithItsFetch(t *testing.T) {
+	e := newEnv(t, false)
+	write(t, filepath.Join(e.base, "a.txt"), "made up")
+	e.d.dataless = func(fs.FileInfo) bool { return true }
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	to := t.TempDir()
+	for i := range 40 {
+		if n, err := e.d.CopyTo(gone, "a.txt", filepath.Join(to, strconv.Itoa(i))); err != nil && n != 0 {
+			t.Fatalf("%d bytes with %v", n, err)
+		}
+		// Every slot taken and given back: the fetch has ended.
+		for range cap(e.d.downloads) {
+			e.d.downloads <- struct{}{}
+		}
+		for range cap(e.d.downloads) {
+			<-e.d.downloads
+		}
 	}
 }
 

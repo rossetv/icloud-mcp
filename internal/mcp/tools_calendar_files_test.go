@@ -26,10 +26,15 @@ type fakeFiles struct {
 	staged []string
 	copied []string // what the staged files hold
 	handed *waiting.Store
+	// what was deleted once it had done its work
+	removed, copiesRemoved []string
 }
 
-func (f *fakeFiles) File(context.Context, string) ([]byte, string, error) {
-	return f.data, f.name, f.err
+func (f *fakeFiles) CopyTo(_ context.Context, _, dst string) (int64, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return int64(len(f.data)), os.WriteFile(dst, f.data, 0o600)
 }
 
 func (f *fakeFiles) AttachmentBytes(_ context.Context, id int64, index int) ([]byte, string, error) {
@@ -39,13 +44,43 @@ func (f *fakeFiles) AttachmentBytes(_ context.Context, id int64, index int) ([]b
 	return f.data, f.name, f.err
 }
 
-func (f *fakeFiles) stage(name string, data []byte) (string, func(), error) {
+func (f *fakeFiles) stage(name string, fill func(string) error) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "fake-stage-")
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	p := filepath.Join(dir, "file")
+	if err := fill(p); err != nil {
+		return "", nil, err
+	}
+	data, err := os.ReadFile(p)
 	f.staged, f.copied = append(f.staged, name), append(f.copied, string(data))
-	return "/staged/" + name, func() { panic("a file was removed while Calendar may still read it") }, nil
+	return "/staged/" + name, func() { f.removed = append(f.removed, name) }, err
 }
 
 func (f *fakeFiles) tools(s CalendarStore) Register {
-	return CalendarTools(s, noPlaces, EventFiles{Drive: f, Mail: f, Handed: f.handed, Stage: f.stage})
+	return CalendarTools(s, noPlaces, EventFiles{Drive: f, Mail: f, Handed: f.handed, Stage: f.stage,
+		RemoveCopy: func(p string) { f.copiesRemoved = append(f.copiesRemoved, p) }})
+}
+
+func TestBothCopiesGoOnlyOnceTheFilesAreSurelyOnTheEvent(t *testing.T) {
+	args := m{"id": "ev1", "files": []m{{"path": "Trip/map.pdf"}, {"message_id": 7, "index": 2}}}
+	for name, c := range map[string]struct {
+		err  error
+		gone bool
+	}{"attached": {nil, true}, "out of time": {context.DeadlineExceeded, false}, "an unclear end": {errors.New("boom"), false}} {
+		f := &fakeFiles{data: []byte("x"), name: "ticket.pdf"}
+		s := &fakeCalendar{err: c.err, returnedEv: eventkit.Event{ID: "ev1", Copies: []string{"/t/NSIRD_a/map.pdf", "/t/NSIRD_b/ticket.pdf"}}}
+		callWith(t, f.tools(s), "calendar_add_attachments", args)
+		var staged, copies []string
+		if c.gone {
+			staged, copies = []string{"map.pdf", "ticket.pdf"}, s.returnedEv.Copies
+		}
+		if !slices.Equal(f.removed, staged) || !slices.Equal(f.copiesRemoved, copies) {
+			t.Errorf("%s: removed %q and %q", name, f.removed, f.copiesRemoved)
+		}
+	}
 }
 
 func TestFilesOfDriveAndMailReachTheEventUnderTheirNames(t *testing.T) {

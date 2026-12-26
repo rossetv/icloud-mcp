@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,6 +94,18 @@ type handedRig struct {
 	twice  map[string]bool // held by several contacts
 	later  time.Duration   // how far the server's clock is ahead
 	h      http.Handler
+	logs   bytes.Buffer
+}
+
+// linkLines are the lines logged about links.
+func (r *handedRig) linkLines() []string {
+	var out []string
+	for line := range strings.Lines(r.logs.String()) {
+		if strings.Contains(line, `msg="upload link"`) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func newHandedRig(t *testing.T) *handedRig {
@@ -120,6 +133,7 @@ func (r *handedRig) start(t *testing.T) {
 			}, r.nameEr
 		}, book))
 	d.Now = func() time.Time { return time.Now().Add(r.later) }
+	d.Logger = slog.New(slog.NewTextHandler(&r.logs, nil))
 	r.h = newHandler(t, d)
 }
 
@@ -648,7 +662,46 @@ func TestHandedQuestionReadsTheContactsOnceForAllItNames(t *testing.T) {
 }
 
 func uploadArgs(name, content string) m {
-	return m{"filename": name, "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content))), "size": len(content)}
+	return m{"filename": name, "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content))), "size_bytes": len(content)}
+}
+
+func TestAnUploadLinkIsNotMadeWithoutTheFilesSizeAndSHA256(t *testing.T) {
+	r := newHandedRig(t)
+	for _, drop := range [][]string{{"sha256"}, {"size_bytes"}, {"sha256", "size_bytes"}} {
+		args := uploadArgs("a.pdf", pdf)
+		for _, k := range drop {
+			delete(args, k)
+		}
+		res := r.call(t, uploadLinkTool, args, "", "")
+		if !res.IsError {
+			t.Errorf("without %v a link was made", drop)
+		}
+		has(t, res.text(), "no link was made", "sha256sum 'FILE' && wc -c <'FILE'")
+	}
+	if got := r.linkLines(); len(got) != 0 {
+		t.Errorf("logged %v", got)
+	}
+}
+
+func TestTheOldNameOfTheSizeOfAnUploadIsStillTaken(t *testing.T) {
+	r := newHandedRig(t)
+	args := uploadArgs("a.pdf", pdf)
+	args["size"], args["size_bytes"] = args["size_bytes"], 0
+	if res := r.call(t, uploadLinkTool, args, "", ""); res.IsError {
+		t.Fatal(res.text())
+	}
+}
+
+func TestEveryLinkMadeForAFileIsLogged(t *testing.T) {
+	r := newHandedRig(t)
+	r.call(t, uploadLinkTool, uploadArgs("secret-name.pdf", pdf), "", "")
+	r.call(t, handedLinkTool, m{}, "", "")
+	lines := r.linkLines()
+	if len(lines) != 2 || strings.Contains(r.logs.String(), "secret-name") {
+		t.Fatalf("logged %s", r.logs.String())
+	}
+	has(t, lines[0], "kind=public", "bytes=17", "outcome=made")
+	has(t, lines[1], "kind=app", "bytes=0", "outcome=made")
 }
 
 func TestAnUploadedFileIsSentOnlyAfterAQuestionThatSaysClaudeUploadedIt(t *testing.T) {
@@ -691,7 +744,7 @@ func TestAnUploadLinkIsMadeOnlyForAFileThatCanBeTaken(t *testing.T) {
 	for want, change := range map[string]m{
 		"filename": {"filename": " "}, "255": {"filename": strings.Repeat("n", 256)},
 		"sha256": {"sha256": strings.Repeat("a", 62)}, "64 hex": {"sha256": strings.Repeat("g", 64)},
-		"1 to 31457280": {"size": 0}, "larger": {"size": waiting.MaxFileBytes + 1},
+		"1 to 31457280": {"size_bytes": -1}, "larger": {"size_bytes": waiting.MaxFileBytes + 1},
 	} {
 		args := uploadArgs("a.pdf", pdf)
 		for k, v := range change {

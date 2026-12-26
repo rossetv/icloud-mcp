@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -186,12 +187,8 @@ func (d lazyDrive) Read(ctx context.Context, p string) (attach.Result, error) {
 	return use(d.lazy, func(s *drive.Drive) (attach.Result, error) { return s.Read(ctx, p) })
 }
 
-func (d lazyDrive) File(ctx context.Context, p string) (data []byte, name string, err error) {
-	s, err := d.get()
-	if err != nil {
-		return nil, "", err
-	}
-	return s.File(ctx, p)
+func (d lazyDrive) CopyTo(ctx context.Context, p, dst string) (int64, error) {
+	return use(d.lazy, func(s *drive.Drive) (int64, error) { return s.CopyTo(ctx, p, dst) })
 }
 
 func (d lazyDrive) FileSince(ctx context.Context, p string) (data []byte, name string, since time.Time, err error) {
@@ -204,6 +201,10 @@ func (d lazyDrive) FileSince(ctx context.Context, p string) (data []byte, name s
 
 func (d lazyDrive) Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error) {
 	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.Write(ctx, p, data, overwrite) })
+}
+
+func (d lazyDrive) WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (drive.Written, error) {
+	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.WriteFrom(ctx, p, r, size, overwrite) })
 }
 
 func (d lazyDrive) MakeFolder(ctx context.Context, p string) (string, error) {

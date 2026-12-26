@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -64,6 +65,14 @@ func (f *fakeDrive) Write(_ context.Context, p string, data []byte, overwrite bo
 		w.TrashedTo = ".Trash/" + p
 	}
 	return w, f.err
+}
+
+func (f *fakeDrive) WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (drive.Written, error) {
+	data, err := io.ReadAll(r)
+	if err != nil || int64(len(data)) != size {
+		return drive.Written{}, fmt.Errorf("%d bytes of %d: %w", len(data), size, err)
+	}
+	return f.Write(ctx, p, data, overwrite)
 }
 
 func (f *fakeDrive) MakeFolder(_ context.Context, p string) (string, error) {

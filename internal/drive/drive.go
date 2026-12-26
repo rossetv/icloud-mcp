@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -499,25 +500,9 @@ func (d *Drive) File(ctx context.Context, p string) (data []byte, name string, e
 // added to its folder, or the newer of its creation and modification where macOS
 // does not say. A move or a rename by Move counts as being added.
 func (d *Drive) FileSince(ctx context.Context, p string) (data []byte, name string, since time.Time, err error) {
-	t, err := d.resolve(p, false)
+	t, fi, err := d.file(p)
 	if err != nil {
 		return nil, "", time.Time{}, err
-	}
-	if t.isRoot() {
-		return nil, "", time.Time{}, ErrIsFolder
-	}
-	fi, err := t.root.Lstat(t.rel)
-	if err != nil {
-		return nil, "", time.Time{}, mapErr(err)
-	}
-	if fi.IsDir() {
-		return nil, "", time.Time{}, ErrIsFolder
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, "", time.Time{}, ErrNotFile
-	}
-	if fi.Size() > maxFileBytes {
-		return nil, "", time.Time{}, ErrTooBig
 	}
 	if data, err = d.readFile(ctx, t, d.dataless(fi)); err != nil {
 		return nil, "", time.Time{}, err
@@ -525,51 +510,138 @@ func (d *Drive) FileSince(ctx context.Context, p string) (data []byte, name stri
 	return data, fi.Name(), cameIn(t), nil
 }
 
-func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, error) {
-	load := func() ([]byte, error) {
-		// Non-blocking so a pipe swapped in after the check cannot hang the open.
-		f, err := t.root.OpenFile(t.rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+// CopyTo makes the new file dst hold what the file at p holds, as CloneFile does, and gives its size.
+func (d *Drive) CopyTo(ctx context.Context, p, dst string) (int64, error) {
+	t, fi, err := d.file(p)
+	if err != nil {
+		return 0, err
+	}
+	var copied int64 // a fetch given up on may still write it
+	err = d.fetch(ctx, d.dataless(fi), func() error {
+		f, _, err := openFile(t)
 		if err != nil {
-			return nil, mapErr(err)
+			return err
 		}
 		defer func() { _ = f.Close() }()
-		fi, err := f.Stat()
-		if err != nil || !fi.Mode().IsRegular() {
-			return nil, ErrNotFile
+		copied, err = CloneFile(f, dst)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return copied, nil
+}
+
+// CloneFile makes dst, which must not exist, a private copy of src without holding the content in
+// memory. It gives the size, and refuses a file that is too large or does not read whole.
+func CloneFile(src *os.File, dst string) (int64, error) {
+	fi, err := src.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if fi.Size() > maxFileBytes {
+		return 0, ErrTooBig
+	}
+	// Read, not cloned: reading fetches what is only in iCloud and unpacks what the disk compressed.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(src, fi.Size()+1))
+	err = errors.Join(err, out.Close())
+	if err == nil && n != fi.Size() {
+		err = ErrChanged
+	}
+	if err != nil {
+		return 0, errors.Join(err, os.Remove(dst))
+	}
+	return n, nil
+}
+
+// file finds the file at p that may be read.
+func (d *Drive) file(p string) (target, fs.FileInfo, error) {
+	t, err := d.resolve(p, false)
+	if err != nil {
+		return t, nil, err
+	}
+	if t.isRoot() {
+		return t, nil, ErrIsFolder
+	}
+	fi, err := t.root.Lstat(t.rel)
+	if err != nil {
+		return t, nil, mapErr(err)
+	}
+	if fi.IsDir() {
+		return t, nil, ErrIsFolder
+	}
+	if !fi.Mode().IsRegular() {
+		return t, nil, ErrNotFile
+	}
+	if fi.Size() > maxFileBytes {
+		return t, nil, ErrTooBig
+	}
+	return t, fi, nil
+}
+
+func openFile(t target) (*os.File, fs.FileInfo, error) {
+	// Non-blocking so a pipe swapped in after the check cannot hang the open.
+	f, err := t.root.OpenFile(t.rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, mapErr(err)
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, nil, ErrNotFile
+	}
+	return f, fi, nil
+}
+
+func (d *Drive) readFile(ctx context.Context, t target, cloud bool) ([]byte, error) {
+	var b []byte
+	err := d.fetch(ctx, cloud, func() error {
+		f, fi, err := openFile(t)
+		if err != nil {
+			return err
 		}
-		b, err := readlimit.ReadUpTo(f, maxFileBytes, fi.Size())
+		defer func() { _ = f.Close() }()
+		b, err = readlimit.ReadUpTo(f, maxFileBytes, fi.Size())
 		if err == nil && len(b) > maxFileBytes {
 			err = ErrTooBig
 		}
-		return b, err
+		return err
+	})
+	if err != nil {
+		return nil, err // a fetch given up on may still write b
 	}
+	return b, nil
+}
+
+// fetch runs load, which reads a file. For one that is only in iCloud it first lets macOS fetch it,
+// and gives up when ctx ends.
+func (d *Drive) fetch(ctx context.Context, cloud bool, load func() error) error {
 	if !cloud {
 		return load()
-	}
-	type res struct {
-		b   []byte
-		err error
 	}
 	select {
 	case d.downloads <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ErrDownload
+		return ErrDownload
 	}
-	ch := make(chan res, 1)
+	ch := make(chan error, 1)
 	go func() {
 		defer func() { <-d.downloads }()
-		var b []byte
 		err := files.MayFetch()
 		if err == nil {
-			b, err = load()
+			err = load()
 		}
-		ch <- res{b, fetchErr(err)}
+		ch <- fetchErr(err)
 	}()
 	select {
-	case r := <-ch:
-		return r.b, r.err
+	case err := <-ch:
+		return err
 	case <-ctx.Done():
-		return nil, ErrDownload
+		return ErrDownload
 	}
 }
 
@@ -638,6 +710,12 @@ func setAddedTime(f *os.File, at time.Time) error {
 // Write saves data at p. The parent folder must exist. A file it replaces goes to the
 // Trash first, and the new content is written beside it beforehand, so one of the two always exists.
 func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool) (Written, error) {
+	return d.WriteFrom(ctx, p, bytes.NewReader(data), int64(len(data)), overwrite)
+}
+
+// WriteFrom is Write for content that is read from r, which holds size bytes. A content that turns
+// out longer or shorter is not saved.
+func (d *Drive) WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (Written, error) {
 	t, err := d.resolve(p, false)
 	if err != nil {
 		return Written{}, err
@@ -645,7 +723,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 	if t.isRoot() {
 		return Written{}, ErrRoot
 	}
-	if len(data) > maxFileBytes {
+	if size > maxFileBytes {
 		return Written{}, ErrTooBig
 	}
 	if err := ctx.Err(); err != nil {
@@ -686,9 +764,12 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		return Written{}, mapErr(err)
 	}
 	defer func() { _ = t.root.Remove(tmp) }()
-	_, werr := f.Write(data)
+	n, werr := io.Copy(f, io.LimitReader(r, size+1))
 	if werr = errors.Join(werr, f.Chmod(mode), f.Close()); werr != nil {
 		return Written{}, mapErr(werr)
+	}
+	if n != size {
+		return Written{}, ErrChanged
 	}
 	if !replaced {
 		err := d.rename(t.root, tmp, t.rel)
@@ -698,7 +779,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		if err != nil {
 			return Written{}, mapErr(err)
 		}
-		return Written{Path: t.show(t.rel), Size: len(data)}, nil
+		return Written{Path: t.show(t.rel), Size: int(size)}, nil
 	}
 	// A disk without the exclusive rename must be found out before the old file leaves.
 	ready := strings.TrimSuffix(tmp, ".tmp") + "-ready.tmp"
@@ -720,7 +801,7 @@ func (d *Drive) Write(ctx context.Context, p string, data []byte, overwrite bool
 		}
 		return Written{}, fmt.Errorf("%w: %w", ErrNotPlaced, err)
 	}
-	return Written{Path: t.show(t.rel), Size: len(data), Replaced: true, TrashedTo: trashedTo}, nil
+	return Written{Path: t.show(t.rel), Size: int(size), Replaced: true, TrashedTo: trashedTo}, nil
 }
 
 var tempName = regexp.MustCompile(`^\.icloud-mcp-\d+-\d+(-ready)?\.tmp$`)

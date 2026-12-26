@@ -22,6 +22,24 @@ var whatsapp = Source{App: "whatsapp"}
 
 const pdf = "%PDF-1.7 made up"
 
+func TestAFileStillThereAfter17MinutesIsListedAsTooOld(t *testing.T) {
+	s := newStore(t)
+	code, _, _, err := s.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	arrived := time.Now()
+	if old := s.Old(arrived.Add(TooOld - time.Minute)); len(old) != 0 {
+		t.Errorf("too soon: %v", old)
+	}
+	if old := s.Old(arrived.Add(TooOld + time.Second)); len(old) != 1 {
+		t.Errorf("listed %v", old)
+	}
+}
+
 func newStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := New(t.TempDir())
@@ -104,24 +122,84 @@ func TestAHandedOverFileIsKeptAsItArrivedAndForTheOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestACodeTakesOneFileEvenWhenTheFirstFailed(t *testing.T) {
-	broken := io.MultiReader(strings.NewReader(pdf), iotest.ErrReader(errors.New("connection lost")))
-	for name, first := range map[string]io.Reader{"arrived": strings.NewReader(pdf), "half-way": broken, "empty": strings.NewReader("")} {
-		t.Run(name, func(t *testing.T) {
-			s := newStore(t)
-			code, id := create(t, s)
-			_, err := s.Take(code, "a.pdf", whatsapp, first)
-			if name != "arrived" {
-				if !errors.Is(err, ErrBroken) || status(s, id) != NotThere || len(onDisk(t, s)) != 0 {
-					t.Fatalf("first: %v, status %v, on disk %d", err, status(s, id), len(onDisk(t, s)))
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.Take(code, "b.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
-				t.Fatalf("second use: %v", err)
-			}
-		})
+func TestATryThatStoredNothingGivesTheLinkBackUpToFiveTimes(t *testing.T) {
+	broken := func() io.Reader {
+		return io.MultiReader(strings.NewReader(pdf), iotest.ErrReader(errors.New("connection lost")))
+	}
+	s := newStore(t)
+	code, id := create(t, s)
+	for i, try := range []io.Reader{broken(), strings.NewReader(""), iotest.ErrReader(os.ErrDeadlineExceeded), broken()} {
+		want := ErrBroken
+		if i == 2 {
+			want = ErrSlow
+		}
+		if _, err := s.Take(code, "a.pdf", whatsapp, try); !errors.Is(err, want) || errors.Is(err, ErrSpent) {
+			t.Fatalf("try %d: %v", i+1, err)
+		}
+		if status(s, id) != Waiting || len(onDisk(t, s)) != 0 || s.kept != 0 {
+			t.Fatalf("after try %d: status %v, on disk %d, kept %d", i+1, status(s, id), len(onDisk(t, s)), s.kept)
+		}
+	}
+	if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
+		t.Fatalf("the fifth try: %v", err)
+	}
+	if _, err := s.Take(code, "b.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
+		t.Fatalf("after a file was stored: %v", err)
+	}
+
+	code, id = create(t, s)
+	for i := range maxTries {
+		_, err := s.Take(code, "a.pdf", whatsapp, broken())
+		if !errors.Is(err, ErrBroken) || errors.Is(err, ErrSpent) != (i == maxTries-1) {
+			t.Fatalf("try %d: %v", i+1, err)
+		}
+	}
+	if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, ErrSpent) || status(s, id) != NotThere {
+		t.Fatalf("a sixth try: %v, status %v", err, status(s, id))
+	}
+}
+
+func TestAFailureHereIsNotCountedAsATry(t *testing.T) {
+	s := newStore(t)
+	code, _ := create(t, s)
+	// The store's folder is a file, so nothing can be written in it.
+	if os.Remove(s.folder) != nil || os.WriteFile(s.folder, nil, 0o600) != nil {
+		t.Fatal("no file in the folder's place")
+	}
+	for range maxTries {
+		if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, errStore) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(s.folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Take(code, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
+		t.Fatalf("after them: %v", err)
+	}
+}
+
+func TestRoomIsHeldBeforeTheLinkIsTaken(t *testing.T) {
+	s := newStore(t)
+	code, id := create(t, s)
+	s.kept = maxKeptBytes - 10
+	for range maxTries + 1 {
+		unread := iotest.ErrReader(errors.New("read"))
+		if _, err := s.TakeSized(code, "a.pdf", whatsapp, 11, unread); !errors.Is(err, ErrNoRoom) {
+			t.Fatal(err)
+		}
+	}
+	s.kept = 0
+	// While one arrives, the room it has still to fill is not given to another.
+	other, _ := create(t, s)
+	_, err := s.TakeSized(code, "a.pdf", whatsapp, maxKeptBytes, readerFunc(func(p []byte) (int, error) {
+		if _, err := s.TakeSized(other, "b.pdf", whatsapp, 1, strings.NewReader("b")); !errors.Is(err, ErrNoRoom) {
+			t.Errorf("beside it: %v", err)
+		}
+		return copy(p, pdf), io.EOF
+	}))
+	if err != nil || s.kept != int64(len(pdf)) || status(s, id) != Here {
+		t.Fatalf("%v, kept %d", err, s.kept)
 	}
 }
 
@@ -226,24 +304,6 @@ func TestAFileNotSentWithinFifteenMinutesIsDeleted(t *testing.T) {
 		wait(rememberFor + sweepInterval)
 		if status(s, f.ID) != NotThere {
 			t.Fatal("remembered for ever")
-		}
-	})
-}
-
-func TestAFileStillArrivingWhenItsTimeEndsIsNotKept(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newStore(t)
-		code, id := create(t, s)
-		slow := readerFunc(func(p []byte) (int, error) {
-			time.Sleep(TTL)
-			s.sweep()
-			return copy(p, pdf), io.EOF
-		})
-		if _, err := s.Take(code, "a.pdf", whatsapp, slow); !errors.Is(err, ErrNoLink) {
-			t.Fatalf("take: %v", err)
-		}
-		if status(s, id) != Expired || len(onDisk(t, s)) != 0 {
-			t.Fatalf("status %v, on disk %d", status(s, id), len(onDisk(t, s)))
 		}
 	})
 }
@@ -397,7 +457,7 @@ func TestOnlyTheFileThatWasAnnouncedIsKept(t *testing.T) {
 			u.SHA256 = sha256.Sum256([]byte(content))
 		}
 		code, id := announce(t, s, u)
-		if _, err := s.TakeUpload(code, strings.NewReader(content)); !errors.Is(err, ErrNotSaid) || status(s, id) != NotThere || len(onDisk(t, s)) != 0 || s.kept != 0 {
+		if _, err := s.TakeUpload(code, strings.NewReader(content)); !errors.Is(err, ErrNotSaid) || status(s, id) != Waiting || len(onDisk(t, s)) != 0 || s.kept != 0 {
 			t.Errorf("%s: %v, status %v, on disk %d", name, err, status(s, id), len(onDisk(t, s)))
 		}
 	}
@@ -418,7 +478,7 @@ func TestACodeOpensOnlyItsOwnDoorAndStaysGoodAtTheOther(t *testing.T) {
 	if _, err := s.Take(upload, "a.pdf", whatsapp, strings.NewReader(pdf)); !errors.Is(err, ErrNoLink) {
 		t.Errorf("an upload code as a handed file: %v", err)
 	}
-	if _, ok := s.UploadSize(handed); ok {
+	if _, err := s.UploadSize(handed); !errors.Is(err, ErrNoLink) {
 		t.Error("a handed code has the size of an upload")
 	}
 	if _, err := s.Take(handed, "a.pdf", whatsapp, strings.NewReader(pdf)); err != nil {
@@ -445,7 +505,7 @@ func TestAnUploadNotStartedInFiveMinutesFreesItsPlace(t *testing.T) {
 			code, id = announce(t, s, announced)
 		}
 		wait(UploadBy - time.Second)
-		if _, ok := s.UploadSize(code); !ok || status(s, id) != Waiting {
+		if _, err := s.UploadSize(code); err != nil || status(s, id) != Waiting {
 			t.Fatal("gone early")
 		}
 		wait(time.Second)
@@ -482,13 +542,15 @@ func TestAnUploadedFileWaitsAsLongAsAnyOther(t *testing.T) {
 			t.Fatalf("status %v after its time", status(s, id))
 		}
 
-		code, id = announce(t, s, announced)
-		tooSlow := readerFunc(func(p []byte) (int, error) {
-			time.Sleep(TTL)
+		code, id = create(t, s)
+		wait(TTL - time.Second)
+		slow = readerFunc(func(p []byte) (int, error) {
+			time.Sleep(time.Minute)
 			return copy(p, pdf), io.EOF
 		})
-		if _, err := s.TakeUpload(code, tooSlow); !errors.Is(err, ErrNoLink) || len(onDisk(t, s)) != 0 {
-			t.Fatalf("whole only after its time: %v, status %v", err, status(s, id))
+		f, err := s.Take(code, "a.pdf", whatsapp, slow)
+		if err != nil || status(s, id) != Here || !f.Expires.Equal(time.Now().Add(TTL)) {
+			t.Fatalf("begun in time, ended after it: %v, status %v, until %v", err, status(s, id), f.Expires)
 		}
 	})
 }
@@ -603,6 +665,20 @@ func TestALongNameKeepsItsEndingAndNothingUnseenWhereItIsCut(t *testing.T) {
 		if f := handOver(t, s, given, pdf); f.Name != want {
 			t.Errorf("%+q kept as %+q", given, f.Name)
 		}
+	}
+}
+
+func TestClearLeavesNoWaitingFile(t *testing.T) {
+	s := newStore(t)
+	handOver(t, s, "a.pdf", pdf)
+	dir := filepath.Dir(s.folder)
+	for range 2 { // the second finds nothing, and says nothing is wrong
+		if err := Clear(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(s.folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the folder is still there: %v", err)
 	}
 }
 

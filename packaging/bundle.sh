@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "iCloud MCP.app" for one architecture.
+# Builds "iCloud MCP.app" for one architecture, with the photo helper in it.
 #
 #   packaging/bundle.sh <arm64|amd64> <output dir> [--adhoc]
 #
@@ -44,11 +44,37 @@ mkdir -p "$app/Contents/MacOS"
 		-o "$app/Contents/MacOS/icloud-mcp" ./cmd/icloud-mcp
 )
 
-cp "$here/Info.plist" "$app/Contents/Info.plist"
-plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
-plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+stamp() { # plist; the version goes in
+	plutil -replace CFBundleVersion -string "$version" "$1"
+	plutil -replace CFBundleShortVersionString -string "$version" "$1"
+}
 
+cp "$here/Info.plist" "$app/Contents/Info.plist"
+stamp "$app/Contents/Info.plist"
+
+# The photo helper: an XPC service that only the app around it can start.
+helper="$app/Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc"
+mkdir -p "$helper/Contents/MacOS"
+clang -arch "$clang_arch" -mmacosx-version-min="$min_macos" -fobjc-arc -O2 -I "$root/internal/native/heic" \
+	-framework Foundation -framework CoreGraphics -framework ImageIO \
+	"$root/helper/photo/main.m" "$root/internal/native/heic/bridge.m" \
+	-o "$helper/Contents/MacOS/photo-helper"
+cp "$here/photo-helper/Info.plist" "$helper/Contents/Info.plist"
+stamp "$helper/Contents/Info.plist"
+
+# sign signs ad hoc and reads back what the signature holds: a signature with no
+# sandbox at all passes codesign --verify.
+sign() { # path, entitlements file
+	codesign --force --sign - --options runtime --entitlements "$2" "$1"
+	cmp -s <(codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert xml1 -o - -) \
+		<(plutil -convert xml1 -o - "$2") || {
+		echo "$0: the signed entitlements of $1 differ from $2" >&2
+		exit 1
+	}
+}
 if [ "$sign" = adhoc ]; then
-	codesign --force --sign - --options runtime --entitlements "$here/icloud-mcp.entitlements" "$app"
+	# The helper first: the app's signature seals it.
+	sign "$helper" "$here/photo-helper/photo.entitlements"
+	sign "$app" "$here/icloud-mcp.entitlements"
 fi
 echo "$app"

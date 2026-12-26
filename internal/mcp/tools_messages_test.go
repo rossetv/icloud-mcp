@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/attach"
@@ -417,6 +418,25 @@ func TestMessagesSendFileStagesSendsAndCleansUp(t *testing.T) {
 	if e := rig.audit.all()[0]; e.Tool != "messages_send_file" || e.Recipients != 1 {
 		t.Errorf("audit %+v", e)
 	}
+}
+
+func TestTheStagedCopyOfASentFileGoesTwoMinutesAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMessagesRig(t)
+		if r := rig.call("messages_send_file", map[string]any{"to": "a@example.com", "name": "p.png", "base64": "AQID"}); r.IsError {
+			t.Fatal(r.text())
+		}
+		time.Sleep(2*time.Minute - time.Second)
+		synctest.Wait()
+		if rig.stage.cleaned != 0 {
+			t.Fatal("removed while Messages may still read it")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if rig.stage.cleaned != 1 {
+			t.Errorf("cleaned %d times", rig.stage.cleaned)
+		}
+	})
 }
 
 func TestMessagesSendFileLeavesTheStagedFileForTheSweepEvenAfterAFailedSend(t *testing.T) {

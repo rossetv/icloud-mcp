@@ -411,6 +411,28 @@ func TestLoadTakesAnUploadSecretThatIsNoOther(t *testing.T) {
 	}
 }
 
+func TestLoadTakesAnUploadURLOnlyAsAPlainHTTPSAddress(t *testing.T) {
+	e := newEnv(t)
+	load := func(v string) (Config, error) {
+		plain := e.cf(nil)
+		return e.load(t, strings.Replace(plain, "{", fmt.Sprintf(`{"upload_url":%q,"heic_helper":true,`, v), 1))
+	}
+	if cfg, err := load("https://drop.example.test/icloud"); err != nil || cfg.UploadURL() != "https://drop.example.test/icloud" || !cfg.HEICHelper {
+		t.Errorf("got %v", err)
+	}
+	if cfg, err := e.load(t, e.cf(nil)); err != nil || cfg.UploadURL() != "https://icloud.example.com/upload" || cfg.HEICHelper {
+		t.Errorf("without them: %v", err)
+	}
+	for _, v := range []string{
+		"http://drop.example.test/icloud", "https://drop.example.test/icloud#", "https://drop.example.test/icloud?x=1",
+		"https://drop.example.test/icloud?", "https://a@drop.example.test/icloud", "https://drop.example.test/i'cloud", "drop.example.test/icloud",
+	} {
+		if _, err := load(v); err == nil || !strings.Contains(err.Error(), "upload_url") {
+			t.Errorf("%s: got %v", v, err)
+		}
+	}
+}
+
 func TestLoadTakesJPEGLimitsOnlyForAListedAddress(t *testing.T) {
 	e := newEnv(t)
 	const budget, other = "https://budget.example.com/drop#", "https://192.0.2.1:8443/d#"

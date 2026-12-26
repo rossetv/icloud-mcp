@@ -1344,7 +1344,7 @@ static NSArray *unprotectAll(NSArray *made) {
 	return out;
 }
 
-// addFiles attaches files by path, and puts the id and path of each in made. The limits are iCloud's own: https://support.apple.com/103188
+// addFiles attaches files by path, and puts the id, the path and the path of macOS's own copy of each in made. The limits are iCloud's own: https://support.apple.com/103188
 static void addFiles(EKEvent *e, NSArray *paths, NSMutableArray *made) {
 	needAttachments(e, @selector(addAttachment:));
 	Class cls = NSClassFromString(@"EKAttachment");
@@ -1357,9 +1357,10 @@ static void addFiles(EKEvent *e, NSArray *paths, NSMutableArray *made) {
 	if (size > 20000000) fail(@"the attachments of an event may take 20 MB in all");
 	for (NSString *path in paths) {
 		id<AttachmentExtras> x = [(id<AttachmentExtras>)[cls alloc] initWithFilepath:[NSURL fileURLWithPath:path isDirectory:NO]];
-		if (![x URLForPendingFileCopy]) fail(@"macOS could not read the file, so nothing was attached");
+		NSURL *copy = [x URLForPendingFileCopy]; // asked before the save
+		if (!copy) fail(@"macOS could not read the file, so nothing was attached");
 		[(id<EventExtras>)e addAttachment:x];
-		[made addObject:@{@"uuid": (takes(x, @selector(UUID), "@") ? str([x UUID]) : nil) ?: @"", @"path": path}];
+		[made addObject:@{@"uuid": (takes(x, @selector(UUID), "@") ? str([x UUID]) : nil) ?: @"", @"path": path, @"copy": copy.path ?: @""}];
 	}
 }
 
@@ -1499,6 +1500,13 @@ static void needGuests(Series *s, NSDictionary *a) {
 }
 
 static NSString *encodedURL(NSDictionary *a) { return parseURL(str(a[@"url"])).absoluteString ?: @""; }
+
+// filesAnswer adds to the answer of a change of files what was on the event before and the copies macOS made.
+static NSMutableDictionary *filesAnswer(NSMutableDictionary *d, NSArray *had, NSArray *made) {
+	d[@"had"] = had;
+	d[@"copies"] = [made valueForKey:@"copy"];
+	return d;
+}
 
 // savedEvent reads an event back from the store, so that the answer says what was kept and not what was asked.
 static NSMutableDictionary *savedEvent(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
@@ -1690,7 +1698,8 @@ static NSArray *draftSteps(NSDictionary *a) {
 		NSString *reach = step[@"id"] ? reachOf(e, step, series) : nil;
 		NSMutableArray *also = [NSMutableArray new];
 		NSArray *had = fileNames(e);
-		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step, nil);
+		NSMutableArray *made = [NSMutableArray new];
+		if (step[@"files"] || step[@"attachmentId"]) changeFiles(e, step, made);
 		else also = applyEvent(e, step);
 		if (full[@"foreign"]) addForeignToEvent(e);
 		if (step[@"read"]) tellFirst(e, step, series.found, also);
@@ -1701,8 +1710,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		NSMutableDictionary *d = eventDict(e, YES);
 		d[@"encodedURL"] = encodedURL(step);
 		d[@"also"] = also;
-		d[@"had"] = had;
-		[out addObject:d];
+		[out addObject:filesAnswer(d, had, made)];
 	}
 	return out;
 }
@@ -1842,11 +1850,10 @@ static id run(NSString *op, NSDictionary *a) {
 		tellGuests(a, e, series, also);
 		tellSharing(a, sharingOf(e.calendar), also);
 		NSMutableDictionary *d = savedEvent(e, a, also);
-		d[@"had"] = had;
 		d[@"hadIds"] = hadIds;
 		d[@"synced"] = @(synced);
 		d[@"protected"] = stillProtected;
-		return d;
+		return filesAnswer(d, had, made);
 	}
 	if ([op isEqualToString:@"uploads"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));

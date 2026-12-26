@@ -746,11 +746,41 @@ func TestEachSavedAttachmentTakesItsNameFromFreeName(t *testing.T) {
 	inOrder(t, "saveAttachments", "set n to my safeName(name of a)", "set n to my freeName(n, used, i)", "set end of used to n", "save a in")
 }
 
+func TestFoldersMacOSNamesAreTakenOnlyInTheAppsOwnContainer(t *testing.T) {
+	container := t.TempDir()
+	for name, c := range map[string]struct {
+		home, dir string
+		taken     bool
+	}{
+		"sandboxed, in its container":      {container, filepath.Join(container, "tmp"), true},
+		"sandboxed, outside its container": {container, t.TempDir(), false},
+		"not sandboxed":                    {os.Getenv("HOME"), t.TempDir(), false},
+	} {
+		t.Setenv("HOME", c.home)
+		theirs := filepath.Join(c.dir, "TemporaryItems", "NSIRD_Other App_1")
+		if err := os.MkdirAll(theirs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := ClearStale(c.dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(theirs); os.IsNotExist(err) != c.taken {
+			t.Errorf("%s: taken %t", name, !c.taken)
+		}
+	}
+	// A developer's temporary folder may lie anywhere, the home folder included.
+	if ownTemp("/Users/x", "/Users/x", "/Users/x/tmp") {
+		t.Error("not sandboxed, yet the folder counts as the app's own")
+	}
+}
+
 func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 	base := t.TempDir()
+	t.Setenv("HOME", base) // as the App Sandbox does
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	for name, age := range map[string]time.Duration{tempPrefix + "old": 2 * time.Hour, tempPrefix + "new": 10 * time.Minute, "other-old": 2 * time.Hour,
-		"TemporaryItems/NSIRD_icloud-mcp_old": 2 * time.Hour, "TemporaryItems/NSIRD_icloud-mcp_new": 10 * time.Minute, "TemporaryItems/NSIRD_other_old": 2 * time.Hour} {
+		// macOS names them after the app's display name, spaces and all.
+		"TemporaryItems/NSIRD_iCloud MCP_old": 2 * time.Hour, "TemporaryItems/NSIRD_iCloud MCP_new": 10 * time.Minute, "TemporaryItems/other_old": 2 * time.Hour} {
 		dir := filepath.Join(base, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -768,8 +798,101 @@ func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 		left = append(left, found...)
 	}
 	slices.Sort(left)
-	if want := []string{"TemporaryItems", "TemporaryItems/NSIRD_icloud-mcp_new", "TemporaryItems/NSIRD_other_old", tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
+	if want := []string{"TemporaryItems", "TemporaryItems/NSIRD_iCloud MCP_new", "TemporaryItems/other_old", tempPrefix + "new", "other-old"}; !slices.Equal(left, want) {
 		t.Errorf("left %v, want %v", left, want)
+	}
+}
+
+func TestAStagedFileOfACallUnderWayOutlastsTheSweep(t *testing.T) {
+	base := t.TempDir()
+	path, done, err := Stage(base, "a.txt", []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := time.Now().Add(time.Hour)
+	if err := ClearOlder(base, time.Minute, late); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("taken from under the call: %v", err)
+	}
+	if got := Older(base, time.Minute, late); len(got) != 1 {
+		t.Errorf("older %v", got)
+	}
+	done()
+	if got := Older(base, time.Minute, late); len(got) != 0 {
+		t.Errorf("after the call: %v", got)
+	}
+}
+
+func TestTheFolderOfAForwardOrDraftSendUnderWayOutlastsTheSweep(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	swept := 0
+	f := &fake{ret: []any{int64(0), "S", "", "", true}}
+	f.during = func(h string) {
+		if h != "forwardMessage" && h != "sendDraft" {
+			return
+		}
+		if err := ClearOlder(os.TempDir(), time.Minute, time.Now().Add(time.Hour)); err != nil {
+			t.Error(err)
+		}
+		if found, _ := filepath.Glob(filepath.Join(os.TempDir(), tempPrefix+"*")); len(found) != 1 {
+			t.Errorf("%s: folders %v", h, found)
+		}
+		swept++
+	}
+	m := New(f)
+	if _, err := m.Forward(context.Background(), Ref{ID: 1}, ForwardOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SendDraft(context.Background(), Ref{ID: 3}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(os.TempDir(), tempPrefix+"*")); swept != 2 || len(found) != 0 {
+		t.Errorf("swept %d times, left %v", swept, found)
+	}
+}
+
+func TestOnlyACopyInItsOwnPlaceIsRemoved(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	copyOf := func(dir string) string {
+		p := filepath.Join(dir, "a.pdf")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ours := copyOf(filepath.Join(base, "TemporaryItems", "NSIRD_iCloud MCP_1"))
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	others := []string{
+		copyOf(filepath.Join(outside, "NSIRD_x")),
+		copyOf(filepath.Join(base, "NSIRD_x")),
+		copyOf(filepath.Join(base, "TemporaryItems", "other")),
+		filepath.Join(base, "TemporaryItems", "NSIRD_x", "..", "..", "a.pdf"),
+	}
+	copyOf(base)
+	for _, p := range append(others, "") {
+		if err := RemoveCopy(base, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range others {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("removed %q", p)
+		}
+	}
+	// The same folder by another name, as macOS may give it.
+	if err := RemoveCopy(link, ours); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(ours)); !os.IsNotExist(err) {
+		t.Errorf("the copy's folder is still there: %v", err)
 	}
 }
 

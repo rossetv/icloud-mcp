@@ -132,7 +132,8 @@ func TestUploadSendsTheAttachmentAndReturnsTheAppsAnswer(t *testing.T) {
 	if err := json.Unmarshal(res.StructuredContent, &out); err != nil || res.IsError {
 		t.Fatalf("%v: %s", err, res.text())
 	}
-	if want := (copiedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`}); out != want {
+	if want := (copiedOut{Taken: true, Status: 201, Name: "data.bin", Size: 5, Answer: `{"id":12345678901234567890}`,
+		SHA256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}); out != want {
 		t.Errorf("got %+v, want %+v", out, want)
 	}
 	if e := r.lastAudit(t); e.Outcome != audit.OutcomeOK || !slices.Equal(e.ItemIDs, []string{"7"}) || e.Deleted {

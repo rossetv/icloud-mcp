@@ -11,16 +11,21 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
+	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/mcp"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
+	"github.com/rossetv/icloud-mcp/internal/native/heic"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/server"
+	"github.com/rossetv/icloud-mcp/internal/waiting"
 )
 
 // serve compiles its scripts on the main thread.
@@ -153,7 +158,7 @@ func TestSweepStagedRemovesOldFoldersUntilCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
-		sweepStaged(ctx, dir, 5*time.Millisecond, time.Hour, func() time.Time { return time.Now().Add(2 * time.Hour) }, slog.New(slog.DiscardHandler))
+		sweepStaged(ctx, dir, 5*time.Millisecond, time.Hour, func() time.Time { return time.Now().Add(2 * time.Hour) }, nil, slog.New(slog.DiscardHandler))
 		close(done)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -193,7 +198,7 @@ func TestSweepStagedKeepsFoldersYoungerThanTheAge(t *testing.T) {
 			default:
 			}
 			return time.Now()
-		}, slog.New(slog.DiscardHandler))
+		}, nil, slog.New(slog.DiscardHandler))
 		close(ticks)
 	}()
 	<-ticks // a sweep has run with a clock that makes the folder young
@@ -202,6 +207,129 @@ func TestSweepStagedKeepsFoldersYoungerThanTheAge(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Error("a folder younger than the age was removed")
+	}
+}
+
+// lines is a log that may be read while it is written.
+type lines struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lines) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.b.String(), s)
+}
+
+func until(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(25 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatal("never " + what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestACopyTooOldIsSaidOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	handed, err := waiting.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, _, err := handed.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handed.Take(code, "secret-name.pdf", waiting.Source{App: "archive"}, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	// A staged file of a call still under way, which the sweep leaves.
+	if _, done, err := mailapp.Stage(dir, "other-name.pdf", []byte("x")); err != nil {
+		t.Fatal(err)
+	} else {
+		defer done()
+	}
+	var out lines
+	var ticks atomic.Int32
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		sweepStaged(ctx, dir, time.Millisecond, time.Minute, func() time.Time {
+			ticks.Add(1)
+			return time.Now().Add(waiting.TooOld + time.Second)
+		}, handed, slog.New(slog.NewTextHandler(&out, nil)))
+		close(done)
+	}()
+	until(t, "swept three times", func() bool { return ticks.Load() >= 3 })
+	cancel()
+	<-done
+	if n := out.count("waiting copy too old"); n != 2 || out.count("-name") != 0 {
+		t.Errorf("said %d times: %s", n, out.b.String())
+	}
+}
+
+func TestServeWithNoDoorEmptiesTheWaitingFolderAndChecksThePhotoHelper(t *testing.T) {
+	container, dir := t.TempDir(), t.TempDir()
+	tmp := filepath.Join(container, "tmp")
+	t.Setenv("HOME", container) // as the App Sandbox does
+	t.Setenv("TMPDIR", filepath.Join(dir, "forbidden"))
+	t.Cleanup(func() { heic.UseHelper(false) })
+	left := filepath.Join(tmp, "icloud-mcp.waiting", "id", "a.pdf")
+	if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := free.Addr().String()
+	_ = free.Close()
+	auditLog := filepath.Join(dir, "audit.log")
+	if err := os.WriteFile(auditLog, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Listen: listen, PublicHost: "mcp.example.com", AuditLog: auditLog, HEICHelper: true,
+		Auth:   config.Auth{Mode: config.ModeToken, Token: config.NewSecret(strings.Repeat("example-", 5))},
+		Limits: config.Limits{MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20, CallTimeoutSeconds: 60, RequestsPerMinute: 60},
+	}
+	st := starter{
+		load: func() (config.Config, error) { return cfg, nil },
+		openAudit: func(path string) (*audit.Log, error) {
+			return audit.OpenWith(path, func(os.FileInfo) uint32 { return 1 << 18 })
+		},
+	}
+	p := permissions{
+		eventStatus: func() (eventkit.AuthStatus, eventkit.AuthStatus) {
+			return eventkit.Authorized, eventkit.Authorized
+		},
+		contactStatus: func() contacts.AuthStatus { return contacts.Authorized },
+	}
+	var out lines
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, st, p, slog.New(slog.NewTextHandler(&out, nil))) }()
+	// The test program has no helper beside it, so the check says that.
+	until(t, "said how the photo helper does", func() bool { return out.count("the photo helper does not work") == 1 })
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("a waiting file of an earlier run is still there: %v", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("serve after cancel = %v", err)
 	}
 }
 

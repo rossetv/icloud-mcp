@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ type DriveStore interface {
 	Read(ctx context.Context, p string) (attach.Result, error)
 	FileSince(ctx context.Context, p string) (data []byte, name string, since time.Time, err error)
 	Write(ctx context.Context, p string, data []byte, overwrite bool) (drive.Written, error)
+	WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (drive.Written, error)
 	MakeFolder(ctx context.Context, p string) (string, error)
 	Move(ctx context.Context, from, to string) (drive.Written, error)
 	Delete(ctx context.Context, p string) (drive.Deleted, error)
@@ -333,6 +335,8 @@ func writeDriveFile(ctx context.Context, d DriveStore, handed *waiting.Store, in
 		return driveWriteOut{}, Problem("give the content as exactly one of text, base64 and file_id")
 	}
 	var data []byte
+	var waits *os.File
+	var waitsSize int64
 	saved := false
 	switch {
 	case in.Text != nil:
@@ -351,11 +355,19 @@ func writeDriveFile(ctx context.Context, d DriveStore, handed *waiting.Store, in
 			return driveWriteOut{}, err
 		}
 		defer func() { settleHanded(handed, files, saved, 0) }()
-		if data, err = os.ReadFile(files[0].Path); err != nil {
+		if waits, err = os.Open(files[0].Path); err != nil {
 			return driveWriteOut{}, errors.Join(Problem("nothing was saved: the waiting file could not be read"), err)
 		}
+		defer func() { _ = waits.Close() }()
+		waitsSize = files[0].Size
 	}
-	w, err := d.Write(ctx, in.Path, data, overwrite)
+	var w drive.Written
+	var err error
+	if waits != nil {
+		w, err = d.WriteFrom(ctx, in.Path, waits, waitsSize, overwrite)
+	} else {
+		w, err = d.Write(ctx, in.Path, data, overwrite)
+	}
 	if err != nil {
 		return driveWriteOut{}, err
 	}

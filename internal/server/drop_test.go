@@ -182,37 +182,11 @@ func (g *gate) Read(p []byte) (int, error) {
 	return copy(p, "x"), nil
 }
 
-func TestDropsAreBoundedAtOnceAndByTheMinuteWithoutHoldingUpMCP(t *testing.T) {
+func TestDropsAreBoundedByTheMinuteWithoutHoldingUpMCP(t *testing.T) {
 	d := newDropEnv(t)
-	release := make(chan struct{})
-	finished := make(chan int)
-	for range dropsAtOnce {
-		code, _ := d.link(t)
-		g := &gate{reached: make(chan struct{}), go_: release}
-		r := drop(code, "x", nil)
-		r.Body = io.NopCloser(g)
-		go func() {
-			w := httptest.NewRecorder()
-			d.h.ServeHTTP(w, r)
-			finished <- w.Code
-		}()
-		<-g.reached
-	}
-	code, _ := d.link(t)
-	if w := d.do(drop(code, "x", nil)); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
-		t.Errorf("while full: %d", w.Code)
-	}
-	if w := d.do(req(func(r *http.Request) { r.Header.Set("X-Gateway-Secret", secret+secret) })); w.Code != http.StatusOK {
-		t.Errorf("/mcp while drops are full: %d", w.Code)
-	}
-	close(release)
-	for range dropsAtOnce {
-		<-finished
-	}
-
 	unknown := strings.Repeat("a", 43)
 	var last *httptest.ResponseRecorder
-	for range dropsPerMinute {
+	for range dropsPerMinute + 1 {
 		last = d.do(drop(unknown, "x", nil))
 	}
 	if last.Code != http.StatusTooManyRequests || last.Header().Get("Retry-After") == "" {

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
-	"os"
 	"sync/atomic"
 	"time"
 
@@ -307,11 +306,11 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 	if o.Send && len(to) == 0 {
 		return Acted{}, ErrNoRecipient
 	}
-	dir, err := os.MkdirTemp("", tempPrefix)
+	dir, cleanup, err := heldFolder()
 	if err != nil {
 		return Acted{}, err
 	}
-	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
+	defer m.AfterCall(ctx, cleanup)
 	_, a, err := m.makeMessage(ctx, o.Send, 0, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments), o.Mails)
 	return a, err
 }
@@ -324,11 +323,11 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 // mails is how many mails are attached to the draft, by its own file; 0 also when that is not
 // known. When Mail lists fewer, nothing is sent, with ErrMailNotCarried.
 func (m *Mailer) SendDraft(ctx context.Context, ref Ref, own []string, mails int) (Acted, error) {
-	dir, err := os.MkdirTemp("", tempPrefix)
+	dir, cleanup, err := heldFolder()
 	if err != nil {
 		return Acted{}, err
 	}
-	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
+	defer m.AfterCall(ctx, cleanup)
 	v, a, err := m.makeMessage(ctx, true, ref.ID, "sendDraft", ref.ID, ref.Account, ref.Mailbox, dir, mails, paths(own))
 	if err != nil {
 		return a, err

@@ -14,7 +14,8 @@ and past 32 waiting the rest are cut off.
 
 With `drop_secret_file` set there is a second way in, `POST /drop`, which has no sign-in and runs no tool. It takes a
 request only with the path, your `public_host`, no `Origin`, the drop secret and a one-time code that a tool here gave
-out, up to 30 MiB, two at a time and 60 a minute. Keep it [off the internet](docs/connect.md#handed-over-files).
+out, up to 30 MiB and 60 a minute. At most four files are on their way in at once, `/upload` included. Keep it
+[off the internet](docs/connect.md#handed-over-files).
 
 The secret proves only that the caller knows it. You give it to your proxy, and whatever answers at an address in
 `upload_local_routes` is sent it. Whoever holds it and a live code chooses the file, its name, which app it says it
@@ -26,9 +27,10 @@ With `upload_secret_file` set there is one more way in, `POST /upload`, for a fi
 sign-in and runs no tool, and it is made to be reached from the internet, so two things guard it.
 
 This app takes a file only with the path, your `public_host`, no `Origin`, the upload secret and a one-time code from
-`create_upload_link`, which must be used within 5 minutes. The code is for one file, whose size and SHA-256 Claude gave
-beforehand: anything else is refused or deleted. A request without a live code is refused before its body is read, and
-cannot use up the two uploads at a time and 60 a minute that real ones get.
+`create_upload_link`, with an upload that begins within 5 minutes. The code is for one file, once, whose size and
+SHA-256 Claude gave beforehand: another length is refused before the body is read, and other bytes are deleted, never
+opened. A code allows five tries. A request without a live code is refused before its body is read, and uses up none of
+the four uploads at a time and 60 a minute that real ones get.
 
 Your proxy does the rest: [it says who may call, and how often](docs/connect.md#files-claude-uploads). The upload secret
 proves only that a request came through that proxy. If the proxy lets in Anthropic's addresses, remember that every
@@ -82,15 +84,15 @@ connection of its own for it.
 | Only adds to | iCloud Drive's Trash and the folders in it: files, folders and links; it cannot list, read, change or delete what is there |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
 | Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`, or their stand-ins on this Mac in `upload_local_routes`; nothing else |
-| Starts | no other program: the sandbox forbids it |
+| Starts | no other program: the sandbox forbids it. With `heic_helper`, macOS starts the photo helper inside the app when the app asks |
 
 The app and its settings belong to root, so nothing running as you can change them.
 
 ## What you install
 
 Releases are built from `main` by this repository's workflow and signed with cosign. Before it uses a byte, the
-installer checks the SHA-256 you give it and that signature. It then checks that the release asks for no other
-entitlements than your checkout does, and signs it again with your local identity.
+installer checks the SHA-256 you give it and that signature. It then checks that the app and the photo helper inside it
+ask for exactly the entitlements your checkout names, and signs both again with your local identity.
 
 ## What it does not protect you from
 
@@ -126,3 +128,7 @@ The audit log holds Drive file paths, since those are the ids of files.
 
 PDFs come from strangers, and a small one can expand to gigabytes, so the reader in `internal/pdf` is a copy with
 [limits added](internal/pdf/README.md).
+
+HEIC photos come from strangers too. A photo copied to an app in [`upload_jpeg`](docs/connect.md#upload-links) is
+converted by the app itself, or, with `heic_helper`, by a separate sandboxed program with no access to files, the
+network, mail or messages.

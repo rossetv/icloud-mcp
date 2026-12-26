@@ -62,13 +62,13 @@ another app or Messages on an event, in a mail reply or in iCloud Drive:
    file waits on, unless it was a reply that may have been sent: that uses the file up too.
 
 For a file Claude has itself, such as a picture or PDF from the chat, `create_upload_link` takes the place of steps 1
-and 2; step 3 is the same. Claude gives the file's name, size and SHA-256 and gets a `file_id` and a command, which it
-runs in its sandbox within 5 minutes. The command uploads that one file, once.
+and 2; step 3 is the same. Claude gives the file's name, `size_bytes` and `sha256` and gets a `file_id` and a command,
+which it runs in its sandbox. Without the size and SHA-256 no link is made, and the answer says how to get them.
 
 A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 
 For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
-sends the file.
+sends the file. Its `send_handed_file` asks for the `sha256` that the copy tool here answers with.
 
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when, or that
 Claude uploaded it from none of your apps; each recipient's number or address, with a name only from your contacts, and
@@ -84,12 +84,16 @@ A yes counts once, for exactly what was shown, within 5 minutes and no later tha
 up. A no or a closed question sends nothing and deletes the files. No answer sends nothing. A Claude app that cannot
 show the question, or a run with nobody there, gets a refusal and nothing is sent.
 
-A link and its file last 15 minutes together, and a restart of the app deletes what waits. A file is up to 30 MiB; at
-most 20 links and files, 200 MiB in all, are open at once. Email takes plain ASCII addresses. A message or subject with
-invisible characters is refused, as is a question over 4,000 characters, where most emoji count as two or more; in a
-file's name they become `_` when the file arrives. Those that emoji, Persian or Hindi are written with stay. A message
-and subject are trimmed, spare spaces and more than one blank line taken out, before the app asks; what it asks about is
-what goes.
+A link from `create_handed_file_link` lasts 15 minutes; an upload has to begin within 5 minutes of its link being made.
+Either takes one file, once, and an upload link only the file it was made for. A try that stored nothing leaves the link
+usable, five tries in all. A file waits until 15 minutes after its link was made, or after it arrived if the transfer
+ran past that. It is deleted within 2 minutes of being used, when its time is up, and whenever the app starts.
+
+A file is up to 30 MiB; at most 20 links and files, 200 MiB in all, are open at once. Email takes plain ASCII
+addresses. A message or subject with invisible characters is refused, as is a question over 4,000 characters, where most
+emoji count as two or more; in a file's name they become `_` when the file arrives. Those that emoji, Persian or Hindi
+are written with stay. A message and subject are trimmed, spare spaces and more than one blank line taken out, before
+the app asks; what it asks about is what goes.
 
 A HEIC photo copied to an app listed in [`upload_jpeg`](connect.md#upload-links) arrives as a JPEG, upright and without
 its place or other metadata. Otherwise it goes as it is.
@@ -158,6 +162,9 @@ them, those of a single changed occurrence too, so an event with guests takes no
 A repeat that was cut in two before can have guests nobody could count: Claude then has to ask you about that as well.
 People the calendar is shared with can also see the files. An event that someone else organises takes none.
 
+Once files are on an event, this app deletes the copies it and macOS made on the way; after a call that did not end
+well, they go within about 10 minutes.
+
 What an answer says was kept was read back from this Mac. Whether iCloud keeps travel time and privacy is not confirmed.
 After attaching files, the answer says whether iCloud has them.
 
@@ -180,8 +187,9 @@ may stop before the oldest; it then says so, and Claude can go on from there. A 
 three. It saves files up to 10 MB, or 30 MiB when [handed over or uploaded](#files-between-apps). Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
 
-**Messages**: `messages_send_file` sends files up to 10 MB, and keeps a temporary copy for up to two hours. A voice
-message comes with Apple's transcript where macOS made one. Claude can get the words of the others too, if you [set up a
-transcription service](connect.md#voice-messages). Messages deletes a voice message soon after you play it, unless you
-press Keep; without a transcript its words are then gone. A search reads every message, newest first, and says so when
-it has to stop early; it also says how many voice messages have no transcript to search.
+**Messages**: `messages_send_file` sends files up to 10 MB. Its temporary copy is removed 2 minutes after the send, or
+within about 10 minutes if the send did not end well. A voice message comes with Apple's transcript where macOS made
+one. Claude can get the words of the others too, if you [set up a transcription service](connect.md#voice-messages).
+Messages deletes a voice message soon after you play it, unless you press Keep; without a transcript its words are then
+gone. A search reads every message, newest first, and says so when it has to stop early; it also says how many voice
+messages have no transcript to search.

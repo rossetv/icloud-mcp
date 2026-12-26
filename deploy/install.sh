@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs a pinned, verified release of iCloud MCP, re-signed with a local code-signing identity.
 # Run it from a checkout of this repository: the release must carry the entitlements in
-# packaging/icloud-mcp.entitlements, no more.
+# packaging/icloud-mcp.entitlements for the app and in packaging/photo-helper/photo.entitlements
+# for the photo helper inside it, no more and no less.
 #
 #   sudo deploy/install.sh --version 1.2.3 --sha256 <tarball sha256> --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db --user someone
@@ -27,6 +28,9 @@ stderr_log="$log_dir/stderr.log"
 issuer="https://token.actions.githubusercontent.com"
 here="$(cd -P "$(dirname "$0")" && pwd -P)"
 entitlements="$(dirname "$here")/packaging/icloud-mcp.entitlements"
+helper_entitlements="$(dirname "$here")/packaging/photo-helper/photo.entitlements"
+# Where the photo helper sits in the app.
+helper_path="Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc"
 
 usage() {
 	cat >&2 <<'EOF'
@@ -177,6 +181,8 @@ check_checkout() {
 			root_only_file "$here/$f"
 		done
 		root_only_file "$entitlements"
+		root_only_dir "$(dirname "$helper_entitlements")"
+		root_only_file "$helper_entitlements"
 	fi
 }
 
@@ -241,6 +247,12 @@ same_plist() {
 	plutil -convert xml1 -o "$work/a.xml" "$1" &&
 		plutil -convert xml1 -o "$work/b.xml" "$2" &&
 		cmp -s "$work/a.xml" "$work/b.xml"
+}
+
+# codesign --verify passes a signature with no sandbox at all, so what it holds is read back.
+signed_with() { # path, entitlements file
+	codesign -d --entitlements - --xml "$1" >"$work/signed.plist" 2>/dev/null &&
+		same_plist "$work/signed.plist" "$2"
 }
 
 # Once the service is stopped, a failure puts the old app back and starts it again.
@@ -490,6 +502,7 @@ install_release() {
 	[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo: must be OWNER/REPO"
 	resolve_user
 	[ -f "$entitlements" ] || die "$entitlements not found: run from a checkout of the repository"
+	[ -f "$helper_entitlements" ] || die "$helper_entitlements not found: run from a checkout of the repository"
 	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo
 	check_keychain
 	[ -z "$pw_file" ] || read_password_file
@@ -529,16 +542,25 @@ install_release() {
 		die "the app's executable is not $exe_name"
 	same_plist "$src/entitlements.plist" "$entitlements" ||
 		die "the release asks for other entitlements than $entitlements"
+	local helper="$src/$app_name/$helper_path"
+	[ -x "$helper/Contents/MacOS/photo-helper" ] && [ -f "$src/photo-helper.entitlements.plist" ] ||
+		die "the release is missing the photo helper or its entitlements"
+	same_plist "$src/photo-helper.entitlements.plist" "$helper_entitlements" ||
+		die "the release asks for other entitlements than $helper_entitlements"
 
-	# 3. Re-sign with this checkout's entitlements; the keychain is unlocked only for this step.
+	# 3. Re-sign with this checkout's entitlements, the helper first since the app's signature
+	# seals it; the keychain is unlocked only for this step.
 	unlock_keychain
+	codesign --force --options runtime --timestamp=none \
+		--entitlements "$helper_entitlements" -s "$identity" --keychain "$keychain" "$helper"
 	codesign --force --options runtime --timestamp=none \
 		--entitlements "$entitlements" -s "$identity" --keychain "$keychain" "$src/$app_name"
 	security lock-keychain "$keychain"
 	keychain_unlocked=0
-	codesign --verify --strict "$src/$app_name"
-	codesign -d --entitlements - --xml "$src/$app_name" >"$work/signed.plist" 2>/dev/null
-	same_plist "$work/signed.plist" "$entitlements" ||
+	codesign --verify --strict --deep "$src/$app_name"
+	signed_with "$helper" "$helper_entitlements" ||
+		die "the helper's signed entitlements differ from $helper_entitlements"
+	signed_with "$src/$app_name" "$entitlements" ||
 		die "the signed entitlements differ from $entitlements"
 
 	# 4. Stage the new app in the root-only work folder, root-owned, so nothing is ever written

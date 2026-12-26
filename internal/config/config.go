@@ -45,6 +45,8 @@ type Config struct {
 	UploadJPEG        map[string]JPEG   `json:"upload_jpeg"`
 	DropSecretFile    string            `json:"drop_secret_file"`
 	UploadSecretFile  string            `json:"upload_secret_file"`
+	UploadAddress     string            `json:"upload_url"`
+	HEICHelper        bool              `json:"heic_helper"`
 	Limits            Limits            `json:"-"`
 	RawLimits         limitsFile        `json:"limits"`
 
@@ -74,7 +76,12 @@ func (c Config) JPEGFor(prefix string) (JPEG, bool) {
 func (c Config) OwnDropLink() string { return "https://" + c.PublicHost + "/drop#" }
 
 // UploadURL is where Claude uploads a file from its own sandbox.
-func (c Config) UploadURL() string { return "https://" + c.PublicHost + "/upload" }
+func (c Config) UploadURL() string {
+	if c.UploadAddress != "" {
+		return c.UploadAddress
+	}
+	return "https://" + c.PublicHost + "/upload"
+}
 
 // Auth selects exactly one way of proving who is calling.
 type Auth struct {
@@ -230,6 +237,11 @@ func (c *Config) validate() []error {
 
 	if c.UploadSecretFile != "" && !filepath.IsAbs(c.UploadSecretFile) {
 		bad("upload_secret_file: must be an absolute path")
+	}
+
+	// It goes into a command a shell reads, so it is held to what an upload address may be.
+	if c.UploadAddress != "" && !validUploadPrefix(c.UploadAddress+"#") {
+		bad("upload_url: must be https://HOST/PATH and nothing more")
 	}
 
 	if c.TranscribeURL != "" {
