@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -63,8 +64,8 @@ func (m *mailTools) upload(ctx context.Context, in mailUploadIn) (copiedOut, err
 	return out, err
 }
 
-// uploadUnknown says how to find out what became of a file.
-func uploadUnknown(u *upload.Unknown) Problem {
+// uploadUnknown says how to find out what became of file.
+func uploadUnknown(u *upload.Unknown, file []byte) Problem {
 	wait := "a minute"
 	if u.Wait > 0 {
 		wait = fmt.Sprintf("%d seconds", u.Wait)
@@ -76,8 +77,12 @@ func uploadUnknown(u *upload.Unknown) Problem {
 		then = fmt.Sprintf("Look in that app whether the file is there: if it is, do not send it again; if you cannot tell, do not send it again and report it; "+
 			"if it is not, skip this file and report it, since that app asks to wait %d seconds", u.Wait)
 	}
+	hash := ""
+	if u.Whole {
+		hash = fmt.Sprintf(" The SHA-256 of the bytes that went out is %x: if the file is there and that app asks for its sha256 to use it, give it this one.", sha256.Sum256(file))
+	}
 	return Problem("it is not known whether the file arrived: it went out but no clear answer came back, so it may have been taken. Do not copy it again now. " +
-		then + "." + quotedReason(u.Reason))
+		then + "." + hash + quotedReason(u.Reason))
 }
 
 // uploadRefused says what to do about another app's refusal, then what it said.

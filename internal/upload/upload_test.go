@@ -179,6 +179,12 @@ func TestPostTellsTakenFromRefusedFromUnknown(t *testing.T) {
 			var unknown *Unknown
 			errors.As(err, &refused)
 			errors.As(err, &unknown)
+			if unknown != nil {
+				if !unknown.Whole {
+					t.Errorf("%d %.20s: the whole file was read, yet not said so", tc.status, tc.body)
+				}
+				unknown.Whole = false
+			}
 			if taken != (Taken{}) || !reflect.DeepEqual(refused, tc.refused) || !reflect.DeepEqual(unknown, tc.unknown) {
 				t.Errorf("%d %.20s: got %+v, %#v, %#v, want %#v, %#v", tc.status, tc.body, taken, refused, unknown, tc.refused, tc.unknown)
 			}
@@ -320,6 +326,20 @@ func TestAConnectionLostAfterTheFileWentOutMayHaveDeliveredIt(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 		noToken(t, err)
+	})
+}
+
+func TestAFileThatOnlyPartlyWentOutIsNotSaidToBeWhole(t *testing.T) {
+	eachRoute(t, func(t *testing.T, local bool) {
+		c, prefix := app(t, local, false, func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = r.Body.Read(make([]byte, 1))
+			panic(http.ErrAbortHandler)
+		})
+		// Far more than the connection's buffers take.
+		_, err := c.PostFile(context.Background(), prefix+token, make([]byte, 64<<20), About{})
+		if u := new(Unknown); !errors.As(err, &u) || u.Whole {
+			t.Errorf("got %v, %#v", err, u)
+		}
 	})
 }
 

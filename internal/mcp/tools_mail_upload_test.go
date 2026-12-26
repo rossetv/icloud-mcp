@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
@@ -213,6 +214,22 @@ func TestEveryFailedUploadSaysWhatToDoNextAndKeepsTheLinkSecret(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAnUnclearCopySaysTheHashOfTheBytesOnlyWhenAllWereRead(t *testing.T) {
+	var sum atomic.Value
+	r := newUploadRig(t, func(w http.ResponseWriter, req *http.Request) {
+		data, _ := io.ReadAll(req.Body)
+		sum.Store(fmt.Sprintf("%x", sha256.Sum256(data)))
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	res := r.upload(t, r.prefix+uploadToken)
+	if want, _ := sum.Load().(string); want == "" || !strings.Contains(res.text(), want) {
+		t.Errorf("%q lacks the hash %q", res.text(), want)
+	}
+	if text := uploadUnknown(&upload.Unknown{}, []byte("file")).Error(); strings.Contains(text, "SHA-256") {
+		t.Errorf("a hash after part of the file: %q", text)
 	}
 }
 

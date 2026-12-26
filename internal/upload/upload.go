@@ -61,6 +61,7 @@ func (*Refused) Error() string { return "the app did not take the file" }
 type Unknown struct {
 	Reason string // the words that came back, empty when there were none
 	Wait   int    // seconds the app asked to wait, 0 when it did not say
+	Whole  bool   // all of the file was read for sending, not only a part
 	cause  error
 }
 
@@ -147,8 +148,9 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 	if !local {
 		address = strings.TrimSuffix(prefix, "#")
 	}
-	var sent atomic.Bool
+	var sent, whole atomic.Bool
 	if len(file) == 0 {
+		whole.Store(true)
 		// The headers are all there is to send.
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	}
@@ -179,7 +181,7 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 			if sent.Load() {
 				return nil, errGoneOut
 			}
-			return io.NopCloser(&content{file: bytes.NewReader(file), sent: &sent}), nil
+			return io.NopCloser(&content{file: bytes.NewReader(file), sent: &sent, whole: &whole}), nil
 		}
 		req.Body, _ = req.GetBody()
 		req.ContentLength = int64(len(file))
@@ -193,7 +195,7 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 			err = nil // such as an answer that is not HTTP and repeats the link
 		}
 		if sent.Load() {
-			return Taken{}, &Unknown{cause: err}
+			return Taken{}, &Unknown{Whole: whole.Load(), cause: err}
 		}
 		return Taken{}, errors.Join(ErrNotSent, err)
 	}
@@ -219,7 +221,7 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 	reason = c.hide(reason, token)
 	// A 5xx, whatever its words, may come from a proxy in front of an app that has the file.
 	if sent.Load() && (res.StatusCode/100 == 2 || res.StatusCode >= 500) {
-		return Taken{}, &Unknown{Reason: reason, Wait: wait}
+		return Taken{}, &Unknown{Reason: reason, Wait: wait, Whole: whole.Load()}
 	}
 	if res.StatusCode/100 == 2 || res.StatusCode >= 500 && reason == "" {
 		return Taken{}, ErrNotSent
@@ -230,13 +232,18 @@ func (c *Client) PostFile(ctx context.Context, link string, file []byte, about A
 // content is a file on its way out. It notes when the first of it is asked for,
 // since from then on the app may have it.
 type content struct {
-	file *bytes.Reader // not embedded: its WriteTo would go past Read
-	sent *atomic.Bool
+	file  *bytes.Reader // not embedded: its WriteTo would go past Read
+	sent  *atomic.Bool
+	whole *atomic.Bool // set once the last of it was asked for
 }
 
 func (c *content) Read(p []byte) (int, error) {
 	c.sent.Store(true)
-	return c.file.Read(p)
+	n, err := c.file.Read(p)
+	if c.file.Len() == 0 {
+		c.whole.Store(true)
+	}
+	return n, err
 }
 
 // hide takes the link's token and the drop secret out of what an app said.

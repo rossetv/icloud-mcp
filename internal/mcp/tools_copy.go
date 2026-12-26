@@ -162,7 +162,7 @@ func (c *Copies) copyTo(ctx context.Context, link, place string, read func(conte
 	case errors.As(err, &no):
 		return copiedOut{}, errors.Join(uploadRefused(no), err)
 	case errors.As(err, &unknown):
-		return copiedOut{}, errors.Join(uploadUnknown(unknown), err)
+		return copiedOut{}, errors.Join(uploadUnknown(unknown, data), err)
 	case err != nil:
 		return copiedOut{}, err
 	}
