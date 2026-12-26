@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +87,33 @@ func heicPhoto(t *testing.T) []byte {
 	return data
 }
 
+func sentSum(t *testing.T, r toolResult) string {
+	t.Helper()
+	var out copiedOut
+	decode(t, r, &out)
+	return out.SHA256
+}
+
+func TestALinkOfThisAppThatStoredNoFileIsTriedAgain(t *testing.T) {
+	store := testWaiting(t)
+	code, id, _, err := store.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newCopyRig(t, store, true)
+	args := map[string]any{"path": "a.pdf", "link": ownApp + code}
+	r.drive.file = []byte{}
+	text := callTool(t, r.h, driveCopyTool, args).text()
+	if !strings.Contains(text, "same link still works") || strings.Contains(text, "new link") {
+		t.Errorf("after a try that stored nothing: %q", text)
+	}
+	r.drive.file = []byte(pdf)
+	res := callTool(t, r.h, driveCopyTool, args)
+	if sum := sentSum(t, res); sum != fmt.Sprintf("%x", sha256.Sum256([]byte(pdf))) || standing(store, id) != waiting.Here {
+		t.Errorf("the same link again: %q, %s", sum, res.text())
+	}
+}
+
 func TestEveryCopyToolSaysWhatTheFileIsAndWhereItWas(t *testing.T) {
 	when := time.Date(2025, 3, 3, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -113,6 +142,9 @@ func TestEveryCopyToolSaysWhatTheFileIsAndWhereItWas(t *testing.T) {
 		if e := lastAudit(r.mail.audit); !slices.Equal(e.ItemIDs, []string{tc.item}) {
 			t.Errorf("%s: audit %+v", tc.tool, e)
 		}
+		if sum := sentSum(t, res); sum != fmt.Sprintf("%x", sha256.Sum256(got[0].body)) {
+			t.Errorf("%s: answers sha256 %q", tc.tool, sum)
+		}
 	}
 }
 
@@ -139,12 +171,19 @@ func TestAHEICPhotoBecomesAJPEGOnlyForAnAppThatWantsOne(t *testing.T) {
 	photo := heicPhoto(t)
 	r := newCopyRig(t, nil, false)
 	r.drive.file = photo
+	var sums []string
 	for _, app := range []string{jpegApp, plainApp} {
-		if res := callTool(t, r.h, driveCopyTool, map[string]any{"path": "IMG_1.HEIC", "link": app + uploadToken}); res.IsError {
+		res := callTool(t, r.h, driveCopyTool, map[string]any{"path": "IMG_1.HEIC", "link": app + uploadToken})
+		if res.IsError {
 			t.Fatal(res.text())
 		}
+		sums = append(sums, sentSum(t, res))
 	}
 	got := r.received()
+	// The sum is of the JPEG that went, not of the photo it was made from.
+	if sums[0] != fmt.Sprintf("%x", sha256.Sum256(got[0].body)) {
+		t.Errorf("answers sha256 %q", sums[0])
+	}
 	if name := got[0].header.Get("X-Drop-Name"); name != "IMG_1.jpg" || http.DetectContentType(got[0].body) != "image/jpeg" {
 		t.Errorf("wants JPEG: got %s %q", http.DetectContentType(got[0].body), name)
 	}
