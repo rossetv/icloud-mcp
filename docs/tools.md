@@ -104,9 +104,9 @@ the file goes first, then the text; whether the text arrives is not checked.
 search for words may stop before your oldest mail; it then says so, and Claude can go on from there. It also says how
 many messages it could not read in full, such as ones that are not downloaded: the words may still be in them.
 
-Mail itself marks a body set by a script as quoted text: a mail from `mail_send_new` or `mail_send_draft` arrives with
-your words unchanged but shown as a quotation (coloured in Mail, `> ` in the plain text). Replies and forwards set
-their text the same way, so this likely applies to them too.
+To write a mail's text, this server makes a Mail signature that holds it and removes it once the mail is sent or saved.
+If a call is cut off first, a signature named `icloud-mcp body …` can stay in Mail's settings until the next mail is
+made.
 
 A search knows only the mail that Mail on this Mac has fetched, so one already in iCloud, above all in Junk, may be
 missing. `mail_sync` asks Mail to fetch for every account. It only asks: its answer does not say that mail has arrived,
