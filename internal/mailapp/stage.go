@@ -133,6 +133,15 @@ func StageWith(base, name string, fill func(path string) error) (path string, cl
 	return path, cleanup, nil
 }
 
+// heldFolder makes an empty folder for Mail to work in, which ClearOlder leaves until the cleanup.
+func heldFolder() (dir string, cleanup func(), err error) {
+	if dir, err = os.MkdirTemp("", tempPrefix); err != nil {
+		return "", nil, err
+	}
+	held.Store(dir, true)
+	return dir, func() { held.Delete(dir); _ = os.RemoveAll(dir) }, nil
+}
+
 // SafeName makes name fit to be a file's name: no separators, control characters or leading dots, never empty.
 func SafeName(name string) string {
 	name = strings.Map(func(r rune) rune {

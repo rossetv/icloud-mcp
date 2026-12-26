@@ -825,6 +825,34 @@ func TestAStagedFileOfACallUnderWayOutlastsTheSweep(t *testing.T) {
 	}
 }
 
+func TestTheFolderOfAForwardOrDraftSendUnderWayOutlastsTheSweep(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	swept := 0
+	f := &fake{ret: []any{int64(0), "S", "", "", true}}
+	f.during = func(h string) {
+		if h != "forwardMessage" && h != "sendDraft" {
+			return
+		}
+		if err := ClearOlder(os.TempDir(), time.Minute, time.Now().Add(time.Hour)); err != nil {
+			t.Error(err)
+		}
+		if found, _ := filepath.Glob(filepath.Join(os.TempDir(), tempPrefix+"*")); len(found) != 1 {
+			t.Errorf("%s: folders %v", h, found)
+		}
+		swept++
+	}
+	m := New(f)
+	if _, err := m.Forward(context.Background(), Ref{ID: 1}, ForwardOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SendDraft(context.Background(), Ref{ID: 3}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(os.TempDir(), tempPrefix+"*")); swept != 2 || len(found) != 0 {
+		t.Errorf("swept %d times, left %v", swept, found)
+	}
+}
+
 func TestOnlyACopyInItsOwnPlaceIsRemoved(t *testing.T) {
 	base, outside := t.TempDir(), t.TempDir()
 	copyOf := func(dir string) string {
