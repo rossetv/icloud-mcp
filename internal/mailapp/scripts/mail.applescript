@@ -38,7 +38,7 @@ on composeMessage(pFrom, pTo, pCc, pBcc, pSubject, pBody, pAtts, pSend)
 		set earlier to missing value
 		if pSend then set earlier to my draftsNow()
 		set m to my buildMessage(pFrom, pSubject)
-		return my deliver(m, pBody, pTo, pCc, pBcc, pAtts, pSend, earlier)
+		return my deliver(m, pBody, pTo, pCc, pBcc, pAtts, pSend, earlier, false)
 	end timeout
 end composeMessage
 
@@ -52,15 +52,18 @@ on replyTo(pId, pAcct, pBox, pAll, pBody, pFrom, pAtts, pSend)
 			set content of r to ""
 			if pFrom is not "" then set sender of r to pFrom
 		end tell
-		return my deliver(r, pBody, {}, {}, {}, pAtts, pSend, earlier)
+		return my deliver(r, pBody, {}, {}, {}, pAtts, pSend, earlier, false)
 	end timeout
 end replyTo
 
-on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, pAtts)
+on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, pAtts, pMails)
 	with timeout of 300 seconds
 		set orig to my findMsg(pId, pAcct, pBox)
 		set paths to {}
-		if pWithAtts then set paths to my saveAttachments(orig, pDir)
+		if pWithAtts then
+			set paths to my saveAttachments(orig, pDir)
+			my requireMails(paths, pMails)
+		end if
 		set paths to paths & pAtts
 		set earlier to missing value
 		if pSend then set earlier to my draftsNow()
@@ -69,7 +72,7 @@ on forwardMessage(pId, pAcct, pBox, pTo, pBody, pFrom, pDir, pWithAtts, pSend, p
 			set content of r to ""
 			if pFrom is not "" then set sender of r to pFrom
 		end tell
-		return my deliver(r, pBody, pTo, {}, {}, paths, pSend, earlier)
+		return my deliver(r, pBody, pTo, {}, {}, paths, pSend, earlier, false)
 	end timeout
 end forwardMessage
 
@@ -99,7 +102,8 @@ on sendDraft(pId, pAcct, pBox, pDir, pMails, pOwn)
 		set earlier to my draftsNow()
 		set theBody to my trimBlankLines(theBody)
 		set m to my buildMessage(ownSender, theSubject)
-		set d to my deliver(m, theBody, toL, ccL, bccL, paths, true, earlier)
+		-- A draft's text already ends with the person's signature.
+		set d to my deliver(m, theBody, toL, ccL, bccL, paths, true, earlier, true)
 		set trashed to false
 		try
 			my toTrash(dm)
@@ -112,8 +116,8 @@ on sendDraft(pId, pAcct, pBox, pDir, pMails, pOwn)
 	end timeout
 end sendDraft
 
--- A draft is rebuilt from the attachments Mail lists, so an attached mail it does not list
--- would be lost. pPaths are the files saved, pMails the mails attached by the draft's own file.
+-- A new message carries the attachments Mail lists, so an attached mail it does not list
+-- would be lost. pPaths are the files saved, pMails the mails attached by the message's own file.
 on requireMails(pPaths, pMails)
 	set n to 0
 	repeat with p in pPaths
@@ -430,8 +434,8 @@ property sigPrefix : "icloud-mcp body "
 -- Puts the body, recipients and files into a new message, then saves or sends it. The body's
 -- signature has to last until then: attaching a file rebuilds the message, and Mail loses a
 -- body whose signature is gone. It must not stay among the person's own, on failure either.
-on deliver(m, pBody, pTo, pCc, pBcc, pAtts, pSend, pEarlier)
-	set {sigName, asQuote} to my prepareBody(m, pBody)
+on deliver(m, pBody, pTo, pCc, pBcc, pAtts, pSend, pEarlier, pSigned)
+	set {sigName, asQuote} to my prepareBody(m, pBody, pSigned)
 	try
 		my addRecipients(m, pTo, pCc, pBcc)
 		my attachFiles(m, pAtts)
@@ -447,24 +451,37 @@ end deliver
 -- Mail marks text set as content as a quotation, so the body goes in as a signature made for
 -- it. Returns that signature's name, or missing value, and whether the body had to go in as
 -- content after all: before anything is attached, since content set later could drop the files.
-on prepareBody(m, pBody)
+on prepareBody(m, pBody, pSigned)
 	my removeLeftSignatures()
-	if pBody is "" then return {missing value, false}
+	if pBody is "" then
+		if pSigned then my dropSignature(m)
+		return {missing value, false}
+	end if
 	set sigName to sigPrefix & ((current application's NSUUID's |UUID|()'s UUIDString()) as text)
 	try
 		set theText to pBody
 		tell application "Mail"
-			set own to message signature of m
-			if own is not missing value then set theText to pBody & linefeed & linefeed & (content of own)
+			if not pSigned then
+				set own to message signature of m
+				if own is not missing value then set theText to pBody & linefeed & linefeed & (content of own)
+			end if
 			make new signature with properties {name:sigName, content:theText}
 			set got to content of signature sigName
 		end tell
 		if my sameText(got, theText) then return {sigName, false}
 	end try
 	my removeSignature(sigName)
+	if pSigned then my dropSignature(m)
 	tell application "Mail" to set content of m to pBody
 	return {missing value, true}
 end prepareBody
+
+-- Takes off the signature Mail gave a message, where the text already ends with one.
+on dropSignature(m)
+	try
+		tell application "Mail" to set message signature of m to missing value
+	end try
+end dropSignature
 
 -- Mail can refuse a signature without an error, which would send an empty mail. Content is no
 -- way out here: the text could go twice, and the files could be dropped.
@@ -507,18 +524,37 @@ on sameText(pGot, pWanted)
 end sameText
 
 on withoutSpace(pText)
-	set blanks to current application's NSCharacterSet's whitespaceAndNewlineCharacterSet()'s mutableCopy()
-	blanks's addCharactersInString:((character id 160) & (character id 65532))
 	set s to current application's NSString's stringWithString:pText
-	return (s's componentsSeparatedByCharactersInSet:blanks)'s componentsJoinedByString:""
+	return (s's componentsSeparatedByCharactersInSet:(my blankSet()))'s componentsJoinedByString:""
 end withoutSpace
 
+-- White space, and what stands for an attachment.
+on blankSet()
+	set blanks to current application's NSCharacterSet's whitespaceAndNewlineCharacterSet()'s mutableCopy()
+	blanks's addCharactersInString:((character id 160) & (character id 65532))
+	return blanks
+end blankSet
+
 -- A draft's text comes back between blank lines, which would pile up each time it is made anew.
+-- They are found by searching from each end, since a pattern anchored at the end takes minutes
+-- over many blank lines, and no time-out stops it.
 on trimBlankLines(pText)
 	set s to current application's NSString's stringWithString:pText
-	set ends to "\\A[\\s\\uFFFC]*\\z|\\A(?:[\\h\\uFFFC]*\\R)+|(?:\\R[\\h\\uFFFC]*)+\\z"
-	set regex to current application's NSRegularExpressionSearch
-	return (s's stringByReplacingOccurrencesOfString:ends withString:"" options:regex range:{0, s's |length|()}) as text
+	set total to s's |length|()
+	set inked to my blankSet()'s invertedSet()
+	set lineEnds to current application's NSCharacterSet's newlineCharacterSet()
+	set backwards to current application's NSBackwardsSearch
+	set firstInk to s's rangeOfCharacterFromSet:inked
+	if (firstInk's |length|) is 0 then return ""
+	set lastInk to s's rangeOfCharacterFromSet:inked options:backwards
+	set afterInk to (lastInk's location) + (lastInk's |length|)
+	set headCut to 0
+	set r to s's rangeOfCharacterFromSet:lineEnds options:backwards range:{0, firstInk's location}
+	if (r's |length|) is not 0 then set headCut to (r's location) + (r's |length|)
+	set tailCut to total
+	set r to s's rangeOfCharacterFromSet:lineEnds options:0 range:{afterInk, total - afterInk}
+	if (r's |length|) is not 0 then set tailCut to r's location
+	return (s's substringWithRange:{headCut, tailCut - headCut}) as text
 end trimBlankLines
 
 on addRecipients(m, pTo, pCc, pBcc)

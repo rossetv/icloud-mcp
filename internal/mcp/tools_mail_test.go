@@ -1463,7 +1463,7 @@ func TestMailSendDraftSaysAnAttachedMailWouldBeLost(t *testing.T) {
 	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
 	r.app.err = mailapp.ErrMailNotCarried
 	res := r.call(t, "mail_send_draft", map[string]any{"id": 5})
-	if !res.IsError || !strings.Contains(res.text(), "nothing was sent; send the draft from the Mail app") {
+	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent; send or forward it from the Mail app") {
 		t.Errorf("%s", res.text())
 	}
 }
@@ -1479,5 +1479,19 @@ func TestMailToolsSayWhenTheTextIsShownAsAQuotation(t *testing.T) {
 				t.Errorf("%s, quoted %v: %q %s", tool, quoted, res.text(), res.StructuredContent)
 			}
 		}
+	}
+}
+
+func TestMailForwardTellsMailOfTheAttachedMailsAndSaysWhenOneWouldBeLost(t *testing.T) {
+	r := newMailRig(t)
+	r.store.raw = map[int64][]byte{5: rfc822(mailWithMail)}
+	args := map[string]any{"id": 5, "to": []string{"z@example.org"}, "body": "FYI"}
+	if res := r.call(t, "mail_send_forward", args); res.IsError || r.app.forward.Mails != 2 {
+		t.Errorf("told of %d mails: %s", r.app.forward.Mails, res.text())
+	}
+	r.app.err = mailapp.ErrMailNotCarried
+	res := r.call(t, "mail_send_forward", args)
+	if !res.IsError || !strings.Contains(res.text(), "nothing was saved or sent") || strings.Contains(res.text(), "this draft") {
+		t.Errorf("%s", res.text())
 	}
 }

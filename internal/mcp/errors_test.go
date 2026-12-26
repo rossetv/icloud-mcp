@@ -38,7 +38,7 @@ var sentinelWords = map[string]map[error]string{
 		mailapp.ErrInTrash:        "already in Trash, so nothing was changed; it can be erased there, in the Mail app",
 		mailapp.ErrIsDrafts:       errMoveToDraftsText,
 		mailapp.ErrNotOwnSender:   errNotOwnSenderText,
-		mailapp.ErrMailNotCarried: "this draft has a mail attached that Mail does not hand on, so nothing was sent; send the draft from the Mail app, or send a new mail with attach_message",
+		mailapp.ErrMailNotCarried: "a mail is attached that Mail does not hand on, so nothing was saved or sent; send or forward it from the Mail app, or send a new mail with attach_message",
 		mailapp.ErrIsTrash:        "mail_move does not file into the Trash; to remove a message use mail_move_to_trash",
 		mailapp.ErrInMailbox:      "already in that mailbox, so nothing was changed",
 		mailapp.ErrNoMailbox:      "no such mailbox in this message's account; list the mailboxes first",

@@ -96,6 +96,8 @@ type ForwardOpts struct {
 	IncludeAttachments bool
 	Attachments        []string // absolute paths of staged files, added to the original's
 	Send               bool
+	// Mails is how many mails are attached to the original, by its own file.
+	Mails int
 }
 
 // Script error numbers, see the script.
@@ -130,8 +132,9 @@ var (
 	ErrIsDrafts    = errors.New("that mailbox is Drafts")
 	// ErrNotOwnSender means a draft's sender is not one of Mail's own addresses, so nothing was sent.
 	ErrNotOwnSender = errors.New("the draft's sender is not one of Mail's addresses")
-	// ErrMailNotCarried means Mail does not list a mail attached to the draft, so nothing was sent.
-	ErrMailNotCarried = errors.New("the draft's attached mail is not listed by Mail")
+	// ErrMailNotCarried means Mail does not list a mail attached to the draft or the forwarded
+	// message, so nothing was saved or sent.
+	ErrMailNotCarried = errors.New("an attached mail is not listed by Mail")
 	// ErrNotDownloaded means an attachment is not on this Mac, so nothing was made or sent.
 	ErrNotDownloaded = errors.New("an attachment is not downloaded")
 	// ErrNotSent means the send never began, so nothing was sent.
@@ -290,7 +293,8 @@ func (m *Mailer) Reply(ctx context.Context, ref Ref, o ReplyOpts) (Acted, error)
 
 // Forward forwards a message, or saves the forward to Drafts. With
 // IncludeAttachments every attachment goes along; if Mail has not downloaded one,
-// nothing is made, with ErrNotDownloaded.
+// nothing is made, with ErrNotDownloaded, and if it lists fewer attached mails than
+// Mails, with ErrMailNotCarried.
 func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, error) {
 	from, err := address(o.From)
 	if err != nil {
@@ -308,7 +312,7 @@ func (m *Mailer) Forward(ctx context.Context, ref Ref, o ForwardOpts) (Acted, er
 		return Acted{}, err
 	}
 	defer m.AfterCall(ctx, func() { _ = os.RemoveAll(dir) })
-	_, a, err := m.makeMessage(ctx, o.Send, 0, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments))
+	_, a, err := m.makeMessage(ctx, o.Send, 0, "forwardMessage", ref.ID, ref.Account, ref.Mailbox, to, o.Body, from, dir, o.IncludeAttachments, o.Send, paths(o.Attachments), o.Mails)
 	return a, err
 }
 

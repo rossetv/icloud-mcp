@@ -193,7 +193,7 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	if _, err := m.Reply(context.Background(), ref, ReplyOpts{All: true, Body: hostile[1]}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true, Attachments: []string{"/staged/a.txt"}}); err != nil {
+	if _, err := m.Forward(context.Background(), ref, ForwardOpts{To: []string{"a@example.com"}, Body: hostile[0], IncludeAttachments: true, Attachments: []string{"/staged/a.txt"}, Mails: 2}); err != nil {
 		t.Fatal(err)
 	}
 	r, fw := f.made()[0], f.made()[1]
@@ -205,6 +205,9 @@ func TestReplyAndForwardArguments(t *testing.T) {
 	}
 	if got, _ := fw.args[9].([]string); len(got) != 1 || got[0] != "/staged/a.txt" {
 		t.Errorf("forward attachments %+v", fw.args[9])
+	}
+	if len(fw.args) != 11 || fw.args[10] != 2 {
+		t.Errorf("forward was not told of the attached mails: %+v", fw.args)
 	}
 	dir := fw.args[6].(string)
 	if _, err := os.Stat(dir); err == nil {
@@ -258,7 +261,7 @@ func TestOnlyTheSignaturesMadeForABodyAreRemoved(t *testing.T) {
 
 func TestTheSignatureOutlivesTheAttachingAndIsRemovedOnEveryWayOut(t *testing.T) {
 	// Attaching a file rebuilds the message, and Mail then loses a body whose signature is gone.
-	inOrder(t, "deliver", "my prepareBody(m, pBody)", "my addRecipients(", "my attachFiles(", "my finish(",
+	inOrder(t, "deliver", "my prepareBody(m, pBody, pSigned)", "my addRecipients(", "my attachFiles(", "my finish(",
 		"on error msg number n", "my removeSignature(sigName)", "error msg number n")
 	if n := strings.Count(source, "my attachFiles("); n != 1 {
 		t.Errorf("files are attached in %d places", n)
@@ -302,6 +305,44 @@ func TestADraftsTextLosesOnlyTheBlankLinesAtItsEnds(t *testing.T) {
 			t.Errorf("%q: got %q %v, want %q", in, got, err, want)
 		}
 	}
+}
+
+// The script runs on the main thread, where no time-out stops it.
+func TestManyBlankLinesAreTrimmedQuickly(t *testing.T) {
+	blank := strings.Repeat("\n", 200_000)
+	for name, c := range map[string]struct{ in, want string }{
+		"in the middle": {"a\n" + blank + "b", "a\n" + blank + "b"},
+		"at the start":  {blank + "b", "b"},
+		"at the end":    {"a" + blank, "a"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		got, err := compiled.Call(ctx, "trimBlankLines", c.in)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if s, _ := got.(string); s != c.want {
+			t.Errorf("%s: got %d bytes, want %d", name, len(s), len(c.want))
+		}
+	}
+}
+
+func TestAForwardIsRefusedWhenAnAttachedMailIsNotAmongTheOriginalsFiles(t *testing.T) {
+	// Checked before the caller's own files are added, and only when the original's go along.
+	inOrder(t, "forwardMessage", "if pWithAtts then\n", "my saveAttachments(orig, pDir)", "my requireMails(paths, pMails)",
+		"end if", "paths & pAtts", "to forward orig")
+}
+
+func TestASentDraftIsNotSignedTwice(t *testing.T) {
+	// A draft's text already ends with the person's signature.
+	inOrder(t, "sendDraft", "my deliver(m, theBody, toL, ccL, bccL, paths, true, earlier, true)")
+	inOrder(t, "composeMessage", "pSend, earlier, false)")
+	inOrder(t, "replyTo", "pSend, earlier, false)")
+	inOrder(t, "forwardMessage", "pSend, earlier, false)")
+	inOrder(t, "deliver", "my prepareBody(m, pBody, pSigned)")
+	inOrder(t, "prepareBody", `if pBody is "" then`, "if pSigned then my dropSignature(m)", "if not pSigned then",
+		"content of own", "my removeSignature(sigName)", "if pSigned then my dropSignature(m)", "set content of m to pBody")
+	inOrder(t, "dropSignature", "try", "set message signature of m to missing value")
 }
 
 func TestTheAnswerSaysWhenTheTextWentInAsAQuotation(t *testing.T) {
@@ -385,7 +426,7 @@ func TestAnAttachmentNotDownloadedStopsTheCallBeforeAnythingIsMade(t *testing.T)
 	inOrder(t, "saveAttachments", `if not (downloaded of a) then error "attachment not downloaded" number 9009`, "save a in")
 	inOrder(t, "sendDraft", "my saveAttachments(", "my buildMessage(")
 	inOrder(t, "forwardMessage", "my saveAttachments(", "to forward orig")
-	inOrder(t, "forwardMessage", "paths & pAtts", "my deliver(r, pBody, pTo, {}, {}, paths,")
+	inOrder(t, "forwardMessage", "paths & pAtts", "my deliver(r, pBody, pTo, {}, {}, paths, pSend,")
 }
 
 func TestTimedOutCallNamesTheAppItWaitedFor(t *testing.T) {

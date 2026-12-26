@@ -121,7 +121,7 @@ var mailErrors = []plainError{
 	{mailapp.ErrIsTrash, errMoveToTrashText},
 	{mailapp.ErrIsDrafts, errMoveToDraftsText},
 	{mailapp.ErrNotOwnSender, errNotOwnSenderText},
-	{mailapp.ErrMailNotCarried, "this draft has a mail attached that Mail does not hand on, so nothing was sent; send the draft from the Mail app, or send a new mail with attach_message"},
+	{mailapp.ErrMailNotCarried, "a mail is attached that Mail does not hand on, so nothing was saved or sent; send or forward it from the Mail app, or send a new mail with attach_message"},
 	{mailapp.ErrInMailbox, "already in that mailbox, so nothing was changed"},
 	{mailapp.ErrNoMailbox, "no such mailbox in this message's account; list the mailboxes first"},
 	{mailapp.ErrNoArchive, "this account has no Archive mailbox"},
@@ -1042,7 +1042,7 @@ func (m *mailTools) forward(ctx context.Context, in mailForwardIn, send bool) (m
 	}
 	defer m.app.AfterCall(ctx, done)
 	a, err := m.app.Forward(ctx, l.ref, mailapp.ForwardOpts{To: in.To, Body: in.Body + "\n\n" + mailForwarded(msg),
-		From: in.From, IncludeAttachments: !in.SkipAttachments, Attachments: paths, Send: send})
+		From: in.From, IncludeAttachments: !in.SkipAttachments, Attachments: paths, Send: send, Mails: mime.AttachedMails(msg.Parts)})
 	return a, len(in.To), fixLocal(err, l.local)
 }
 
