@@ -449,16 +449,54 @@ var leavesForeign = func() map[string]bool {
 	return m
 }()
 
+// rawInHTML is the elements whose content HTML reads as text, and svg and math
+// as markup.
+var rawInHTML = map[string]bool{
+	"iframe": true, "noembed": true, "noframes": true, "plaintext": true, "script": true,
+	"style": true, "textarea": true, "title": true, "xmp": true,
+}
+
+// plainContent is content with no tag in it, up to and with the name of the end
+// tag that follows.
+var plainContent = regexp.MustCompile(`^(?:[^<]|<!--[^<]*-->|<!\[CDATA\[[^<]*\]\]>)*</([A-Za-z]+)[\t\n\f\r />]`)
+
+// readsBothWays says that what follows the tag of a rawInHTML element reads the
+// same as text and as markup: it closes with no tag in between, or no tag is left.
+func readsBothWays(name, rest string) bool {
+	// Nothing closes plaintext in HTML.
+	if m := plainContent.FindStringSubmatchIndex(rest); m != nil && name != "plaintext" && strings.EqualFold(rest[m[2]:m[3]], name) {
+		return true
+	}
+	return !strings.Contains(rest, "<")
+}
+
+// cdataReadsBothWays says the same of a comment that starts a CDATA section,
+// which HTML ends at its first ">" and svg and math at "]]>". rest follows the
+// comment. It looks no further than the next "<", so all looks stay linear.
+func cdataReadsBothWays(comment []byte, rest string) bool {
+	i := strings.IndexByte(rest, '<')
+	return bytes.HasSuffix(comment, []byte("]]>")) || i < 0 || strings.Contains(rest[:i], "]]>")
+}
+
 // scan reads the tokens of one HTML document. It builds no tree, so it stays
 // linear however the elements are nested.
+//
+// Without a tree it cannot tell for sure whether a place is inside svg or math.
+// After one has started, it marks both lists as cut wherever the two readings
+// could differ.
 func (s *scanner) scan(doc string) {
 	z := html.NewTokenizer(strings.NewReader(doc))
 	inStyle := false
 	foreign := 0 // svg and math elements open, inside which no element's text is raw
 	s.sizes = s.sizes[:0]
 	var sheet strings.Builder // what the open style element has held so far
+	pos := 0                  // the end of the token in doc
+	drawn := false            // an svg or math element has started
+	unsure := func() { s.in.LinksCut, s.in.ImagesCut = true, true }
+	looking := func() bool { return drawn && (!s.in.LinksCut || !s.in.ImagesCut) }
 	for {
 		tt := z.Next()
+		pos += len(z.Raw())
 		style := inStyle
 		inStyle = false
 		if style && tt != html.TextToken && tt != html.CommentToken {
@@ -484,8 +522,13 @@ func (s *scanner) scan(doc string) {
 		case html.CommentToken:
 			// In an svg style a CDATA section reads as a comment up to its first ">".
 			// Letting the tokenizer read it whole would swallow HTML that follows.
+			raw := z.Raw()
+			cdata := bytes.HasPrefix(raw, []byte("<![CDATA["))
+			if cdata && looking() && !cdataReadsBothWays(raw, doc[pos:]) {
+				unsure()
+			}
 			if style {
-				if raw := z.Raw(); bytes.HasPrefix(raw, []byte("<![CDATA[")) {
+				if cdata {
 					sheet.Write(raw)
 				}
 				inStyle = true
@@ -496,6 +539,11 @@ func (s *scanner) scan(doc string) {
 			case tok.Data == "svg" || tok.Data == "math":
 				if tt == html.StartTagToken {
 					foreign++
+					drawn = true
+				}
+			case rawInHTML[tok.Data]:
+				if looking() && !readsBothWays(tok.Data, doc[pos:]) {
+					unsure()
 				}
 			case leavesForeign[tok.Data]:
 				foreign = 0

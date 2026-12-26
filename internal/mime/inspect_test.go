@@ -472,3 +472,39 @@ func TestInspectListsWhatAnSVGOrMathStyleDoesNotHide(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectListsOrMarksALinkAnSVGOrMathLeavesInDoubt(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	for name, html := range map[string]string{
+		"a style in HTML inside an svg":        `<svg><foreignObject><style><!--</style>` + link,
+		"a style after an outer end tag":       `<div><svg></div><style><!--</style>` + link,
+		"a style back in an svg":               `<svg><foreignObject><p></p></foreignObject><style>` + link,
+		"plaintext back in an svg":             `<svg><foreignObject><p></p></foreignObject><plaintext></plaintext>` + link,
+		"a CDATA section that holds a comment": `<svg><![CDATA[><!--]]></svg>` + link,
+	} {
+		got := Inspect(htmlMail(html))
+		if urls(got) != "https://example.com/one" && (!got.LinksCut || !got.ImagesCut) {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
+		}
+	}
+}
+
+func TestInspectDoesNotMarkAnOrdinarySVG(t *testing.T) {
+	const link = `<a href="https://example.com/one">one</a>`
+	for name, html := range map[string]string{
+		"a title and a style":           `<svg><title>Logo &amp; name</title><style>.a > b{fill:red}</style><path/></svg>` + link,
+		"a style in a comment":          `<svg><style><!-- .a{fill:red} --></STYLE ></svg>` + link,
+		"a style in CDATA":              `<svg><style><![CDATA[.a > b{fill:red}]]></style></svg>` + link,
+		"CDATA with a > in svg text":    `<svg><text><![CDATA[a > b]]></text></svg>` + link,
+		"an empty script and textarea":  `<math></math><script src="x"></script><textarea></textarea>` + link,
+		"a raw element with no tag on":  link + `<svg></svg><textarea>a > b`,
+		"no svg":                        `<style>a::after{content:"<b>"}</style><![CDATA[><b></b>]]>` + link,
+		"a style before the first svg":  `<style>a::after{content:"<b>"}</style><svg></svg>` + link,
+		"only a self-closed svg before": `<svg/><title><b></title>` + link,
+	} {
+		got := Inspect(htmlMail(html))
+		if urls(got) != "https://example.com/one" || got.LinksCut || got.ImagesCut {
+			t.Errorf("%s: links %q, cut %v %v", name, urls(got), got.LinksCut, got.ImagesCut)
+		}
+	}
+}
