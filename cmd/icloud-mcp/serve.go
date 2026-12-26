@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -280,19 +279,6 @@ func checkHelper(ctx context.Context, log *slog.Logger) {
 		return
 	}
 	log.Info("the photo helper works")
-}
-
-// The streams of iCloud Drive, which is opened on first use as the rest of it is.
-func (d lazyDrive) CopyTo(ctx context.Context, p, dst string) (int64, error) {
-	s, err := d.get()
-	if err != nil {
-		return 0, err
-	}
-	return s.CopyTo(ctx, p, dst)
-}
-
-func (d lazyDrive) WriteFrom(ctx context.Context, p string, r io.Reader, size int64, overwrite bool) (drive.Written, error) {
-	return use(d.lazy, func(s *drive.Drive) (drive.Written, error) { return s.WriteFrom(ctx, p, r, size, overwrite) })
 }
 
 // listenAddr resolves the configured address to the one to bind, refusing
