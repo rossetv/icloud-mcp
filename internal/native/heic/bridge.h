@@ -3,7 +3,12 @@
 
 #include <CoreGraphics/CoreGraphics.h>
 
-enum { HEIC_OK, HEIC_UNREADABLE, HEIC_TOO_LARGE };
+// A header that asks for more pixels than this is refused: more memory than
+// any phone's camera needs; 48 megapixel photos are well inside it.
+#define HEIC_MAX_PIXELS 100000000
+
+// The last three come from asking the helper alone.
+enum { HEIC_OK, HEIC_UNREADABLE, HEIC_TOO_LARGE, HEIC_UNWRITABLE, HEIC_NO_HELPER, HEIC_STOPPED, HEIC_SLOW };
 
 // heic_decode gives the picture upright, in sRGB, its longer side at most
 // max_side (0 keeps its size). The caller releases it with CGImageRelease.

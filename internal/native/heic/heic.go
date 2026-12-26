@@ -1,17 +1,16 @@
-// Package heic turns HEIC and HEIF photos into JPEGs through ImageIO.
+// Package heic turns HEIC and HEIF photos into JPEGs through ImageIO, in this
+// process or in the photo helper inside the app bundle.
 package heic
 
 import (
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
-
-// maxPixels refuses a picture whose header asks for more memory than any
-// phone's camera needs; 48 megapixel photos are well inside it.
-const maxPixels = 100_000_000
 
 // maxTries bounds the encodes spent getting under a byte limit.
 const maxTries = 8
@@ -21,10 +20,41 @@ var (
 	errPixels = errors.New("the HEIC photo has too many pixels to convert")
 	errWrite  = errors.New("the HEIC photo could not be turned into a JPEG")
 	errBytes  = errors.New("the HEIC photo cannot be made small enough to send")
+
+	errNoHelper = errors.New("the HEIC photo was not converted: the photo helper could not be started")
+	errStopped  = errors.New("the HEIC photo was not converted: the photo helper stopped while reading it")
+	errSlow     = errors.New("the HEIC photo was not converted: the photo helper took too long")
 )
 
 // slot holds a token during a conversion: one decoded photo at a time.
 var slot = make(chan struct{}, 1)
+
+var useHelper atomic.Bool
+
+// UseHelper says where photos are converted from now on: in the photo helper,
+// or, as at the start, in this process. A photo the helper cannot convert is an
+// error; it is never converted here instead.
+func UseHelper(on bool) { useHelper.Store(on) }
+
+// sample is a small photo for CheckHelper.
+//
+//go:embed testdata/corners.heic
+var sample []byte
+
+// CheckHelper converts a small photo in the helper and says why if that fails.
+func CheckHelper(ctx context.Context) error {
+	_, err := run(ctx, sample, 0, 0, true)
+	return err
+}
+
+// converter is one photo being turned into JPEGs: a picture here, or a remote
+// one in the helper.
+type converter interface {
+	encode(quality float64) ([]byte, error)
+	side() int // the longer side, known once encoded
+	shrink(maxSide int) error
+	release()
+}
 
 // Is reports whether data is a HEIC or HEIF picture, going by its content.
 func Is(data []byte) bool {
@@ -64,17 +94,28 @@ func ToJPEG(ctx context.Context, data []byte, maxSide, maxBytes int) ([]byte, er
 	if !Is(data) || !whole(data) {
 		return nil, errRead
 	}
+	return run(ctx, data, maxSide, maxBytes, useHelper.Load())
+}
+
+// run converts a whole HEIC photo, one at a time.
+func run(ctx context.Context, data []byte, maxSide, maxBytes int, helper bool) ([]byte, error) {
 	select {
 	case slot <- struct{}{}:
 		defer func() { <-slot }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	img, err := decode(data, maxSide)
-	if err != nil {
-		return nil, err
+	var img converter
+	if helper {
+		img = newRemote(ctx, data, maxSide)
+	} else {
+		local, err := decode(data, maxSide)
+		if err != nil {
+			return nil, err
+		}
+		img = local
 	}
-	defer func() { img.release() }()
+	defer img.release()
 	quality := 0.85
 	for try := 1; ; try++ {
 		if err := ctx.Err(); err != nil {
@@ -95,9 +136,7 @@ func ToJPEG(ctx context.Context, data []byte, maxSide, maxBytes int) ([]byte, er
 			quality -= 0.15
 			continue
 		}
-		side := max(1, img.side()*3/4)
-		img.release()
-		if img, err = decode(data, side); err != nil {
+		if err := img.shrink(max(1, img.side()*3/4)); err != nil {
 			return nil, err
 		}
 	}
