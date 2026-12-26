@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/rossetv/icloud-mcp/internal/native/files"
 	"github.com/rossetv/icloud-mcp/internal/paging"
 )
@@ -345,6 +347,84 @@ func TestReadRefusals(t *testing.T) {
 	_ = f.Close()
 	if _, err := e.d.Read(ctx, "big"); err == nil {
 		t.Fatal("read a huge file")
+	}
+}
+
+func TestAContentNotOfTheSaidLengthIsNotSaved(t *testing.T) {
+	e := newEnv(t, false)
+	for _, content := range []string{"four!", "tw"} {
+		if _, err := e.d.WriteFrom(ctx, "a.txt", strings.NewReader(content), 4, false); err == nil {
+			t.Errorf("%q was saved as 4 bytes", content)
+		}
+	}
+	if ents, _ := os.ReadDir(e.base); len(ents) != 0 {
+		t.Errorf("left %v", ents)
+	}
+	w, err := e.d.WriteFrom(ctx, "a.txt", strings.NewReader("four"), 4, false)
+	if b, _ := os.ReadFile(filepath.Join(e.base, "a.txt")); err != nil || w.Size != 4 || string(b) != "four" {
+		t.Errorf("%+v %q %v", w, b, err)
+	}
+}
+
+func TestACopyOfAFileIsPrivateAndCanBeRemoved(t *testing.T) {
+	e := newEnv(t, false)
+	src := filepath.Join(e.base, "locked.txt")
+	if err := os.WriteFile(src, []byte("made up"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// As "Locked" in the Finder.
+	if err := unix.Chflags(src, unix.UF_IMMUTABLE); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Chflags(src, 0) })
+	dst := filepath.Join(t.TempDir(), "copy.txt")
+	n, err := e.d.CopyTo(ctx, "locked.txt", dst)
+	if err != nil || n != 7 {
+		t.Fatalf("%d, %v", n, err)
+	}
+	fi, err := os.Stat(dst)
+	if b, _ := os.ReadFile(dst); err != nil || string(b) != "made up" || fi.Mode().Perm() != 0o600 {
+		t.Errorf("%q %v %v", b, fi.Mode(), err)
+	}
+	if err := os.Remove(dst); err != nil {
+		t.Errorf("the copy cannot be removed: %v", err)
+	}
+	if _, err := e.d.CopyTo(ctx, "../up.txt", dst); !errors.Is(err, ErrBadPath) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestACopyWhereTheDiskCannotCloneHoldsTheSame(t *testing.T) {
+	// A pipe cannot be cloned.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	go func() { _, _ = w.WriteString("made up"); _ = w.Close() }()
+	dst := filepath.Join(t.TempDir(), "copy")
+	n, err := CloneFile(r, dst)
+	if b, _ := os.ReadFile(dst); err != nil || n != 7 || string(b) != "made up" {
+		t.Errorf("%d %q %v", n, b, err)
+	}
+	big := filepath.Join(t.TempDir(), "big")
+	if err := os.WriteFile(big, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, maxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	to := filepath.Join(t.TempDir(), "copy")
+	if _, err := CloneFile(f, to); !errors.Is(err, ErrTooBig) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Errorf("a refused copy stays: %v", err)
 	}
 }
 
