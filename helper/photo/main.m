@@ -1,5 +1,5 @@
 // The photo helper: an XPC service in the app bundle, sandboxed with no other
-// right, that turns the bytes of a HEIC photo into a JPEG.
+// right, that turns the bytes of a HEIC or JPEG photo into a JPEG.
 #import <Foundation/Foundation.h>
 #include <unistd.h>
 #include <xpc/xpc.h>

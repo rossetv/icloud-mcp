@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	colour "image/color" //nolint:misspell // the standard library path is spelled color
 	"image/jpeg"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -53,6 +55,61 @@ func TestPhotoComesOutUprightInSRGB(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// sideways is a 64x48 JPEG, red on the left and blue on the right, that says it
+// is to be turned a quarter clockwise: upright, red is on top.
+func sideways(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 48))
+	for y := range 48 {
+		for x := range 64 {
+			img.Set(x, y, colour.NRGBA{R: 255, A: 255})
+			if x >= 32 {
+				img.Set(x, y, colour.NRGBA{B: 255, A: 255})
+			}
+		}
+	}
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	// An APP1 with one Exif tag: orientation (0x0112), a short, 6.
+	exif := "\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00"
+	return slices.Concat(b.Bytes()[:2], []byte(exif), b.Bytes()[2:])
+}
+
+func TestASidewaysJPEGComesOutUpright(t *testing.T) {
+	// As the helper does it; a test binary has none.
+	out, err := run(context.Background(), sideways(t), 32, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, _, _, _ := img.At(12, 4).RGBA()
+	_, _, bottom, _ := img.At(12, 27).RGBA()
+	if img.Bounds().Dx() != 24 || img.Bounds().Dy() != 32 || top>>8 < 200 || bottom>>8 < 200 {
+		t.Errorf("size %v, red at the top %d, blue at the bottom %d", img.Bounds(), top>>8, bottom>>8)
+	}
+}
+
+func TestOnlyTheHelperOpensAJPEGAndOnlyAWholeOne(t *testing.T) {
+	jpg := sideways(t)
+	if _, err := ToJPEG(context.Background(), jpg, 0, 0); !errors.Is(err, errRead) {
+		t.Errorf("helper off: %v", err)
+	}
+	UseHelper(true)
+	defer UseHelper(false)
+	// There is no helper here, so reaching for it is the sign the photo was taken.
+	if _, err := ToJPEG(context.Background(), jpg, 0, 0); !errors.Is(err, errNoHelper) {
+		t.Errorf("whole: %v", err)
+	}
+	if _, err := ToJPEG(context.Background(), jpg[:len(jpg)-1], 0, 0); !errors.Is(err, errRead) {
+		t.Errorf("cut: %v", err)
 	}
 }
 
@@ -128,6 +185,19 @@ func TestACancelledCallerDoesNotWaitForItsTurn(t *testing.T) {
 	}
 }
 
+func TestOnlyAJPEGOfBoundedSizeIsTakenFromTheHelper(t *testing.T) {
+	big := make([]byte, maxAnswer+1)
+	copy(big, "\xff\xd8\xff")
+	if out, err := answered(big[:maxAnswer]); err != nil || len(out) != maxAnswer {
+		t.Errorf("at the bound: %d bytes, %v", len(out), err)
+	}
+	for name, data := range map[string][]byte{"over the bound": big, "no JPEG": []byte("<html>"), "cut short": big[:2]} {
+		if out, err := answered(data); !errors.Is(err, errWrite) || out != nil {
+			t.Errorf("%s: %d bytes, %v", name, len(out), err)
+		}
+	}
+}
+
 func TestHEICIsToldByItsContent(t *testing.T) {
 	jpg, _ := convert(t, 0, 0)
 	for name, c := range map[string]struct {
@@ -151,6 +221,7 @@ func TestJPEGName(t *testing.T) {
 	for name, want := range map[string]string{
 		"IMG_1.HEIC":      "IMG_1.jpg",
 		"scan.heif":       "scan.jpg",
+		"IMG.JPEG":        "IMG.jpg",
 		"photo 24.12":     "photo 24.12.jpg",
 		"really-heic.jpg": "really-heic.jpg",
 	} {

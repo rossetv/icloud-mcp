@@ -172,6 +172,8 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		go handed.Run(ctx)
 	}
 	uploads := upload.New(cfg.UploadLinks, cfg.UploadLocalRoutes).WithDropSecret(cfg.DropSecret)
+	// Before the tools are made: the copy tools say whether a photo is made smaller.
+	heic.UseHelper(cfg.HEICHelper)
 	copies := mcp.NewCopies(uploads, cfg.JPEGFor, dropLink, handed)
 	mailer := mailapp.New(mailScript)
 
@@ -232,7 +234,6 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	}
 
 	go sweepStaged(ctx, stageDir, sweepEvery, stagedMaxAge, time.Now, handed, log)
-	heic.UseHelper(cfg.HEICHelper)
 	if cfg.HEICHelper {
 		go checkHelper(ctx, log)
 	}

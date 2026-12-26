@@ -58,8 +58,9 @@ type Config struct {
 	UploadSecret Secret `json:"-"`
 }
 
-// JPEG says that an app gets a HEIC photo as a JPEG, and how large it may be. A
-// limit of 0 is none.
+// JPEG says that an app gets a HEIC photo as a JPEG, and how large it may be;
+// with the photo helper, a JPEG over a limit is made smaller too. A limit of 0
+// is none.
 type JPEG struct {
 	MaxSide  int `json:"max_side"`
 	MaxBytes int `json:"max_bytes"`

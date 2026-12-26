@@ -39,7 +39,7 @@ const (
 const (
 	uploadNoLink = "this upload does not work: its token is unknown, already used or out of time. Do not use it again. If you uploaded with it before, the file may be waiting: first give its file_id to the tool that uses it, which says if it is not there, and only then call create_upload_link again"
 	uploadSpent  = "this link has had its 5 tries: call create_upload_link again and upload the file once; if that fails too, stop and report it"
-	uploadSize   = "the request must carry the file whole, with a Content-Length equal to the size its link was made for. Nothing was kept, and " + uploadAgain
+	uploadSize   = "the request must carry the file whole, with a Content-Length equal to the size its link was made for. Nothing was kept; "
 	uploadOther  = "the bytes that arrived are not those of the file its link was made for: the SHA-256 differs. They were deleted; "
 	uploadSlow   = "the file came too slowly, and nothing was kept; "
 	uploadBroken = "the file did not arrive whole, and nothing was kept; "
@@ -118,10 +118,14 @@ func (f *front) serveUpload(rec *recorder, req *http.Request) {
 		return
 	}
 	note := func(outcome string, bytes int64) { waiting.LogLink(f.log, code, true, bytes, outcome) }
-	// The code stays good: only somebody who has it gets here, and it takes no other file anyway.
 	if req.ContentLength != size {
 		note("wrong size", max(req.ContentLength, 0))
-		rec.refuseDrop(http.StatusUnprocessableEntity, "upload_size", uploadSize)
+		// An empty file in its place uses up one of the link's tries, with the body unread.
+		next := uploadAgain
+		if _, err := f.opts.Drop.TakeUpload(code, http.NoBody); errors.Is(err, waiting.ErrSpent) {
+			next = uploadLast
+		}
+		rec.refuseDrop(http.StatusUnprocessableEntity, "upload_size", uploadSize+next)
 		return
 	}
 

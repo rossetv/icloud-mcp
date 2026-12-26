@@ -69,11 +69,11 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `transcribe_url` | | optional; see [Voice messages](#voice-messages) |
 | `upload_links` | `[]` | optional; see [Upload links](#upload-links) |
 | `upload_local_routes` | `{}` | optional; the same apps, reached on this Mac; see [Upload links](#upload-links) |
-| `upload_jpeg` | `{}` | optional; apps that get a HEIC photo as a JPEG; see [Upload links](#upload-links) |
+| `upload_jpeg` | `{}` | optional; apps that get a HEIC photo as a JPEG, and how large a photo they take; see [Upload links](#upload-links) |
 | `drop_secret_file` | `""` | optional; lets other apps hand files over; see [Handed-over files](#handed-over-files) |
 | `upload_secret_file` | `""` | optional; lets Claude upload files from the chat; see [Files Claude uploads](#files-claude-uploads) |
 | `upload_url` | `https://<public_host>/upload` | optional; the address an upload from Claude is sent to |
-| `heic_helper` | `false` | optional; converts HEIC photos in a separate program; see [Upload links](#upload-links) |
+| `heic_helper` | `false` | optional; converts photos in a separate program; see [Upload links](#upload-links) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |
@@ -136,6 +136,11 @@ out: 4096) and its size at most `max_bytes` (`0` or left out: no limit).
 With `"heic_helper": true`, a small program inside the app does that conversion, one photo at a time, with no access to
 your files, the network, mail or messages. A photo it cannot convert is refused with an error; the app never converts it
 itself instead. `stderr.log` says at each start whether the helper works.
+
+With the helper on, a JPEG over a limit that is set, `max_side` or `max_bytes`, is made smaller by it in the same way,
+so its longer side is then at most 4096 where `max_side` is `0`. A JPEG inside the limits goes unchanged, as does every
+JPEG for an app that sets none and every JPEG with the helper off. A JPEG with part of it missing, or without the
+marker that ends it, is refused if it would be made smaller.
 
 If the app, or a proxy in front of it, runs on this Mac, a file need not go out to the internet and back. Name its
 address here for one of the `upload_links`:

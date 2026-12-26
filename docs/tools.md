@@ -68,7 +68,8 @@ which it runs in its sandbox. Without the size and SHA-256 no link is made, and 
 A file from mail or iCloud Drive needs no link to go on an event, nor one from mail to go in a reply.
 
 For a person on WhatsApp, the link comes from the WhatsApp connector's `create_handed_file_link`, and that connector
-sends the file. Its `send_handed_file` asks for the `sha256` that the copy tool here answers with.
+sends the file. Its `send_handed_file` asks for the `sha256` that the copy tool here answers with, also in the answer
+to an unclear copy of which the whole file was read for sending.
 
 The question is written by this app. It shows each file's name, type, size, where it comes from and since when, or that
 Claude uploaded it from none of your apps; each recipient's number or address, with a name only from your contacts, and
@@ -96,7 +97,8 @@ are written with stay. A message and subject are trimmed, spare spaces and more 
 the app asks; what it asks about is what goes.
 
 A HEIC photo copied to an app listed in [`upload_jpeg`](connect.md#upload-links) arrives as a JPEG, upright and without
-its place or other metadata. Otherwise it goes as it is.
+its place or other metadata. So does a JPEG over that app's limits, made smaller, when `heic_helper` is on. Otherwise a
+photo goes as it is.
 
 If an answer says a file may have been sent, look in Sent or in the conversation, and do not send it again. By iMessage
 the file goes first, then the text; whether the text arrives is not checked.
