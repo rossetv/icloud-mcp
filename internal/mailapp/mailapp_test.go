@@ -746,8 +746,37 @@ func TestEachSavedAttachmentTakesItsNameFromFreeName(t *testing.T) {
 	inOrder(t, "saveAttachments", "set n to my safeName(name of a)", "set n to my freeName(n, used, i)", "set end of used to n", "save a in")
 }
 
+func TestFoldersMacOSNamesAreTakenOnlyInTheAppsOwnContainer(t *testing.T) {
+	container := t.TempDir()
+	for name, c := range map[string]struct {
+		home, dir string
+		taken     bool
+	}{
+		"sandboxed, in its container":      {container, filepath.Join(container, "tmp"), true},
+		"sandboxed, outside its container": {container, t.TempDir(), false},
+		"not sandboxed":                    {os.Getenv("HOME"), t.TempDir(), false},
+	} {
+		t.Setenv("HOME", c.home)
+		theirs := filepath.Join(c.dir, "TemporaryItems", "NSIRD_Other App_1")
+		if err := os.MkdirAll(theirs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := ClearStale(c.dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(theirs); os.IsNotExist(err) != c.taken {
+			t.Errorf("%s: taken %t", name, !c.taken)
+		}
+	}
+	// A developer's temporary folder may lie anywhere, the home folder included.
+	if ownTemp("/Users/x", "/Users/x", "/Users/x/tmp") {
+		t.Error("not sandboxed, yet the folder counts as the app's own")
+	}
+}
+
 func TestClearOlderRemovesOnlyOldStagedFolders(t *testing.T) {
 	base := t.TempDir()
+	t.Setenv("HOME", base) // as the App Sandbox does
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	for name, age := range map[string]time.Duration{tempPrefix + "old": 2 * time.Hour, tempPrefix + "new": 10 * time.Minute, "other-old": 2 * time.Hour,
 		// macOS names them after the app's display name, spaces and all.

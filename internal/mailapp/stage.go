@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/config"
 )
 
 // tempPrefix starts the name of every temporary folder made here, so that ClearStale knows them.
@@ -59,8 +61,20 @@ func clearFolders(dir string, old func(string, os.FileInfo) bool) error {
 	return errors.Join(errs...)
 }
 
+// ownTemp reports whether the folders of other names under dir are this program's too: it has a
+// home of its own, as the App Sandbox gives it, and dir lies in that.
+func ownTemp(realHome, home, dir string) bool {
+	rel, err := filepath.Rel(home, dir)
+	return home != realHome && err == nil && filepath.IsLocal(rel)
+}
+
 func eachFolder(dir string, do func(string, os.FileInfo)) {
-	for _, pattern := range []string{tempPrefix + "*", "TemporaryItems/" + copyPrefix + "*"} {
+	patterns := []string{tempPrefix + "*"}
+	realHome, err := config.RealHome()
+	if home, herr := os.UserHomeDir(); err == nil && herr == nil && ownTemp(realHome, home, dir) {
+		patterns = append(patterns, "TemporaryItems/"+copyPrefix+"*")
+	}
+	for _, pattern := range patterns {
 		found, _ := fs.Glob(os.DirFS(dir), pattern) // fails only on a bad pattern
 		for _, name := range found {
 			p := filepath.Join(dir, name)
