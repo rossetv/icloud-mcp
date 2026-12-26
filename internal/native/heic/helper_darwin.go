@@ -62,7 +62,7 @@ func (r *remote) encode(quality float64) ([]byte, error) {
 	case C.HEIC_OK:
 		defer C.free(out)
 		r.width = int(side)
-		return C.GoBytes(out, C.int(n)), nil
+		return answered(unsafe.Slice((*byte)(out), int(n)))
 	case C.HEIC_UNREADABLE:
 		return nil, errRead
 	case C.HEIC_TOO_LARGE:

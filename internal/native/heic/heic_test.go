@@ -128,6 +128,19 @@ func TestACancelledCallerDoesNotWaitForItsTurn(t *testing.T) {
 	}
 }
 
+func TestOnlyAJPEGOfBoundedSizeIsTakenFromTheHelper(t *testing.T) {
+	big := make([]byte, maxAnswer+1)
+	copy(big, "\xff\xd8\xff")
+	if out, err := answered(big[:maxAnswer]); err != nil || len(out) != maxAnswer {
+		t.Errorf("at the bound: %d bytes, %v", len(out), err)
+	}
+	for name, data := range map[string][]byte{"over the bound": big, "no JPEG": []byte("<html>"), "cut short": big[:2]} {
+		if out, err := answered(data); !errors.Is(err, errWrite) || out != nil {
+			t.Errorf("%s: %d bytes, %v", name, len(out), err)
+		}
+	}
+}
+
 func TestHEICIsToldByItsContent(t *testing.T) {
 	jpg, _ := convert(t, 0, 0)
 	for name, c := range map[string]struct {

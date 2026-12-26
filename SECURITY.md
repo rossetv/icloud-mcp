@@ -131,4 +131,5 @@ PDFs come from strangers, and a small one can expand to gigabytes, so the reader
 
 HEIC photos come from strangers too. A photo copied to an app in [`upload_jpeg`](docs/connect.md#upload-links) is
 converted by the app itself, or, with `heic_helper`, by a separate sandboxed program with no access to files, the
-network, mail or messages.
+network, mail or messages. What that program answers with is taken only if it begins as a JPEG does and is at most
+64 MiB.

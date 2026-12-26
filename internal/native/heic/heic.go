@@ -3,6 +3,7 @@
 package heic
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/binary"
@@ -45,6 +46,18 @@ var sample []byte
 func CheckHelper(ctx context.Context) error {
 	_, err := run(ctx, sample, 0, 0, true)
 	return err
+}
+
+// maxAnswer bounds a JPEG from the helper. The longer side asked for is 4096 unless the settings
+// say otherwise, and at that side the bare pixels take no more than this even at 4 bytes each.
+const maxAnswer = 64 << 20
+
+// answered copies what the helper answered with, once it can pass for a JPEG.
+func answered(data []byte) ([]byte, error) {
+	if len(data) > maxAnswer || !bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) {
+		return nil, errWrite
+	}
+	return bytes.Clone(data), nil
 }
 
 // converter is one photo being turned into JPEGs: a picture here, or a remote
