@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -394,19 +395,32 @@ func TestACopyOfAFileIsPrivateAndCanBeRemoved(t *testing.T) {
 	}
 }
 
-func TestACopyWhereTheDiskCannotCloneHoldsTheSame(t *testing.T) {
-	// A pipe cannot be cloned.
-	r, w, err := os.Pipe()
-	if err != nil {
+func TestACopyOfACompressedFileHoldsAllOfIt(t *testing.T) {
+	e := newEnv(t, false)
+	want := strings.Repeat("made up ", 20_000)
+	plain := filepath.Join(t.TempDir(), "plain")
+	write(t, plain, want)
+	src := filepath.Join(e.base, "small.txt")
+	if out, err := exec.Command("ditto", "--noclone", "--hfsCompression", plain, src).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(src, &st); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = r.Close() }()
-	go func() { _, _ = w.WriteString("made up"); _ = w.Close() }()
-	dst := filepath.Join(t.TempDir(), "copy")
-	n, err := CloneFile(r, dst)
-	if b, _ := os.ReadFile(dst); err != nil || n != 7 || string(b) != "made up" {
-		t.Errorf("%d %q %v", n, b, err)
+	if st.Flags&unix.UF_COMPRESSED == 0 {
+		t.Skip("this disk does not compress files")
 	}
+	dst := filepath.Join(t.TempDir(), "copy.txt")
+	n, err := e.d.CopyTo(ctx, "small.txt", dst)
+	if b, _ := os.ReadFile(dst); err != nil || n != int64(len(want)) || string(b) != want {
+		t.Errorf("%d bytes said, %d there, %v", n, len(b), err)
+	}
+}
+
+func TestACopyThatIsShortOrTooLargeIsNotKept(t *testing.T) {
+	short := filepath.Join(t.TempDir(), "short")
+	write(t, short, "made up")
 	big := filepath.Join(t.TempDir(), "big")
 	if err := os.WriteFile(big, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -414,17 +428,26 @@ func TestACopyWhereTheDiskCannotCloneHoldsTheSame(t *testing.T) {
 	if err := os.Truncate(big, maxFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	to := filepath.Join(t.TempDir(), "copy")
-	if _, err := CloneFile(f, to); !errors.Is(err, ErrTooBig) {
-		t.Errorf("err = %v", err)
-	}
-	if _, err := os.Stat(to); !os.IsNotExist(err) {
-		t.Errorf("a refused copy stays: %v", err)
+	for _, c := range []struct {
+		src  string
+		read int64 // taken before the copy, so that fewer bytes are left than the size says
+		want error
+	}{{short, 2, ErrChanged}, {big, 0, ErrTooBig}} {
+		f, err := os.Open(c.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.Seek(c.read, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(t.TempDir(), "copy")
+		if _, err := CloneFile(f, to); !errors.Is(err, c.want) {
+			t.Errorf("err = %v, want %v", err, c.want)
+		}
+		if _, err := os.Stat(to); !os.IsNotExist(err) {
+			t.Errorf("a refused copy stays: %v", err)
+		}
 	}
 }
 

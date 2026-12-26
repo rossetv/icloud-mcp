@@ -526,37 +526,35 @@ func (d *Drive) CopyTo(ctx context.Context, p, dst string) (size int64, err erro
 		return err
 	})
 	if err != nil {
-		return 0, err // a fetch given up on may still write size
+		return 0, err
 	}
 	return size, nil
 }
 
-// CloneFile makes dst, which must not exist, a private copy of src that needs no memory for the
-// content: a clone where the disk can. It gives the size, and refuses a file that is too large.
+// CloneFile makes dst, which must not exist, a private copy of src without holding the content in
+// memory. It gives the size, and refuses a file that is too large or does not read whole.
 func CloneFile(src *os.File, dst string) (int64, error) {
-	if unix.Fclonefileat(int(src.Fd()), unix.AT_FDCWD, dst, 0) == nil {
-		// A clone takes the flags and the mode along, and a locked file could not be removed.
-		if err := errors.Join(unix.Chflags(dst, 0), os.Chmod(dst, 0o600)); err != nil {
-			return 0, err
-		}
-	} else {
-		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return 0, err
-		}
-		_, err = io.Copy(out, io.LimitReader(src, maxFileBytes+1))
-		if err := errors.Join(err, out.Close()); err != nil {
-			return 0, err
-		}
-	}
-	fi, err := os.Lstat(dst)
+	fi, err := src.Stat()
 	if err != nil {
 		return 0, err
 	}
 	if fi.Size() > maxFileBytes {
-		return 0, errors.Join(ErrTooBig, os.Remove(dst))
+		return 0, ErrTooBig
 	}
-	return fi.Size(), nil
+	// Read, not cloned: reading fetches what is only in iCloud and unpacks what the disk compressed.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(src, fi.Size()+1))
+	err = errors.Join(err, out.Close())
+	if err == nil && n != fi.Size() {
+		err = ErrChanged
+	}
+	if err != nil {
+		return 0, errors.Join(err, os.Remove(dst))
+	}
+	return n, nil
 }
 
 // file finds the file at p that may be read.
