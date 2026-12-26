@@ -135,6 +135,14 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	if err := mailapp.ClearStale(stageDir); err != nil {
 		log.Warn("old temporary files could not be removed")
 	}
+	// Whichever doors are set now, no waiting file of an earlier run stays, nor one of this run after it.
+	clearWaiting := func() {
+		if waiting.Clear(stageDir) != nil {
+			log.Warn("waiting files could not be removed")
+		}
+	}
+	clearWaiting()
+	defer clearWaiting()
 	// Without a secret for either door this app takes no file, and handed stays nil.
 	var handed *waiting.Store
 	var dropLink, uploadURL string
