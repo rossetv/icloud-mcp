@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="572" viewBox="0 0 830 572" role="img" aria-label="How a file reaches the app. Claude names the size and fingerprint of a file and gets a link with a secret, for one file, for 5 minutes. It sends the file to the public door, which takes public links alone and checks size and fingerprint. Another of the owner's apps sends a file with an app link, good for 15 minutes, to the apps' door, which takes app links alone. A link of one kind at the other door is refused. The store holds the file. An upload that is cut off leaves nothing and the link can be tried again, 5 tries at most. The log keeps which link, when, the size and how it ended, with no secret and no file name."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8.5s linear infinite}
+@keyframes k0{0%,5.88%{opacity:0}8.24%,11.76%{opacity:1}14.12%,100%{opacity:0}}@keyframes k1{0%,10.59%{opacity:0;stroke-dashoffset:100}10.82%{opacity:1;stroke-dashoffset:100}14.71%,18.24%{opacity:1;stroke-dashoffset:0}21.76%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,10.59%{transform:translate(214px,136px);opacity:0}10.94%{transform:translate(214px,136px);opacity:1}14.71%{transform:translate(314px,136px);opacity:1}17.06%,100%{transform:translate(314px,136px);opacity:0}}@keyframes k3{0%,14.71%{opacity:0}17.06%,20.59%{opacity:1}22.94%,100%{opacity:0}}@keyframes k4{0%,19.41%{opacity:0;stroke-dashoffset:100}19.65%{opacity:1;stroke-dashoffset:100}23.53%,27.06%{opacity:1;stroke-dashoffset:0}30.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,19.41%{transform:translate(314px,192px);opacity:0}19.76%{transform:translate(314px,192px);opacity:1}23.53%{transform:translate(214px,192px);opacity:1}25.88%,100%{transform:translate(214px,192px);opacity:0}}@keyframes k6{0%,23.53%{opacity:0;stroke-dashoffset:338.2}23.76%{opacity:1;stroke-dashoffset:338.2}27.65%,31.18%{opacity:1;stroke-dashoffset:0}34.71%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k7{0%,23.53%{transform:translate(100px,224px);opacity:0}23.88%{transform:translate(100px,224px);opacity:1}25.21%{transform:translate(100px,343px);opacity:1}25.28%{transform:translate(102.3px,349.8px);opacity:1}25.36%{transform:translate(109px,352px);opacity:1}27.65%{transform:translate(314px,352px);opacity:1}30%,100%{transform:translate(314px,352px);opacity:0}}@keyframes k8{0%,27.65%{opacity:0}30%,33.53%{opacity:1}35.88%,100%{opacity:0}}@keyframes k9{0%,32.35%{opacity:0;stroke-dashoffset:70}32.59%{opacity:1;stroke-dashoffset:70}36.47%,40%{opacity:1;stroke-dashoffset:0}43.53%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k10{0%,32.35%{transform:translate(552px,410px);opacity:0}32.71%{transform:translate(552px,410px);opacity:1}36.47%{transform:translate(622px,410px);opacity:1}38.82%,100%{transform:translate(622px,410px);opacity:0}}@keyframes k11{0%,36.47%{opacity:0}38.82%,42.35%{opacity:1}44.71%,100%{opacity:0}}@keyframes k12{0%,45.88%{opacity:0}48.24%,51.76%{opacity:1}54.12%,100%{opacity:0}}@keyframes k13{0%,50.59%{opacity:0;stroke-dashoffset:278.2}50.82%{opacity:1;stroke-dashoffset:278.2}54.71%,58.24%{opacity:1;stroke-dashoffset:0}61.76%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,50.59%{transform:translate(60px,420px);opacity:0}50.94%{transform:translate(60px,420px);opacity:1}51.2%{transform:translate(60px,401px);opacity:1}51.29%{transform:translate(62.3px,394.3px);opacity:1}51.39%{transform:translate(69px,392px);opacity:1}54.71%{transform:translate(314px,392px);opacity:1}57.06%,100%{transform:translate(314px,392px);opacity:0}}@keyframes k15{0%,54.71%{opacity:0}57.06%,60.59%{opacity:1}62.94%,100%{opacity:0}}@keyframes k16{0%,59.41%{opacity:0;stroke-dashoffset:226.2}59.65%{opacity:1;stroke-dashoffset:226.2}63.53%,67.06%{opacity:1;stroke-dashoffset:0}70.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k17{0%,59.41%{transform:translate(552px,292px);opacity:0}59.76%{transform:translate(552px,292px);opacity:1}62.31%{transform:translate(705px,292px);opacity:1}62.42%{transform:translate(711.8px,289.8px);opacity:1}62.55%{transform:translate(714px,283px);opacity:1}63.53%{transform:translate(714px,224px);opacity:1}65.88%,100%{transform:translate(714px,224px);opacity:0}}@keyframes k18{0%,63.53%{opacity:0}65.88%,69.41%{opacity:1}71.76%,100%{opacity:0}}@keyframes k19{0%,72.94%{opacity:0;stroke-dashoffset:338.2}73.18%{opacity:1;stroke-dashoffset:338.2}77.06%,80.59%{opacity:1;stroke-dashoffset:0}84.12%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k20{0%,72.94%{transform:translate(100px,224px);opacity:0}73.29%{transform:translate(100px,224px);opacity:1}74.62%{transform:translate(100px,343px);opacity:1}74.69%{transform:translate(102.3px,349.8px);opacity:1}74.78%{transform:translate(109px,352px);opacity:1}77.06%{transform:translate(314px,352px);opacity:1}79.41%,100%{transform:translate(314px,352px);opacity:0}}@keyframes k21{0%,77.06%{opacity:0}79.41%,82.94%{opacity:1}85.29%,100%{opacity:0}}@keyframes k22{0%,81.76%{opacity:0;stroke-dashoffset:234.2}82%{opacity:1;stroke-dashoffset:234.2}85.88%,89.41%{opacity:1;stroke-dashoffset:0}92.94%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k23{0%,81.76%{transform:translate(314px,308px);opacity:0}82.12%{transform:translate(314px,308px);opacity:1}84.45%{transform:translate(169px,308px);opacity:1}84.56%{transform:translate(162.3px,305.8px);opacity:1}84.68%{transform:translate(160px,299px);opacity:1}85.88%{transform:translate(160px,224px);opacity:1}88.24%,100%{transform:translate(160px,224px);opacity:0}}@keyframes k24{0%,85.88%{opacity:0}88.24%,91.76%{opacity:1}94.12%,100%{opacity:0}}@keyframes k25{0%,5.88%{opacity:0}8.24%,42.35%{opacity:1}44.71%,100%{opacity:0}}@keyframes k26{0%,45.88%{opacity:0}48.24%,69.41%{opacity:1}71.76%,100%{opacity:0}}@keyframes k27{0%,72.94%{opacity:0}75.29%,91.76%{opacity:1}94.12%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="571" rx="14" class="page"/>
+<text x="24" y="40" textLength="410.2" class="f-title c-ink">Two kinds of link, each with its own door</text>
+<text x="24" y="63" textLength="489.4" class="f-sub c-quiet">What moves when a file is handed to the app, and what is left when it fails.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k25">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="150.8" class="f-label c-grey">A public link takes its file.</text>
+<circle cx="224.8" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k26">
+<circle cx="224.8" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="238.8" y="90" textLength="200.9" class="f-label c-grey">A link at the other door is refused.</text>
+<circle cx="470.7" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k27">
+<circle cx="470.7" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="484.7" y="90" textLength="185.6" class="f-label c-grey">Cut off: nothing kept, try again.</text>
+<g transform="translate(0 28)">
+<rect x="24" y="101.5" width="190" height="124" rx="10" class="shade"/>
+<rect x="24" y="100" width="190" height="124" rx="10" class="card"/>
+<rect x="36" y="147" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 152.4) scale(0.8)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="76" y="133.5" textLength="44.2" class="f-bold c-ink">Claude</text>
+<text x="76" y="150" textLength="107.2" class="f-small c-quiet">works out the file's</text>
+<text x="76" y="166.5" textLength="113.1" class="f-small c-quiet">size and fingerprint,</text>
+<text x="76" y="183" textLength="81" class="f-small c-quiet">asks for a link,</text>
+<text x="76" y="199.5" textLength="76" class="f-small c-quiet">sends the file</text>
+<rect x="314" y="101.5" width="226" height="124" rx="10" class="shade"/>
+<rect x="314" y="100" width="226" height="124" rx="10" class="card marked"/>
+<rect x="326" y="147" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(331.4 152.4) scale(0.8)" class="icon s-white"><path d="M12.6 8.8L4 17.4 6.6 20l8.6-8.6M10.4 6.6l3.2-3 6.8 6.8-3 3.2z"/></g>
+<text x="366" y="133.5" textLength="77.4" class="f-bold c-ink">The link tool</text>
+<text x="366" y="150" textLength="118.3" class="f-small c-quiet">writes down size and</text>
+<text x="366" y="166.5" textLength="128.9" class="f-small c-quiet">fingerprint; gives a link</text>
+<text x="366" y="183" textLength="143.6" class="f-small c-quiet">with a secret, for one file,</text>
+<text x="366" y="199.5" textLength="74.7" class="f-small c-quiet">for 5 minutes</text>
+<rect x="622" y="101.5" width="184" height="124" rx="10" class="shade"/>
+<rect x="622" y="100" width="184" height="124" rx="10" class="card marked"/>
+<rect x="634" y="147" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(639.4 152.4) scale(0.8)" class="icon s-white"><path d="M9.6 6.2H20M9.6 12H20M9.6 17.8H20M4 6.2l1.2 1.2L7.4 5M4 12l1.2 1.2 2.2-2.4M4 17.8L5.2 19l2.2-2.4"/></g>
+<text x="674" y="133.5" textLength="46.9" class="f-bold c-ink">The log</text>
+<text x="674" y="150" textLength="96.7" class="f-small c-quiet">which link, when,</text>
+<text x="674" y="166.5" textLength="84.9" class="f-small c-quiet">the size, how it</text>
+<text x="674" y="183" textLength="98.9" class="f-small c-quiet">ended; no secret,</text>
+<text x="674" y="199.5" textLength="69" class="f-small c-quiet">no file name</text>
+<rect x="302" y="262" width="250" height="262" rx="14" class="tint-grey"/>
+<rect x="314" y="287.5" width="226" height="124" rx="10" class="shade"/>
+<rect x="314" y="286" width="226" height="124" rx="10" class="card marked"/>
+<rect x="326" y="333" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(331.4 338.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="366" y="319.5" textLength="98.8" class="f-bold c-ink">The public door</text>
+<text x="366" y="336" textLength="120" class="f-small c-quiet">for public links alone;</text>
+<text x="366" y="352.5" textLength="90" class="f-small c-quiet">checks size and</text>
+<text x="366" y="369" textLength="117.9" class="f-small c-quiet">fingerprint as the file</text>
+<text x="366" y="385.5" textLength="50.7" class="f-small c-quiet">comes in</text>
+<rect x="314" y="429.5" width="226" height="82" rx="10" class="shade"/>
+<rect x="314" y="428" width="226" height="82" rx="10" class="card marked"/>
+<rect x="326" y="454" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(331.4 459.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="366" y="465.3" textLength="95.1" class="f-bold c-ink">The apps' door</text>
+<text x="366" y="481.8" textLength="103.3" class="f-small c-quiet">for app links alone</text>
+<rect x="24" y="421.5" width="190" height="98" rx="10" class="shade"/>
+<rect x="24" y="420" width="190" height="98" rx="10" class="card"/>
+<rect x="36" y="454" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 459.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="76" y="440.5" textLength="78.1" class="f-bold c-ink">Another app</text>
+<text x="76" y="457" textLength="91.5" class="f-small c-quiet">the owner's too;</text>
+<text x="76" y="473.5" textLength="95.7" class="f-small c-quiet">copies a file over</text>
+<text x="76" y="490" textLength="91.8" class="f-small c-quiet">with an app link,</text>
+<text x="76" y="506.5" textLength="112.5" class="f-small c-quiet">good for 15 minutes</text>
+<rect x="622" y="355.5" width="184" height="112" rx="10" class="shade"/>
+<rect x="622" y="354" width="184" height="112" rx="10" class="card"/>
+<rect x="634" y="395" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(639.4 400.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="674" y="381.5" textLength="98.5" class="f-bold c-ink">The app's store</text>
+<text x="674" y="398" textLength="93.6" class="f-small c-quiet">holds the file; an</text>
+<text x="674" y="414.5" textLength="105.7" class="f-small c-quiet">upload that fails or</text>
+<text x="674" y="431" textLength="49.8" class="f-small c-quiet">is cut off</text>
+<text x="674" y="447.5" textLength="81.8" class="f-small c-quiet">leaves nothing</text>
+<path d="M214 136L314 136" class="line"/>
+<path d="M309.2 132.4L314 136L309.2 139.6" class="line"/>
+<path d="M314 192L214 192" class="line"/>
+<path d="M218.8 188.4L214 192L218.8 195.6" class="line"/>
+<path d="M540 162L622 162" class="line"/>
+<path d="M617.2 158.4L622 162L617.2 165.6" class="line"/>
+<path d="M100 224L100 343Q100 352 109 352L314 352" class="line"/>
+<path d="M309.2 348.4L314 352L309.2 355.6" class="line"/>
+<path d="M314 308L169 308Q160 308 160 299L160 224" class="line dash"/>
+<path d="M156.4 228.8L160 224L163.6 228.8" class="line"/>
+<path d="M60 420L60 401Q60 392 69 392L314 392" class="line dash"/>
+<path d="M309.2 388.4L314 392L309.2 395.6" class="line"/>
+<path d="M214 469L314 469" class="line"/>
+<path d="M309.2 465.4L314 469L309.2 472.6" class="line"/>
+<path d="M552 292L705 292Q714 292 714 283L714 224" class="line"/>
+<path d="M710.4 228.8L714 224L717.6 228.8" class="line"/>
+<path d="M552 410L622 410" class="line"/>
+<path d="M617.2 406.4L622 410L617.2 413.6" class="line"/>
+<text x="264" y="112" text-anchor="middle" textLength="46.8" class="f-small c-quiet">size and</text>
+<text x="264" y="127" text-anchor="middle" textLength="59.4" class="f-small c-quiet">fingerprint</text>
+<text x="264" y="183" text-anchor="middle" textLength="41.2" class="f-small c-quiet">the link</text>
+<text x="581" y="153" text-anchor="middle" textLength="54.2" class="f-small c-quiet">link made</text>
+<text x="172" y="283" textLength="97.1" class="f-small c-quiet">cut off: try again,</text>
+<text x="172" y="299" textLength="81.7" class="f-small c-quiet">5 tries at most</text>
+<text x="112" y="343" textLength="162.7" class="f-small c-quiet">the file, with the link's secret</text>
+<text x="72" y="383" textLength="179.1" class="f-small c-quiet">an app link at this door: refused</text>
+<text x="258" y="460" text-anchor="middle" textLength="38.8" class="f-small c-quiet">the file</text>
+<text x="628" y="283" text-anchor="middle" textLength="72.7" class="f-small c-quiet">how it ended</text>
+<text x="587" y="401" text-anchor="middle" textLength="38.8" class="f-small c-quiet">the file</text>
+<g class="play" style="animation-name:k0">
+<rect x="23" y="99" width="192" height="126" rx="11" class="ring l-grey"/>
+</g>
+<path d="M214 136L314 136" stroke-dasharray="100" class="play hot l-grey" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="313" y="99" width="228" height="126" rx="11" class="ring l-blue"/>
+</g>
+<path d="M314 192L214 192" stroke-dasharray="100" class="play hot l-grey" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M100 224L100 343Q100 352 109 352L314 352" stroke-dasharray="338.2" class="play hot l-grey" style="animation-name:k6"/>
+<g class="play" style="animation-name:k7"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k8">
+<rect x="313" y="285" width="228" height="126" rx="11" class="ring l-blue"/>
+</g>
+<path d="M552 410L622 410" stroke-dasharray="70" class="play hot l-grey" style="animation-name:k9"/>
+<g class="play" style="animation-name:k10"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k11">
+<rect x="621" y="353" width="186" height="114" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k12">
+<rect x="23" y="419" width="192" height="100" rx="11" class="ring l-grey"/>
+</g>
+<path d="M60 420L60 401Q60 392 69 392L314 392" stroke-dasharray="278.2" class="play hot l-grey" style="animation-name:k13"/>
+<g class="play" style="animation-name:k14"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k15">
+<rect x="313" y="285" width="228" height="126" rx="11" class="ring l-blue"/>
+</g>
+<path d="M552 292L705 292Q714 292 714 283L714 224" stroke-dasharray="226.2" class="play hot l-grey" style="animation-name:k16"/>
+<g class="play" style="animation-name:k17"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k18">
+<rect x="621" y="99" width="186" height="126" rx="11" class="ring l-blue"/>
+</g>
+<path d="M100 224L100 343Q100 352 109 352L314 352" stroke-dasharray="338.2" class="play hot l-grey" style="animation-name:k19"/>
+<g class="play" style="animation-name:k20"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k21">
+<rect x="313" y="285" width="228" height="126" rx="11" class="ring l-blue"/>
+</g>
+<path d="M314 308L169 308Q160 308 160 299L160 224" stroke-dasharray="234.2" class="play hot l-grey" style="animation-name:k22"/>
+<g class="play" style="animation-name:k23"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k24">
+<rect x="23" y="99" width="192" height="126" rx="11" class="ring l-grey"/>
+</g>
+<rect x="448.9" y="89" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="458.9" y="104.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="714.9" y="89" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="724.9" y="104.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="318" y="251" width="154.5" height="22" rx="11" class="on-page"/>
+<text x="328" y="266.2" textLength="120.1" class="f-label c-grey">The app's two doors</text>
+<rect x="448.9" y="275" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="458.9" y="290.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="448.9" y="417" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="458.9" y="432.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
