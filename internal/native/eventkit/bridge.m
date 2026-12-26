@@ -1501,6 +1501,13 @@ static void needGuests(Series *s, NSDictionary *a) {
 
 static NSString *encodedURL(NSDictionary *a) { return parseURL(str(a[@"url"])).absoluteString ?: @""; }
 
+// filesAnswer adds to the answer of a change of files what was on the event before and the copies macOS made.
+static NSMutableDictionary *filesAnswer(NSMutableDictionary *d, NSArray *had, NSArray *made) {
+	d[@"had"] = had;
+	d[@"copies"] = [made valueForKey:@"copy"];
+	return d;
+}
+
 // savedEvent reads an event back from the store, so that the answer says what was kept and not what was asked.
 static NSMutableDictionary *savedEvent(EKEvent *e, NSDictionary *a, NSMutableArray *also) {
 	EKEvent *kept = nil;
@@ -1703,9 +1710,7 @@ static NSArray *draftSteps(NSDictionary *a) {
 		NSMutableDictionary *d = eventDict(e, YES);
 		d[@"encodedURL"] = encodedURL(step);
 		d[@"also"] = also;
-		d[@"had"] = had;
-		d[@"copies"] = [made valueForKey:@"copy"];
-		[out addObject:d];
+		[out addObject:filesAnswer(d, had, made)];
 	}
 	return out;
 }
@@ -1845,12 +1850,10 @@ static id run(NSString *op, NSDictionary *a) {
 		tellGuests(a, e, series, also);
 		tellSharing(a, sharingOf(e.calendar), also);
 		NSMutableDictionary *d = savedEvent(e, a, also);
-		d[@"had"] = had;
 		d[@"hadIds"] = hadIds;
 		d[@"synced"] = @(synced);
 		d[@"protected"] = stillProtected;
-		d[@"copies"] = [made valueForKey:@"copy"];
-		return d;
+		return filesAnswer(d, had, made);
 	}
 	if ([op isEqualToString:@"uploads"]) {
 		EKEvent *e = findEvent(str(a[@"id"]), str(a[@"occurrence"]));
