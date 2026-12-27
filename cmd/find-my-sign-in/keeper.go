@@ -113,7 +113,7 @@ func failure(host string, code int) error {
 	case code == shellNotFound || code == keeperNotThere:
 		return errNotInstalled
 	}
-	return errors.New("the Find My keeper failed")
+	return errors.New("the Find My keeper failed: run the command again, and if it still fails, read its log on the server's Mac with sudo cat /Library/Logs/icloud-mcp/find-my.log")
 }
 
 // keys is the file of the public keys kept, by host; "" is this Mac.

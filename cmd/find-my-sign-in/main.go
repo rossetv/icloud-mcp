@@ -191,7 +191,7 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 		_, err = login.Parse(b) // what the keeper would refuse is not sent
 	}
 	if err != nil {
-		return errors.New("the login from Apple's page is not one that Find My can use")
+		return errors.New("the login from Apple's page is not one that Find My can use: run the command again and sign in once more")
 	}
 	sealed, err := seal.To(key, b, time.Now())
 	if err != nil {
