@@ -141,10 +141,9 @@ func (c Cookie) Valid() bool {
 // Kept reports whether the cookie is on the list of those that are kept.
 func (c Cookie) Kept() bool { return c.Valid() && slices.Contains(keptCookies, c.Name) }
 
-// Trim is the login cut down to what is kept.
-func (l Login) Trim() Login { return l.trim(keepRenewal) }
-
-func (l Login) trim(renewal bool) Login {
+// Trim is the login cut down to what is kept: the listed cookies, and the token
+// that renews it, with its trust token.
+func (l Login) Trim() Login {
 	var kept []Cookie
 	for _, c := range l.Cookies {
 		if c.Kept() {
@@ -152,8 +151,5 @@ func (l Login) trim(renewal bool) Login {
 		}
 	}
 	l.Cookies = kept
-	if !renewal {
-		l.Token, l.LoginURL = Token{}, ""
-	}
 	return l
 }

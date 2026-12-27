@@ -134,7 +134,7 @@ func TestNothingOfALoginIsEverPrinted(t *testing.T) {
 	}
 }
 
-func TestTrimKeepsTheListedCookiesAndTheRenewalOnlyIfAsked(t *testing.T) {
+func TestTrimKeepsTheListedCookiesAndTheRenewal(t *testing.T) {
 	l := invented()
 	l.Cookies = append(l.Cookies,
 		Cookie{Name: "NOT-LISTED", Value: canary, Domain: ".icloud.com", Path: "/"},
@@ -142,19 +142,16 @@ func TestTrimKeepsTheListedCookiesAndTheRenewalOnlyIfAsked(t *testing.T) {
 		Cookie{Name: "X-APPLE-DS-WEB-SESSION-TOKEN", Value: canary, Domain: ".icloud.com", Path: "/"},
 		Cookie{Name: "X-APPLE-WEBAUTH-TOKEN-AND-MORE", Value: canary, Domain: ".icloud.com", Path: "/"},
 		Cookie{Name: "X-APPLE-WEBAUTH-USER", Value: canary, Domain: ".example.com", Path: "/"})
-	want := invented()
-	if got := l.Trim(); !reflect.DeepEqual(got.Cookies, want.Cookies) {
-		t.Error("kept other cookies than the listed ones")
+	if got := l.Trim(); !reflect.DeepEqual(got, invented()) {
+		t.Error("kept other cookies than the listed ones, or lost the renewal")
 	}
-	if got := l.trim(true); got.Token != want.Token || got.LoginURL != want.LoginURL {
-		t.Error("the renewal was dropped")
-	}
-	got := l.trim(false)
-	if got.Token != (Token{}) || got.LoginURL != "" || got.FindURL != want.FindURL {
-		t.Error("the renewal stayed, or more went")
-	}
-	b, _ := got.JSON()
+}
+
+func TestALoginWithoutRenewalIsRead(t *testing.T) {
+	l := invented()
+	l.Token, l.LoginURL = Token{}, ""
+	b, _ := l.JSON()
 	if _, err := Parse(b); err != nil {
-		t.Error("a login without renewal is refused")
+		t.Error("refused", err)
 	}
 }

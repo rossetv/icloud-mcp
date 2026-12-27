@@ -11,6 +11,3 @@ var keptCookies = []string{
 	"X-APPLE-WEBAUTH-FMIP",
 	"X-APPLE-WEBAUTH-VALIDATE",
 }
-
-// keepRenewal says whether the token that renews a lapsed login is kept.
-const keepRenewal = true
