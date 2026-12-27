@@ -3,6 +3,7 @@ package apple
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -55,9 +56,14 @@ type listAnswer struct {
 
 // Devices lists what Apple already has, without waking any device.
 func (c *Client) Devices(ctx context.Context) (List, error) {
-	b, err := c.find(ctx, login.InitPath, "")
-	if err != nil {
+	status, b, err := c.find(ctx, login.InitPath, "")
+	switch {
+	case err != nil:
 		return List{}, err
+	case status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusMisdirectedRequest || status == 450:
+		return List{}, ErrLapsed
+	case status != http.StatusOK:
+		return List{}, ErrBusy
 	}
 	var r listAnswer
 	if json.Unmarshal(b, &r) != nil || r.Content == nil {

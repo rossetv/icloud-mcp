@@ -133,10 +133,10 @@ type clientContext struct {
 }
 
 // find calls Find My at path; an empty device asks for what Apple already has.
-func (c *Client) find(ctx context.Context, path, device string) ([]byte, error) {
+func (c *Client) find(ctx context.Context, path, device string) (int, []byte, error) {
 	u, err := url.Parse(c.login.FindURL)
 	if err != nil {
-		return nil, errAddress
+		return 0, nil, errAddress
 	}
 	u.Path, u.RawPath = path, ""
 	body, err := json.Marshal(map[string]clientContext{"clientContext": {
@@ -144,28 +144,26 @@ func (c *Client) find(ctx context.Context, path, device string) ([]byte, error) 
 		Family: c.family, ShouldLocate: device != "", Device: device, Timezone: "UTC",
 	}})
 	if err != nil {
-		return nil, errDevice
+		return 0, nil, errDevice
 	}
-	status, b, err := c.post(ctx, callTimeout, u, body)
-	if err != nil {
-		return nil, err
-	}
-	switch status {
-	case http.StatusOK:
-		return b, nil
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMisdirectedRequest, 450:
-		return nil, ErrLapsed
-	}
-	return nil, ErrBusy
+	return c.post(ctx, callTimeout, u, body)
 }
 
 // Ask has one device report where it is; the answer comes with a later list.
+// Its failure is never ErrLapsed: a list has just worked, and the next one
+// notices a real lapse.
 func (c *Client) Ask(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" || strings.EqualFold(strings.TrimSpace(id), "all") {
 		return errDevice
 	}
-	_, err := c.find(ctx, login.RefreshPath, id)
-	return err
+	status, _, err := c.find(ctx, login.RefreshPath, id)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return ErrBusy
+	}
+	return nil
 }
 
 // Renew sends the login's token to Apple, in exactly one request.

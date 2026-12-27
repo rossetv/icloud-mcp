@@ -78,7 +78,9 @@ type fakeApple struct {
 	lapsed  bool    // Find My lapses until a renewal succeeds
 	find    outcome // for lists and asks, when not lapsed
 	renew   outcome // for renewals
-	calls   []string
+	// asks is the outcome of asking one device, by its id's end, where it is not find's.
+	asks  map[string]outcome
+	calls []string
 	// fixAt is the time of every location; zero is now.
 	fixAt   time.Time
 	loading int // lists that still say the family is loading
@@ -100,7 +102,11 @@ func (a *fakeApple) RoundTrip(r *http.Request) (*http.Response, error) {
 			} `json:"clientContext"`
 		}
 		_ = json.Unmarshal(body, &b)
-		name, o = "ask:"+strings.TrimPrefix(b.Context.Device, idCanary), a.find
+		device := strings.TrimPrefix(b.Context.Device, idCanary)
+		name, o = "ask:"+device, a.find
+		if own, found := a.asks[device]; found {
+			o = own
+		}
 	default:
 		name, o = "list", a.find
 	}

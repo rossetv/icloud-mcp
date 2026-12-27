@@ -175,6 +175,10 @@ func TestEachStatusOfFindMy(t *testing.T) {
 			t.Error("sent more than once on", status)
 		}
 		c, _ = client(true, reply{status: status})
+		// An ask is never a lapse: the list before it has just worked.
+		if want == ErrLapsed {
+			want = ErrBusy
+		}
 		if err := c.Ask(t.Context(), "x"); !errors.Is(err, want) {
 			t.Error("ask", status, err)
 		}
