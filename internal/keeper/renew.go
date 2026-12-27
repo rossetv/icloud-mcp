@@ -88,7 +88,7 @@ func (k *Keeper) lapsed(ctx context.Context, id, purpose string, c *apple.Client
 	switch {
 	case err == nil:
 		if cookies, jerr := c.Login().JSON(); jerr == nil {
-			_ = k.change(id, func(s *state.State) error { s.Login, s.Tried = cookies, false; return nil })
+			_ = k.change(id, func(s *state.State) error { s.Login = cookies; return nil })
 		}
 		if err = do(ctx, c); errors.Is(err, apple.ErrLapsed) {
 			return k.endNow(id)

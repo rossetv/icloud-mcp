@@ -265,22 +265,3 @@ func TestACallerWhoGivesUpDoesNotCutARenewalOff(t *testing.T) {
 		t.Error("the renewal did not finish")
 	}
 }
-
-func TestARenewalThatWorkedAllowsOneForTheNextLapseThoughItsListWasLost(t *testing.T) {
-	w := newWorld(t)
-	w.signIn()
-	w.lapse()
-	w.apple.set(func(a *fakeApple) {
-		a.onCall = func(name string) {
-			if name == "renew" {
-				a.set(func(a *fakeApple) { a.find = lost })
-			}
-		}
-	})
-	w.check()
-	w.apple.set(func(a *fakeApple) { a.onCall, a.find, a.lapsed = nil, ok, true })
-	w.starts(15 * time.Minute)
-	if st, _ := w.k.load(); w.apple.count("renew") != 2 || !st.Ended.IsZero() || len(st.Renewals) != 2 {
-		t.Error("not renewed again:", w.apple.count("renew"), "renewals, ended", st.Ended)
-	}
-}
