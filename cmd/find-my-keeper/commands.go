@@ -29,6 +29,7 @@ const (
 
 var (
 	errCut        = errors.New("the keeper did not answer: look at the status")
+	errSlow       = errors.New("the keeper did not answer in time: see its log with sudo cat /Library/Logs/icloud-mcp/find-my.log")
 	errTurnedAway = errors.New("the keeper turned this program away, or did not answer")
 	errImpostor   = errors.New("another program answers under the keeper's name")
 )
@@ -69,6 +70,8 @@ func (c caller) Call(ctx context.Context, r findmy.Request) (findmy.Answer, erro
 		return findmy.Answer{}, errCut
 	case errors.Is(err, door.ErrCut):
 		return findmy.Answer{}, errTurnedAway
+	case errors.Is(err, context.DeadlineExceeded):
+		return findmy.Answer{}, errSlow
 	case err != nil:
 		return findmy.Answer{}, errors.New("the keeper could not be asked")
 	}
@@ -154,6 +157,11 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 		// Cut off twice: whether it was done cannot be told.
 		_, _ = fmt.Fprintln(stderr, "the login may not have been removed: the keeper did not answer, so look at the status")
 		return exitNoKeeper
+	case errors.Is(err, errSlow) && cmd.name == "remove-login":
+		_, _ = fmt.Fprintln(stderr, "the login may not have been removed: "+errSlow.Error())
+		return exitFailed
+	case errors.Is(err, errSlow):
+		return fail(exitFailed, errSlow.Error())
 	case errors.Is(err, errCut):
 		return fail(exitFailed, errCut.Error())
 	case errors.Is(err, findmy.ErrWire), a.Fault == findmy.FaultWire:
