@@ -14,13 +14,13 @@ sudo deploy/install.sh --version "$V" --sha256 "$SHA" --identity "iCloud MCP Loc
 Your settings stay, and [Find My](find-my.md), if set up, is updated with the app. If the new version does not hold up,
 the old one comes back by itself:
 
-To go back to a version from before [Find My](find-my.md), first take `find_my` out of `config.json`: that version does
-not start with a setting it does not know. The keeper stays installed, and with the setting gone asks Apple nothing.
-
 ![An update checks the release, stops the old app and swaps in the new one. If a step fails, the old app stays or comes back. Exit codes: 0 updated, 1 nothing touched, 5 try again later, 3 rolled back, 4 the service is down.](images/update.svg)
 
 Exit code 2 is a wrong option. A first install that fails has no old app to go back to: it removes what it added and
 exits 1, or 4 if it could not.
+
+To go back to a version from before [Find My](find-my.md), first take `find_my` out of `config.json`: that version does
+not start with a setting it does not know. The keeper stays installed, and with the setting gone asks Apple nothing.
 
 ## Update with no one at the screen
 

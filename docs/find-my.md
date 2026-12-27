@@ -36,7 +36,8 @@ Once, on the server's Mac, after [installing or updating](../README.md#install):
 
    If you installed with `--label`, pass the same `--label` here, or the app is not restarted.
 
-   Exit status 6 means Find My could not be set up and the app runs as before.
+   Exit status 6 means Find My could not be set up and the app runs as before. Exit status 4 means the app did not come
+   up after the restart, as also happens with a wrong or forgotten `--label`.
 
 Once, on your laptop, which must be a Mac with Google Chrome and cosign 3 (`brew install cosign`). The server's Mac
 needs Remote Login turned on, for the user the server runs as:
@@ -137,7 +138,7 @@ Signing in and staying signed in:
 - A sign-in that asks for a security key in the temporary window is untested.
 - Moving the login from laptop to server is tried only between two Macs on one network.
 - After about 8 to 20 minutes without contact the login has to be renewed, at most 6 times in 24 hours; then Find My
-  pauses.
+  pauses. Signing in again does not reset that count.
 - Renewal is proven only 20 minutes after a sign-in: after an outage of about 15 minutes, an older login may need a new
   sign-in. A login refused with no outage gets the same: one renewal, then it ends.
 - Apple may send you an email about a renewal, and has locked accounts that used similar tools.
