@@ -1405,6 +1405,23 @@ status=$?
 case "$out" in *"run it without sudo"*) ;; *) fail "attack with sudo, without --root: not said: $out" ;; esac
 called '^launchctl ' && fail "attack with sudo, without --root: steered a job"
 
+# --- the attack script's verdicts, each on a keeper that answers as told: only the functions of the
+# attempts are run, since the whole script would knock on this Mac's real doors and debug a program.
+attack() { # the function, the keeper; output in $out
+	# shellcheck disable=SC2016 # the inner shell expands its arguments
+	out="$(T="$T" PATH="$stubs:$PATH" /bin/bash -c 'set -uo pipefail
+		eval "$(sed -n "/^held_n=0/,/^tmp=/p; /^turned_away()/,/^}/p; /^$2()/,/^}/p" "$1")"
+		keeper="$3" label=io.github.rossetv.icloud-mcp.find-my keeper_user=_icloudmcp data_dir="$T/none" request_log="$T/none"
+		"$2"' sh "$deploy/test/find-my-attack.sh" "$1" "$2" 2>&1)"
+}
+# A keeper that is not there saw nothing of the unreadable login, so nothing got through.
+fresh
+echo exits >"$T/ctl/keeper"
+fake_keeper "$T/keeper" A
+attack attack_commands "$T/keeper"
+case "$out" in *OPEN*) fail "attack, keeper down: said a way in is open: $out" ;; esac
+case "$out" in *"not tried  [L1] an unreadable sealed login"*"gave no answer"*) ;; *) fail "attack, keeper down: the unreadable login not said as not tried: $out" ;; esac
+
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \
 	"Library/Logs/icloud-mcp/find-my-requests.log" "Library/LaunchDaemons/$label.find-my.plist"; do
