@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -434,5 +435,44 @@ func TestAYearOfPointsIsAnsweredInUnderASecond(t *testing.T) {
 	// Two answers, each over the whole year.
 	if took := time.Since(began); took > 2*time.Second {
 		t.Fatal("took", took)
+	}
+}
+
+func TestRecordingAndDeletingDoNotFailWhileThePastIsAskedFor(t *testing.T) {
+	s := track(t, fix(at(10, 0), 10, 20))
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	for _, ask := range []func() error{
+		func() error { _, err := s.LastVisit(ctx, samRef, 10, 20, 100); return err },
+		func() error { _, err := s.Timeline(ctx, samRef, at(9, 0), at(11, 0)); return err },
+		func() error { _, err := s.Devices(ctx); return err },
+		func() error { return Inspect(s.path, key) },
+	} {
+		asking.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := ask(); err != nil {
+					t.Error("asking:", err)
+					return
+				}
+			}
+		})
+	}
+	defer asking.Wait()
+	defer close(stop)
+	for i := range 40 {
+		p := fix(at(10, 1+i), 10, 20)
+		if n := record(t, s, p.At, sam(p), alex(nil)); n != 1 {
+			t.Fatal("added", n)
+		}
+		if i%10 == 9 {
+			if err := s.Delete(ctx, Ref(key, "apple-alex")); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

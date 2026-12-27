@@ -72,9 +72,10 @@ type Store struct {
 	box  box
 }
 
-// writing keeps a deletion from falling between what a write read and what it
-// writes; one process at a time uses the file.
-var writing sync.Mutex
+// using lets one caller at a time at the file: SQLite fails a write at once,
+// without waiting, when this process is also reading it, and taking back a
+// killed writer's journal is a write too. One process at a time uses the file.
+var using sync.Mutex
 
 // Open opens the history, making the file when there is none. ErrOtherKey,
 // ErrNewer and ErrDamaged are returned before anything is written.
@@ -83,8 +84,8 @@ func Open(path string, key [32]byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	writing.Lock()
-	defer writing.Unlock()
+	using.Lock()
+	defer using.Unlock()
 	if err := s.ensure(context.Background()); err != nil {
 		return nil, err
 	}
@@ -98,6 +99,8 @@ func Inspect(path string, key [32]byte) error {
 	if err != nil {
 		return err
 	}
+	using.Lock()
+	defer using.Unlock()
 	has, err := s.check(context.Background())
 	if err == nil && !has {
 		return ErrNone
@@ -107,8 +110,8 @@ func Inspect(path string, key [32]byte) error {
 
 // DeleteFile removes all history, whatever key sealed it.
 func DeleteFile(path string) error {
-	writing.Lock()
-	defer writing.Unlock()
+	using.Lock()
+	defer using.Unlock()
 	// The journal first: left beside a new file it could be replayed into it.
 	for _, p := range []string{path + "-journal", path} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -324,8 +327,8 @@ func (s *Store) sealAbout(id int64, a about) []byte {
 // nothing is new. A location is kept only if its time is after the device was
 // first seen, after the last one kept, and not ahead of now.
 func (s *Store) Record(ctx context.Context, now time.Time, seen []Sighting) (added int, err error) {
-	writing.Lock()
-	defer writing.Unlock()
+	using.Lock()
+	defer using.Unlock()
 	if err := s.ensure(ctx); err != nil {
 		return 0, err
 	}
@@ -447,6 +450,8 @@ func remove(ctx context.Context, exec sqlitewrite.Exec, id int64) error {
 
 // Devices lists the recorded devices, each under the ref of its newest alias.
 func (s *Store) Devices(ctx context.Context) ([]Device, error) {
+	using.Lock()
+	defer using.Unlock()
 	if has, err := s.check(ctx); err != nil || !has {
 		return nil, err
 	}
@@ -494,8 +499,8 @@ func (s *Store) find(ctx context.Context, db *sqlite.DB, ref string) (id int64, 
 
 // Delete removes one device and all that is recorded of it.
 func (s *Store) Delete(ctx context.Context, ref string) error {
-	writing.Lock()
-	defer writing.Unlock()
+	using.Lock()
+	defer using.Unlock()
 	has, err := s.check(ctx)
 	if err != nil {
 		return err
@@ -516,8 +521,8 @@ func (s *Store) Delete(ctx context.Context, ref string) error {
 
 // DeleteAll removes every device and gives the space back.
 func (s *Store) DeleteAll(ctx context.Context) error {
-	writing.Lock()
-	defer writing.Unlock()
+	using.Lock()
+	defer using.Unlock()
 	if has, err := s.check(ctx); err != nil || !has {
 		return err
 	}

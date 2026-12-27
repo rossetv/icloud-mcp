@@ -268,6 +268,8 @@ func (b *builder) finish(from, to, since time.Time) []Part {
 // Timeline says where the device was between from and to. The parts cover the
 // period in order without overlap.
 func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (Timeline, error) {
+	using.Lock()
+	defer using.Unlock()
 	var t Timeline
 	has, err := s.check(ctx)
 	if err != nil {
@@ -309,6 +311,8 @@ func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (T
 
 // LastVisit finds the newest run of points within radius metres of the place.
 func (s *Store) LastVisit(ctx context.Context, ref string, lat, lon, radius float64) (Visit, error) {
+	using.Lock()
+	defer using.Unlock()
 	var v Visit
 	has, err := s.check(ctx)
 	if err != nil {
