@@ -459,6 +459,9 @@ func TestFindToolsAreAsTheyWereWhenOff(t *testing.T) {
 	}
 
 	on := greet(t, newHandler(t, testDeps(&fakeAudit{}, allTools(t)...))).Instructions
+	if !strings.Contains(on, "nothing watches by itself") {
+		t.Errorf("instructions lack that watching is up to Claude: %q", on)
+	}
 	if !strings.Contains(on, "only when the owner asks in the chat") {
 		t.Errorf("instructions lack the rule on passing locations on: %q", on)
 	}
