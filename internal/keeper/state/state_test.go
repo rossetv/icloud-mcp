@@ -118,6 +118,10 @@ func TestStateThatCannotBeReadIsLeftAsItIs(t *testing.T) {
 			t.Errorf("%s: the file was changed", name)
 		}
 	}
+	// The cases come in any order, and the last may have left a good file.
+	if err := os.WriteFile(filepath.Join(dir, stateFile), changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Reset(); err != nil {
 		t.Fatal(err)
 	}
