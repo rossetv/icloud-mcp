@@ -93,6 +93,9 @@ func (k *Keeper) devices(ctx context.Context) findmy.Answer {
 // shows says whether the app may have anything of a recorded device: with family
 // off none of the family's, and a mark that could not be read counts as theirs.
 func (k *Keeper) shows(family bool, err error) bool {
+	if !k.o.Settings.Family && err != nil && !errors.Is(err, history.ErrNoDevice) {
+		k.o.Log.Error("a device's mark could not be read", "error", err)
+	}
 	return k.o.Settings.Family || !family && err == nil
 }
 

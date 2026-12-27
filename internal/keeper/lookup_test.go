@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,5 +122,13 @@ func TestWithFamilyOffARecordThatCannotBeReadCountsAsFamily(t *testing.T) {
 	}
 	if a := w.app(findmy.Request{Ask: findmy.AskLastVisit, Device: own, Latitude: 10, Longitude: 20}); a.Fault != findmy.FaultNoDevice {
 		t.Error("last visit:", a.Fault)
+	}
+	// The answer is as for no device, so only the log tells the two apart.
+	if n := strings.Count(w.log.String(), "mark could not be read"); n != 2 {
+		t.Error("the failed reads are logged", n, "times")
+	}
+	w.app(findmy.Request{Ask: findmy.AskLastVisit, Device: "000000000000", Latitude: 10, Longitude: 20})
+	if n := strings.Count(w.log.String(), "mark could not be read"); n != 2 {
+		t.Error("a device that is not recorded is logged as a failed read")
 	}
 }
