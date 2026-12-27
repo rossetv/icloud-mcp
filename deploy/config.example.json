@@ -19,8 +19,7 @@
   "upload_secret_file": "",
   "find_my": {
     "on": false,
-    "family": false,
-    "family_history_days": 90
+    "family": false
   },
   "limits": {
     "max_request_bytes": 41943040,

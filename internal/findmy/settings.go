@@ -3,7 +3,6 @@ package findmy
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,27 +14,18 @@ import (
 type Settings struct {
 	On     bool `json:"on"`
 	Family bool `json:"family"` // false: Apple is not even asked for family devices
-	// FamilyHistoryDays is how long family history is kept; 0 records none.
-	FamilyHistoryDays int `json:"family_history_days"`
 }
 
-const (
-	defaultFamilyHistoryDays = 90
-	maxFamilyHistoryDays     = 36500
-	maxConfigBytes           = 1 << 20
-)
+const maxConfigBytes = 1 << 20
 
 // ParseSettings reads the find_my object; an absent one is off.
 func ParseSettings(raw json.RawMessage) (Settings, error) {
-	s := Settings{FamilyHistoryDays: defaultFamilyHistoryDays}
+	var s Settings
 	if len(raw) == 0 || string(raw) == "null" {
 		return s, nil
 	}
 	if !strict(raw, &s) {
-		return Settings{}, errors.New("find_my: must be an object with on, family and family_history_days, and nothing else")
-	}
-	if s.FamilyHistoryDays < 0 || s.FamilyHistoryDays > maxFamilyHistoryDays {
-		return Settings{}, fmt.Errorf("find_my.family_history_days: must be between 0 and %d", maxFamilyHistoryDays)
+		return Settings{}, errors.New("find_my: must be an object with on and family, and nothing else")
 	}
 	return s, nil
 }

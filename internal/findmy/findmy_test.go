@@ -63,7 +63,7 @@ func TestEncodeRefusesTooLarge(t *testing.T) {
 }
 
 func TestParseSettings(t *testing.T) {
-	off := Settings{FamilyHistoryDays: 90}
+	off := Settings{}
 	cases := []struct {
 		name, in string
 		want     Settings
@@ -73,11 +73,7 @@ func TestParseSettings(t *testing.T) {
 		{"null", `null`, off, ""},
 		{"empty", `{}`, off, ""},
 		{"off", `{"on":false}`, off, ""},
-		{"on", `{"on":true,"family":true,"family_history_days":1}`, Settings{On: true, Family: true, FamilyHistoryDays: 1}, ""},
-		{"no family history", `{"family_history_days":0}`, Settings{}, ""},
-		{"longest", `{"family_history_days":36500}`, Settings{FamilyHistoryDays: 36500}, ""},
-		{"too long", `{"family_history_days":36501}`, Settings{}, "family_history_days"},
-		{"negative", `{"family_history_days":-1}`, Settings{}, "family_history_days"},
+		{"on", `{"on":true,"family":true}`, Settings{On: true, Family: true}, ""},
 		{"unknown field", `{"on":true,"familly":true}`, Settings{}, "nothing else"},
 		{"wrong type", `{"on":"yes"}`, Settings{}, "nothing else"},
 		{"not an object", `true`, Settings{}, "nothing else"},

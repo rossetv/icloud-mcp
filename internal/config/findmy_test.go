@@ -26,11 +26,11 @@ func TestLoadFindMy(t *testing.T) {
 			t.Errorf("%q: got %+v, %q, %v; want off and no requirement", object, cfg.FindMy, cfg.FindMyKeeper, err)
 		}
 	}
-	cfg, err := e.load(t, e.findMy(`{"on":true,"family_history_days":7}`))
-	if err != nil || !cfg.FindMy.On || cfg.FindMy.Family || cfg.FindMy.FamilyHistoryDays != 7 || cfg.FindMyKeeper != `identifier "x"` {
+	cfg, err := e.load(t, e.findMy(`{"on":true,"family":true}`))
+	if err != nil || !cfg.FindMy.On || !cfg.FindMy.Family || cfg.FindMyKeeper != `identifier "x"` {
 		t.Errorf("got %+v, %q, %v", cfg.FindMy, cfg.FindMyKeeper, err)
 	}
-	for _, object := range []string{`{"family_history_days":36501}`, `{"on":true,"other":1}`} {
+	for _, object := range []string{`{"family":"yes"}`, `{"on":true,"other":1}`} {
 		if _, err := e.load(t, e.findMy(object)); err == nil || !strings.Contains(err.Error(), "find_my") {
 			t.Errorf("%q: got %v, want a refusal naming find_my", object, err)
 		}
