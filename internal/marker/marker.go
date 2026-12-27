@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/atomicfile"
 )
 
 var validName = regexp.MustCompile(`^[a-z0-9-]+$`)
@@ -82,7 +84,7 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("marker directory: %w", err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".tmp-") {
+		if strings.HasPrefix(e.Name(), atomicfile.TempPrefix) {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -130,31 +132,7 @@ func (s *Store) Set(name string, pos Position) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tmp, err := os.CreateTemp(s.dir, ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("marker write: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("marker write: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("marker write: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("marker write: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), p); err != nil {
-		return fmt.Errorf("marker write: %w", err)
-	}
-	d, err := os.Open(s.dir)
-	if err != nil {
-		return fmt.Errorf("marker write: %w", err)
-	}
-	defer func() { _ = d.Close() }()
-	if err := d.Sync(); err != nil {
+	if err := atomicfile.Write(p, b); err != nil {
 		return fmt.Errorf("marker write: %w", err)
 	}
 	return nil
