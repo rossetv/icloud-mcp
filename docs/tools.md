@@ -31,7 +31,10 @@ The `findmy_` tools are there once you [turn Find My on](find-my.md), and change
 In Claude, open Customize > Connectors > the connector > Tool permissions. You may let the "Looks" and "Adds or moves"
 tools always run, the copy tools, `create_handed_file_link` and `create_upload_link` among them: none of them sends
 anything to anybody, though people you share a calendar or folder with see what is added there. Among the "Looks" tools
-are those of [Find My](find-my.md), which say where you and your family are.
+are those of [Find My](find-my.md), which say where you and your family are. With Find My on, make one exception: a
+location written into a shared calendar, list or folder reaches others without a send, so keep `calendar_create_event`,
+`reminder_create`, `notes_create`, `drive_create_file`, `drive_create_folder` and `drive_move` on needs approval
+([why](../SECURITY.md#a-message-that-tries-to-have-you-looked-up)).
 
 `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
 which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
