@@ -135,14 +135,14 @@ func (s *Store) Update(change func(*State) error) error {
 		return errors.New("the Find My state cannot be written: it does not encode")
 	}
 	head := []byte{version}
-	if err := atomicfile.Write(s.path(), s.aead.Seal(head, nil, plain, head)); err != nil {
+	if err := atomicfile.Write(s.path(),s.aead.Seal(head, nil, plain, head)); err != nil {
 		return fmt.Errorf("writing the Find My state: %w", err)
 	}
 	return nil
 }
 
-// Reset removes a state that cannot be read, and refuses any other: the counts
-// that the limits rest on go with the file.
+// Reset removes a state that cannot be read, a newer version's included, and
+// refuses any other: the counts that the limits rest on go with the file.
 func (s *Store) Reset() error {
 	release, err := writeLock(s.dir)
 	if err != nil {
@@ -151,7 +151,7 @@ func (s *Store) Reset() error {
 	defer release()
 	if _, err := s.Load(); err == nil {
 		return errors.New("the Find My state can be read, so it is not removed")
-	} else if !errors.Is(err, ErrUnreadable) {
+	} else if !errors.Is(err, ErrUnreadable) && !errors.Is(err, ErrNewer) {
 		return err
 	}
 	if err := os.Remove(s.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {

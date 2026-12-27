@@ -222,32 +222,47 @@ func TestALoginRemovedDuringACheckStaysRemoved(t *testing.T) {
 }
 
 func TestAnUnreadableStateIsOnlyRemovedByRemoveLogin(t *testing.T) {
-	w := newWorld(t)
-	w.signIn()
-	w.check()
-	path := filepath.Join(w.dir, "state")
-	damaged := []byte{1, 2, 3}
-	if err := os.WriteFile(path, damaged, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w.apple.set(func(a *fakeApple) { a.calls = nil })
-	for _, r := range []findmy.Request{{Ask: findmy.AskDevices}, {Ask: findmy.AskLocate}, {Ask: findmy.AskHistory}, {Ask: findmy.AskLastVisit}, {Ask: findmy.AskHealth}} {
-		if a := w.app(r); a.Fault != findmy.FaultDamaged {
-			t.Error(r.Ask, "answered", a.Fault)
-		}
-	}
-	w.check()
-	if a := w.save(w.sealed()); a.Fault != findmy.FaultDamaged {
-		t.Error("saveLogin answered", a.Fault)
-	}
-	if b, _ := os.ReadFile(path); string(b) != string(damaged) || w.apple.total() != 0 {
-		t.Fatal("something other than remove-login wrote the state or called Apple")
-	}
-	if a := w.command(findmy.Request{Ask: findmy.AskRemoveLogin}); a.Fault != "" {
-		t.Fatal("remove", a.Fault)
-	}
-	if a := w.ask(findmy.AskDevices); a.Fault != findmy.FaultNotSignedIn {
-		t.Error("after removing:", a.Fault)
+	t.Parallel()
+	// The first byte of the file is its version.
+	for name, c := range map[string]struct {
+		file  []byte
+		fault findmy.Fault
+	}{
+		"damaged": {[]byte{1, 2, 3}, findmy.FaultDamaged},
+		"newer":   {[]byte{2, 2, 3}, findmy.FaultNewer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.signIn()
+			w.check()
+			before := w.sealed()
+			path := filepath.Join(w.dir, "state")
+			if err := os.WriteFile(path, c.file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w.apple.set(func(a *fakeApple) { a.calls = nil })
+			for _, r := range []findmy.Request{{Ask: findmy.AskDevices}, {Ask: findmy.AskLocate}, {Ask: findmy.AskHistory}, {Ask: findmy.AskLastVisit}, {Ask: findmy.AskHealth}} {
+				if a := w.app(r); a.Fault != c.fault {
+					t.Error(r.Ask, "answered", a.Fault)
+				}
+			}
+			w.check()
+			if a := w.save(before); a.Fault != c.fault {
+				t.Error("saveLogin answered", a.Fault)
+			}
+			if b, _ := os.ReadFile(path); string(b) != string(c.file) || w.apple.total() != 0 {
+				t.Fatal("something other than remove-login wrote the state or called Apple")
+			}
+			if a := w.command(findmy.Request{Ask: findmy.AskRemoveLogin}); a.Fault != "" {
+				t.Fatal("remove", a.Fault)
+			}
+			if a := w.save(before); a.Fault != findmy.FaultOldLogin {
+				t.Error("sealed before the removal:", a.Fault)
+			}
+			if a := w.ask(findmy.AskDevices); a.Fault != findmy.FaultNotSignedIn {
+				t.Error("after removing:", a.Fault)
+			}
+		})
 	}
 }
 

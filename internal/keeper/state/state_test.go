@@ -369,16 +369,20 @@ func TestResetRemovesOnlyAStateThatCannotBeRead(t *testing.T) {
 	path := filepath.Join(dir, stateFile)
 	save(t, s, func(st *State) { st.ID = "one" })
 	good := readFile(t, dir)
-	for name, file := range map[string][]byte{"good": good, "newer": append([]byte{version + 1}, good[1:]...)} {
-		if err := os.WriteFile(path, file, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Reset(); err == nil || !bytes.Equal(readFile(t, dir), file) {
-			t.Errorf("%s: removed, or no error: %v", name, err)
-		}
+	if err := s.Reset(); err == nil || !bytes.Equal(readFile(t, dir), good) {
+		t.Errorf("good: removed, or no error: %v", err)
+	}
+	if err := os.WriteFile(path, append([]byte{version + 1}, good[1:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reset(); err != nil {
+		t.Errorf("newer: %v", err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("newer: not removed")
 	}
 	// A folder in the file's place cannot be read, but could be removed.
-	if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700)); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	err := s.Reset()

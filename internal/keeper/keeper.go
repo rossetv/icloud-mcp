@@ -246,15 +246,17 @@ func (k *Keeper) status() findmy.Answer {
 	return a
 }
 
-// removeLogin forgets the login, also one in a state that cannot be read.
-// Nothing sealed before now can bring one back. The limits stay counted.
+// removeLogin forgets the login, also one in a state that cannot be read, a
+// newer version's included. Nothing sealed before now can bring one back. The
+// limits stay counted where the state could be read. A fault means it was not
+// removed.
 func (k *Keeper) removeLogin() findmy.Answer {
 	if err := k.ready(); err != nil {
 		return fault(findmy.FaultDamaged)
 	}
 	// Only a state that was read and found unreadable is removed, never one
 	// that the disk would not give. Any other is emptied, and keeps the counts.
-	if _, err := k.store.Load(); errors.Is(err, state.ErrUnreadable) {
+	if _, err := k.store.Load(); errors.Is(err, state.ErrUnreadable) || errors.Is(err, state.ErrNewer) {
 		if err := k.store.Reset(); err != nil {
 			k.o.Log.Error("the state could not be removed", "error", err)
 			return fault(findmy.FaultDamaged)
