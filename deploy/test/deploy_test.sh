@@ -1297,7 +1297,7 @@ called '^launchctl bootout' && fail "keeper with an entitlement: stopped the ser
 # --- links at the keeper's paths are refused.
 for rel in "Library/PrivilegedHelperTools/$label.find-my" "Library/LaunchDaemons/$label.find-my.plist" \
 	"Library/Application Support/icloud-mcp/find-my-keeper.req" "private/var/db/icloud-mcp-find-my" \
-	"Library/Logs/icloud-mcp/find-my-requests.log"; do
+	"Library/Logs/icloud-mcp/find-my-requests.log" "Library/Logs/icloud-mcp/find-my.log"; do
 	fresh
 	mkdir -p "$(dirname "$mac/$rel")" "$T/target"
 	ln -s "$T/target" "$mac/$rel"
@@ -1327,6 +1327,15 @@ enable
 daemon_arguments "--find-my"
 [ "$(plist_value StartInterval)" = 300 ] || fail "--find-my: no StartInterval"
 grep -qF "./find-my-sign-in testowner@HOST --key $(printf 'A%.0s' {1..43})" <<<"$out" || fail "--find-my: not the laptop's command: $out"
+# Run as printed, in a shell a Mac gives, where only the download lies: not executable, under its own name.
+mkdir "$T/laptop"
+printf '#!/bin/sh\necho "signed in: $*"\n' >"$T/laptop/find-my-sign-in-1.2.3-darwin-arm64"
+: >"$T/laptop/find-my-sign-in-1.2.3-darwin-arm64.sigstore.json"
+command="$(grep -F -- '--key ' <<<"$out")"
+for again in first second; do
+	[ "$(cd "$T/laptop" && zsh -fc "$command" 2>&1)" = "signed in: testowner@HOST --key $(printf 'A%.0s' {1..43})" ] ||
+		fail "--find-my: the laptop's command does not run ($again time): $command"
+done
 kick_at="$(grep -n "^launchctl kickstart -k gui/4242/$label\$" "$T/calls" | cut -d: -f1)"
 status_at="$(grep -n "^keeper status" "$T/calls" | cut -d: -f1)"
 [ -n "$kick_at" ] && [ -n "$status_at" ] && [ "$status_at" -lt "$kick_at" ] || fail "--find-my: app not restarted after the keeper answered"
@@ -1355,6 +1364,7 @@ echo exits >"$T/ctl/keeper"
 enable
 [ "$status" = 6 ] && [ "$(plist_value Marker)" = old-daemon ] && [ -e "$T/keeper-loaded" ] && [ "$(cat "$keeper_req")" = old-requirement ] ||
 	fail "--find-my over an old daemon fails: it was not put back: $status $out"
+case "$out" in *"so does Find My's keeper"*) ;; *) fail "--find-my over an old daemon fails: not said that it runs: $out" ;; esac
 
 # --- --find-my approves only the app the installer put there: whole, root's, and signed with the
 # keeper's certificate.
@@ -1393,6 +1403,42 @@ enable
 [ "$status" = 4 ] || fail "--find-my, app stays down: exit $status, not 4: $out"
 case "$out" in *"the app is not running"*"$config_dir/config.json"*) ;; *) fail "--find-my, app stays down: not said: $out" ;; esac
 case "$out" in *"Find My is set up"*) fail "--find-my, app stays down: said it is set up" ;; esac
+
+# --- the attack script as root without --root does nothing: as root it would stop the keeper.
+fresh
+out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$deploy/test/find-my-attack.sh" 2>&1)"
+status=$?
+[ "$status" = 2 ] || fail "attack with sudo, without --root: exit $status, not 2: $out"
+case "$out" in *"run it without sudo"*) ;; *) fail "attack with sudo, without --root: not said: $out" ;; esac
+called '^launchctl ' && fail "attack with sudo, without --root: steered a job"
+
+# --- --find-my refuses a link at any path it writes, and leaves its target alone.
+for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \
+	"Library/Logs/icloud-mcp/find-my-requests.log" "Library/LaunchDaemons/$label.find-my.plist"; do
+	installed
+	set_find_my true
+	echo keep >"$T/target"
+	ln -s "$T/target" "$mac/$rel"
+	enable
+	[ "$status" = 1 ] || fail "--find-my, link at $rel: exit $status, not 1: $out"
+	case "$out" in *"is a symbolic link"*) ;; *) fail "--find-my, link at $rel: not said: $out" ;; esac
+	[ "$(cat "$T/target")" = keep ] || fail "--find-my, link at $rel: its target was written"
+	called '^(dscl \. -create|launchctl|install|chown|chflags) ' && fail "--find-my, link at $rel: changed something"
+done
+
+# --- a group of the keeper's name with an id of a person's, or a password, is left alone.
+for spoiled in "PrimaryGroupID 501" "Password ********"; do
+	fresh
+	set_find_my true
+	mkdir -p "$T/ds/Groups/_icloudmcp"
+	echo 499 >"$T/ds/Groups/_icloudmcp/PrimaryGroupID"
+	echo '*' >"$T/ds/Groups/_icloudmcp/Password"
+	echo "${spoiled#* }" >"$T/ds/Groups/_icloudmcp/${spoiled%% *}"
+	run install.sh "${install_args[@]}"
+	[ "$status" = 1 ] || fail "foreign group ($spoiled): exit $status, not 1: $out"
+	case "$out" in *"is not the one this installer makes"*) ;; *) fail "foreign group ($spoiled): no plain message: $out" ;; esac
+	called '^(dscl \. -(create|delete)|tmutil) ' && fail "foreign group ($spoiled): changed it"
+done
 
 # --- the request log is rotated with the audit log, and a large find-my.log emptied.
 fresh
@@ -1435,6 +1481,24 @@ echo '^dscl \. -delete /Users/' >"$T/ctl/fail-at"
 run uninstall.sh --user testowner --purge
 [ "$status" = 1 ] && [ ! -e "$data" ] && [ ! -e "$config_dir" ] || fail "purge, user stays: $status $out"
 case "$out" in *"could not be removed"*) ;; *) fail "purge, user stays: not said: $out" ;; esac
+
+# A folder that cannot be removed keeps the user whose files are in it.
+installed
+set_find_my true
+enable
+echo '^rm -rf .*/icloud-mcp-find-my$' >"$T/ctl/fail-at"
+: >"$T/calls"
+run uninstall.sh --user testowner --purge
+[ "$status" = 1 ] && [ -d "$data" ] && [ -d "$T/ds/Users/_icloudmcp" ] && [ -d "$T/ds/Groups/_icloudmcp" ] ||
+	fail "purge, folder stays: the user went: $status $out"
+# A user of that name that is not the installer's is left.
+for spoiled in "UserShell /bin/zsh" "NFSHomeDirectory /Users/someone"; do
+	fresh
+	make_ds_user "$spoiled"
+	run uninstall.sh --user testowner --purge
+	[ "$status" = 1 ] && [ -d "$T/ds/Users/_icloudmcp" ] || fail "purge, foreign user ($spoiled): removed: $status $out"
+	called '^dscl \. -delete ' && fail "purge, foreign user ($spoiled): deleted something"
+done
 
 # --- the shipped examples parse.
 [ "$(plutil -extract StandardErrorPath raw -o - "$deploy/rotate.plist.example")" = "/Library/Logs/icloud-mcp/rotate.log" ] || fail "rotation job example has no root-owned error log"

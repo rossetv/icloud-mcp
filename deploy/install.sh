@@ -65,7 +65,7 @@ exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
 did not come up after --find-my restarted it: it is down;
 5 the old app or keeper did not stop in time; it was started again and nothing changed (safe to retry
 later);
-6 --find-my: Find My could not be set up: the app runs as before, and Find My does not
+6 --find-my: Find My could not be set up: the app runs as before, and Find My as it did before
 EOF
 	final_status=2
 	exit 2
@@ -571,13 +571,14 @@ restore_keeper() {
 
 # A failed --find-my: the app was never stopped, and the keeper's job goes back as it was.
 undo_find_my() {
-	local ok=1
+	local ok=1 left="and Find My does not"
 	[ "$plist_placed" = 0 ] || stop_keeper || ok=0
 	put_back "$work/before.plist" "$keeper_plist" "$plist_placed" || ok=0
 	put_back "$work/before.req" "$keeper_req" "$req_placed" || ok=0
 	[ "$plist_placed" = 0 ] || start_old_keeper || ok=0
 	[ "$ok" = 1 ] || echo "install.sh: what Find My had before could not all be put back" >&2
-	echo "install.sh: Find My could not be set up: the app runs as before, and Find My does not" >&2
+	[ "$had_daemon$ok" != 11 ] || left="and so does Find My's keeper"
+	echo "install.sh: Find My could not be set up: the app runs as before, $left" >&2
 	final_status=6
 }
 
@@ -1109,9 +1110,10 @@ apply_find_my() {
 		return 0
 	fi
 	cat <<EOF
-Find My is set up. On the computer you sign in on, which needs Chrome, run:
+Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
+release and check it, as docs/find-my.md says. Then run this in the folder it is in:
 
-  ./find-my-sign-in $user@HOST --key $keeper_public_key
+  [ -e find-my-sign-in ] || mv find-my-sign-in-*-darwin-*64 find-my-sign-in; chmod +x find-my-sign-in && ./find-my-sign-in $user@HOST --key $keeper_public_key
 
 HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
 EOF
