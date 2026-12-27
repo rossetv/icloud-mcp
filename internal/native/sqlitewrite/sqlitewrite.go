@@ -51,6 +51,8 @@ func Open(path string) (*DB, error) {
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=DELETE", "PRAGMA secure_delete=ON",
 		"PRAGMA cache_size=-256", "PRAGMA temp_store=MEMORY",
+		// Apple's SQLite otherwise holds 20000 changed pages, whatever cache_size says.
+		"PRAGMA cache_spill=1",
 	} {
 		if err := d.Exec(context.Background(), pragma); err != nil {
 			_ = d.Close()

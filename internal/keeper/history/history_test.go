@@ -374,10 +374,6 @@ func TestKilledWriterChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Apple's SQLite otherwise keeps far more than this in memory.
-	if err := w.Exec(ctx, "PRAGMA cache_spill=1"); err != nil {
-		t.Fatal(err)
-	}
 	_ = w.Tx(ctx, func(exec sqlitewrite.Exec) error {
 		_ = exec(ctx, "DELETE FROM point")
 		_ = exec(ctx, "INSERT INTO meta(name, value) VALUES ('big', randomblob(2000000))")
