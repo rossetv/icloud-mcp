@@ -233,6 +233,12 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 	} else {
 		line("Find My: off, so nothing is asked of Apple")
 	}
+	// Without a key the keeper could not open what it keeps at all, so nothing is known of it.
+	if a.PublicKey == "" {
+		line("Login and history: could not be looked at, since the keeper cannot open its key or its folder: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
+		_, _ = io.WriteString(w, s.Line())
+		return
+	}
 
 	h := a.Health
 	switch a.Fault {
@@ -265,18 +271,15 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		line("Apple has not answered since %s", stamp(since))
 	}
 
-	// Without a key the keeper could not open what it keeps at all.
-	if a.PublicKey != "" {
-		switch a.History {
-		case findmy.FaultNone:
-			s.History = findmy.HistoryGood
-		case findmy.FaultNoDevice:
-			s.History = findmy.HistoryNone
-		case findmy.FaultOtherKey:
-			s.History = findmy.HistoryOtherKey
-		case findmy.FaultNewer:
-			s.History = findmy.HistoryNewer
-		}
+	switch a.History {
+	case findmy.FaultNone:
+		s.History = findmy.HistoryGood
+	case findmy.FaultNoDevice:
+		s.History = findmy.HistoryNone
+	case findmy.FaultOtherKey:
+		s.History = findmy.HistoryOtherKey
+	case findmy.FaultNewer:
+		s.History = findmy.HistoryNewer
 	}
 	switch s.History {
 	case findmy.HistoryGood:

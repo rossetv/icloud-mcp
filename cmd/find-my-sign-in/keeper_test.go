@@ -133,7 +133,7 @@ func TestNobodySignsInWhenTheOtherEndCannotTakeTheLogin(t *testing.T) {
 		}, nil, "remove the login first, with find-my-sign-in " + server + " --remove-login"},
 		{"nor the key it is under", func(r *rig) {
 			r.status(findmy.Status{Wire: findmy.Wire, On: true, Login: findmy.LoginUnreadable})
-		}, nil, "remove the login first"},
+		}, nil, "could not open its key or its folder"},
 		{"not the key given", func(r *rig) { r.status(findmy.Status{Wire: findmy.Wire, On: true, PublicKey: other}) }, nil, "not the one you gave"},
 		{"not the key kept", func(r *rig) {
 			if err := r.keepKey(server, other); err != nil {

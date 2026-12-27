@@ -93,6 +93,11 @@ from getting at your login. An update needs none of this again.
 | History: damaged, or sealed with another key | delete all history, below |
 | History: written by a newer version | update the server |
 
+If the key file itself is damaged, so that the login and history could not be looked at and step 2 fails too, the old
+history cannot be read any more. Delete only the key file, with
+`sudo rm /private/var/db/icloud-mcp-find-my/keys`, run step 2 again for the new key, then `--remove-login` and sign in
+with the command it printed; [delete all history](#delete) to start a new record.
+
 If the keeper does not answer at all, run step 2 again. Read its log with
 `sudo cat /Library/Logs/icloud-mcp/find-my.log`.
 

@@ -221,8 +221,10 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) error {
 		return errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
 		return errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
-	// A keeper that cannot open what it keeps may show no key; another's key is told as such.
-	case s.Login == findmy.LoginUnreadable && (s.PublicKey == key || s.PublicKey == ""):
+	// No key: the keeper opened nothing. Another's key is told as such, further down.
+	case s.PublicKey == "":
+		return errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
+	case s.Login == findmy.LoginUnreadable && s.PublicKey == key:
 		where := ""
 		if host != "" {
 			where = host + " "

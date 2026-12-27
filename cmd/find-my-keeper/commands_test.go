@@ -116,6 +116,10 @@ func TestStatusFollowsTheLoginAndTheHistory(t *testing.T) {
 	if s := c.status(); s.Login != findmy.LoginUnreadable || s.History != findmy.HistoryDamaged || s.PublicKey != "" {
 		t.Errorf("with a damaged key file: %+v", s)
 	}
+	// Nothing was looked at, so nothing is to be deleted.
+	if _, out, _ = c.run("", "status"); strings.Contains(out, "delete-history") || strings.Contains(out, "remove-login") || !strings.Contains(out, "--find-my") {
+		t.Errorf("with a damaged key file it says:\n%s", out)
+	}
 }
 
 func TestARemovalThatFailsSaysTheLoginIsStillThere(t *testing.T) {
