@@ -99,8 +99,9 @@ It says where anything is or was only to the very build of the app that was inst
   are then listed and recorded beside yours. `--status` shows when the login in use was signed in.
 - **Where the login goes.** The keeper's own code connects only to Apple's setup and Find My hosts. macOS holds it to
   port 443 and name lookups, its own folder and request log and a few files to read, with no program to start and no
-  port to listen on, but cannot hold it to a host. If macOS lacks the call for this, the keeper runs without it and
-  logs a warning.
+  port to listen on, but cannot hold it to a host. If macOS lacks the call for this, the keeper acts as if Find My were
+  off: it does not contact Apple or record anything, its log says why, and you can still remove the login and delete the
+  history.
 - **What is kept of the login.** Five cookies, the token that renews it and a trust token if Apple gave one. That is
   less than a full login, but it is not limited to Find My: whoever stole it could renew it into a fuller iCloud
   session. Then [remove the login, choose "Sign Out Of All Browsers" and set a new password](docs/find-my.md#after-a-break-in).

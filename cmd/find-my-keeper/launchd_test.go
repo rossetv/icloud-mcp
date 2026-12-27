@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
+	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
 // The keeper as launchd runs it, confined and behind its real doors, needs a
@@ -31,12 +32,13 @@ func serveAsAgent(root string) {
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	data, config, requests := filepath.Join(root, "data"), filepath.Join(root, "config.json"), filepath.Join(root, "requests.log")
-	err := confineSelf(log, data, config, requests)
+	settings, err := confineSelf(confine.Self, log, data, config, requests,
+		func() (findmy.Settings, error) { return findmy.Settings{On: true}, nil })
 	if err == nil {
 		err = serve(stop, serving{
 			userID: uint32(os.Getuid()), app: os.Getenv("APP_REQUIREMENT"), commands: os.Getenv("COMMANDS_REQUIREMENT"),
 			dir: data, requests: requests, transport: &fakeApple{},
-			settings: func() (findmy.Settings, error) { return findmy.Settings{On: true}, nil },
+			settings: settings,
 			// The test's own names, not the ones an installed keeper holds.
 			listen: func(name, requirement string, uids func(uint32) bool, handle func(context.Context, uint32, []byte) []byte) (closer, error) {
 				return listenDoor(strings.Replace(name, findmy.Door, agentLabel, 1), requirement, uids, handle)

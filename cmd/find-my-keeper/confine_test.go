@@ -21,6 +21,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/findmy/seal"
 	"github.com/rossetv/icloud-mcp/internal/keeper"
+	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
 // With this in the environment the test binary confines itself over that folder.
@@ -58,7 +59,7 @@ func tryConfined(root string) {
 		panic(err)
 	}
 	block, _ := pem.Decode(raw)
-	if err := confineSelf(slog.New(slog.DiscardHandler), data, config, requests); err != nil {
+	if _, err := confineSelf(confine.Self, slog.New(slog.DiscardHandler), data, config, requests, nil); err != nil {
 		fmt.Println(err)
 		return
 	}

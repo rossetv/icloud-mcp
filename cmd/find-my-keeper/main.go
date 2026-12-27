@@ -27,6 +27,7 @@ import (
 	"syscall"
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
+	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -148,13 +149,15 @@ func serveByLaunchd(cmd command, stderr io.Writer) error {
 	}
 	debug.SetMemoryLimit(memoryLimit)
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := confineSelf(log, dataDir, configPath, requestPath); err != nil {
+	settings, err := confineSelf(confine.Self, log, dataDir, configPath, requestPath,
+		func() (findmy.Settings, error) { return findmy.ReadSettings(configPath) })
+	if err != nil {
 		return err
 	}
 	return serve(stop, serving{
 		userID: cmd.userID, app: cmd.app, commands: cmd.ownCaller,
 		dir: dataDir, requests: requestPath,
-		settings: func() (findmy.Settings, error) { return findmy.ReadSettings(configPath) },
+		settings: settings,
 		listen:   listenDoor,
 		log:      log,
 	})

@@ -17,6 +17,7 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/keeper/state"
+	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
 // With ICLOUD_MCP_MEASURE=1 the cost of a start is measured, each in a process
@@ -34,7 +35,7 @@ func measureStart(root string) {
 	m := &mac{dir: root, apple: &fakeApple{devices: 30}, on: true}
 	s := m.serving()
 	began := time.Now()
-	if err := confineSelf(slog.New(slog.DiscardHandler), root, m.requests(), m.requests()); err != nil {
+	if _, err := confineSelf(confine.Self, slog.New(slog.DiscardHandler), root, m.requests(), m.requests(), nil); err != nil {
 		panic(err)
 	}
 	s.settings = func() (findmy.Settings, error) { return findmy.Settings{On: true}, nil }

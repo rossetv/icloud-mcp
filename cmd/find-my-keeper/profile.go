@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
@@ -27,16 +28,19 @@ const profile = `(version 1)
 	(remote tcp "*:443")
 	(literal "/private/var/run/mDNSResponder"))`
 
-// confineSelf gives up, for good, what the keeper does not need.
-func confineSelf(log *slog.Logger, dir, config, requests string) error {
-	err := confine.Self(profile, map[string]string{"DATA": dir, "CONFIG": config, "REQUESTS": requests})
+// settingsFunc reads the setting that serve goes by.
+type settingsFunc = func() (findmy.Settings, error)
+
+// confineSelf gives up, for good, what the keeper does not need, and returns the
+// setting to serve by: read, or off where macOS cannot confine the keeper.
+func confineSelf(self func(string, map[string]string) error, log *slog.Logger, dir, config, requests string, read settingsFunc) (settingsFunc, error) {
+	err := self(profile, map[string]string{"DATA": dir, "CONFIG": config, "REQUESTS": requests})
 	if errors.Is(err, confine.ErrMissing) {
-		// The keeper's own user is the wall; this is the second one.
-		log.Warn("the keeper runs unconfined", "error", err)
-		return nil
+		log.Error("Find My is treated as off and Apple is not contacted, because this macOS has no call to confine the keeper")
+		return func() (findmy.Settings, error) { return findmy.Settings{}, nil }, nil
 	}
 	if err != nil {
-		return fmt.Errorf("the keeper cannot be confined: %w", err)
+		return nil, fmt.Errorf("the keeper cannot be confined: %w", err)
 	}
-	return nil
+	return read, nil
 }

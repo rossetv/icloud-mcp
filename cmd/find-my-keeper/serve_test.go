@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
+	"github.com/rossetv/icloud-mcp/internal/native/confine"
 )
 
 func synctestWait() { synctest.Wait() }
@@ -184,6 +186,50 @@ func TestWhileOffTheLoginAndHistoryCanStillBeRemovedAndAppleIsNotAsked(t *testin
 			t.Errorf("%d requests to Apple while off", got)
 		}
 	})
+}
+
+func TestAKeeperThatCannotBeConfinedActsAsOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMac(t)
+		m.signIn()
+		time.Sleep(10 * time.Minute) // a check is due
+		var said strings.Builder
+		s := m.serving()
+		settings, err := confineSelf(func(string, map[string]string) error { return confine.ErrMissing },
+			slog.New(slog.NewTextHandler(&said, nil)), s.dir, "config.json", s.requests, s.settings)
+		if err != nil || !strings.Contains(said.String(), "no call to confine") {
+			t.Fatalf("%v, logged %q", err, said.String())
+		}
+		s.settings = settings
+		before := m.apple.total()
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		ended := make(chan error, 1)
+		go func() { ended <- serve(ctx, s) }()
+		synctest.Wait()
+
+		devices, _ := m.ask(findmy.Door, user, findmy.Request{Ask: findmy.AskDevices})
+		status, _ := m.ask(findmy.CommandDoor, user, findmy.Request{Ask: findmy.AskStatus})
+		removed, _ := m.ask(findmy.CommandDoor, user, findmy.Request{Ask: findmy.AskRemoveLogin})
+		if devices.Fault != findmy.FaultOff || status.On || status.PublicKey == "" || status.Fault != findmy.FaultNone ||
+			removed.Fault != findmy.FaultNone {
+			t.Errorf("devices %q, status %+v, remove %q", devices.Fault, status, removed.Fault)
+		}
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+		if got := m.apple.total() - before; got != 0 {
+			t.Errorf("%d requests to Apple", got)
+		}
+	})
+}
+
+func TestAnyOtherFailureToConfineStopsTheKeeper(t *testing.T) {
+	_, err := confineSelf(func(string, map[string]string) error { return errors.New("refused") },
+		slog.New(slog.DiscardHandler), "", "", "", nil)
+	if err == nil {
+		t.Error("it went on")
+	}
 }
 
 func TestASettingThatCannotBeReadCountsAsOff(t *testing.T) {
