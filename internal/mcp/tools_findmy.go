@@ -511,9 +511,9 @@ func faultWords(a findmy.Answer, ask string) string {
 		which := "the hour's limit of requests to Apple is used up"
 		switch ask {
 		case findmy.AskLocate:
-			which = "the limit on asking devices is used up (once in 2 minutes for a device, 30 times in 24 hours, and a number of requests to Apple an hour)"
+			which = "the limit on asking devices is used up (once in 2 minutes for a device, 120 times in 24 hours, and a number of requests to Apple an hour)"
 		case findmy.AskHistory:
-			which = "the limit on history is used up (60 days of devices in 24 hours)"
+			which = "the limit on history is used up (400 days of devices in 24 hours)"
 		case findmy.AskLastVisit:
 			which = "the limit on last visits is used up (30 in 24 hours)"
 		}
