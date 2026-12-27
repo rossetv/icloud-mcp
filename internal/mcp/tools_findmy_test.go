@@ -184,7 +184,7 @@ func TestFindLocate(t *testing.T) {
 
 	var out findMyLocateOut
 	decode(t, call(findLocateTool, map[string]any{"device": "Alex"}), &out)
-	if out.Fresh || out.ID != alexID || out.Seen != "1 hour ago" || !strings.Contains(out.Note, "90 seconds") || !strings.Contains(out.Note, "do not ask it again") {
+	if out.Fresh || out.ID != alexID || out.Seen != "1 hour ago" || !strings.Contains(out.Note, "90 seconds") || !strings.Contains(out.Note, "do not ask it again for 2 minutes") {
 		t.Errorf("no fresh location: %+v", out)
 	}
 	if last := k.asked[len(k.asked)-1]; last.Ask != findmy.AskLocate || last.Device != alexID {

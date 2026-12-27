@@ -277,7 +277,7 @@ func (f *findMy) locate(ctx context.Context, in findMyLocateIn) (findMyLocateOut
 	case a.Fault != findmy.FaultNone:
 		notes = append(notes, "The device may not have been asked: "+faultWords(a, findmy.AskLocate))
 	case !a.Fresh:
-		notes = append(notes, "The device was asked and no new location has come. Its answer can take up to 90 seconds: look again with findmy_devices, and do not ask it again.")
+		notes = append(notes, "The device was asked and no new location has come. Its answer can take up to 90 seconds: look again with findmy_devices, and do not ask it again for 2 minutes.")
 	}
 	out.Note = joined(append(notes, placer.note, f.quiet(a)))
 	return out, nil
