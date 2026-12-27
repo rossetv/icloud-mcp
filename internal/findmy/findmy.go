@@ -154,7 +154,7 @@ type Part struct {
 type Visit struct {
 	Found     bool      `json:"found,omitempty"`
 	Seen      bool      `json:"seen,omitempty"`
-	Latest    bool      `json:"latest,omitempty"` // the newest record is at the place
+	Latest    bool      `json:"latest,omitempty"` // the newest record is at the place, and is recent
 	From      time.Time `json:"from,omitzero"`
 	To        time.Time `json:"to,omitzero"`
 	Since     time.Time `json:"since,omitzero"` // where this device's record begins
