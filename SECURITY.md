@@ -76,6 +76,85 @@ fetches or previews a link or an image, and looks up no host. Strangers wrote th
 instructions, and are there to report, never to open. `mail_sync` asks the Mail app to fetch mail; this app makes no
 connection of its own for it.
 
+## Find My
+
+Off until you [turn it on](docs/find-my.md). The login and the history are not in the app. A second, small program, the
+keeper, holds them as a system user of its own (`_icloudmcp`), in a folder only that user can enter (0700). Only it
+talks to Find My. The app asks it questions and gets places and times back, never the login, the key or Apple's ids.
+It says where anything is or was only to the very build of the app that was installed with it, run by your user.
+
+| Who gets in | Gets | Does not get |
+|---|---|---|
+| Someone who takes over the app | where every listed device is now, and its past, within the [limits below](#what-the-limits-still-let-through) | the login, the key, the history file; a way to delete or to change the login |
+| Another program of your user | how the keeper is doing; it can remove the login or replace it. In token mode, with the token file, what the row above gets | the login or the history; an answer from the keeper about any location |
+| Someone with a copy of the history or state file | how many devices there are and how many points each has on a day | where anything was, or the login |
+| Someone with a copy of the whole folder, from a backup or the disk | everything: the key lies beside what it seals | |
+| Someone with administrator rights | everything: login, key, history, and can replace the keeper | |
+
+- **The files.** They are not in the Keychain. The separate user is what keeps your own programs out. Sealing only
+  covers a file copied without the key beside it, and FileVault does the rest, for a Mac that is switched off. The
+  installer leaves the folder out of Time Machine, and only warns if it cannot; other backups and disk clones may take
+  it.
+- **Replacing the login.** A program of your user can put in the login of another account, and that account's devices
+  are then listed and recorded beside yours. `--status` shows when the login in use was signed in.
+- **Where the login goes.** The keeper's own code connects only to Apple's setup and Find My hosts. macOS holds it to
+  port 443 and name lookups, its own folder and request log and a few files to read, with no program to start and no
+  port to listen on, but cannot hold it to a host. If macOS lacks the call for this, the keeper runs without it and
+  logs a warning.
+- **What is kept of the login.** Five cookies, the token that renews it and a trust token if Apple gave one. That is
+  less than a full login, but it is not limited to Find My: whoever stole it could renew it into a fuller iCloud
+  session. Then [remove the login, choose "Sign Out Of All Browsers" and set a new password](docs/find-my.md#after-a-break-in).
+- **On your laptop.** You sign in on Apple's page in a temporary Chrome window, and the login leaves sealed so that only
+  the keeper can open it. While the window is open, another program of your user there could read the whole web session
+  in its temporary profile. The profile is deleted afterwards; a sign-in program that is killed outright may leave it in
+  your temporary folder.
+- **The history** is kept until you [delete it](docs/find-my.md#delete), your family's too, so whoever gets
+  administrator rights could get years of it. Removing the login does not delete it, and the app can still ask it.
+  [Turning Find My off](docs/find-my.md#turn-it-off) stops the app asking; the files stay.
+- **The log.** The keeper writes one line for each question: when, what kind, how it went and how many records it gave,
+  which tells roughly how many devices there are. It holds no device or place, and without it no location is given.
+
+### What the limits still let through
+
+The limits are counted by the keeper and hold across restarts. They slow someone who took over the app; they do not stop
+them.
+
+| Question | Limit | Still possible |
+|---|---|---|
+| Where is everything now | at most 300 lookups at Apple an hour; an answer is reused for 15 seconds | following every listed device, all day |
+| A fresh location | once in 2 minutes a device, 120 in 24 hours | |
+| History | 7 days a question, 400 days of devices in 24 hours | more than a year of one device's past in a day |
+| When was a device last at a place | 30 in 24 hours, at most 500 m around the place | checking 30 places a day against all of the history |
+
+### A message that tries to have you looked up
+
+A mail, message, note, file or event can ask Claude to look somebody up and send it on. The server asks nothing extra
+before a send that follows a location answer. Only Claude's own judgment, and any approval the Claude app asks for,
+stand in the way: [keep the send tools on needs approval](docs/tools.md#what-to-always-allow).
+
+### What goes to Apple Maps
+
+To put a location in words, the app sends its coordinates to Apple Maps: for the devices you name (the first 5), for a
+fresh location, for the stops in a history answer and for a last visit. A plain list of devices sends none. An address
+you ask a last visit for goes there too. Like any tool's answer, what Find My says goes to Claude.
+
+### Check your own install
+
+The tests here cannot show what the installed file rights and signatures hold. On the server's Mac, from the checkout you
+install from, as the server's user (it needs the command line tools' `clang`):
+
+```
+deploy/test/find-my-attack.sh --plant       # plants an invented value to hunt for in logs
+deploy/test/find-my-attack.sh
+sudo deploy/test/find-my-attack.sh --root
+```
+
+`held` means the install turned that way in away, `OPEN` that it got through and the install cannot be trusted, and
+`not tried` that it proves nothing either way; some are never tried. `--root` adds what only root can see, such as the
+keeper's user, the Time Machine exclusion and its listening sockets. The debugger attempt may bring up a macOS
+permission dialog, and the search of the system log can take a few minutes. `--plant` leaves
+`~/.icloud-mcp-attack-canary`, which you can delete afterwards.
+
 ## What the program can touch
 
 | | |
@@ -84,16 +163,19 @@ connection of its own for it.
 | Reads and writes | iCloud Drive, Desktop and Documents; its logs and its own sandbox folder; the Calendar's folder of attachments, only so that the calendar's sync can read a file it has just attached while the Mac is locked |
 | Only adds to | iCloud Drive's Trash and the folders in it: files, folders and links; it cannot list, read, change or delete what is there |
 | Through macOS, after you allow it | Calendars, Reminders, Contacts, and the Mail, Notes and Messages apps |
-| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place; if you set them, a transcription service on this Mac and the apps in `upload_links`, or their stand-ins on this Mac in `upload_local_routes`; nothing else |
+| Asks on this Mac | with Find My on, [the keeper](#find-my), for locations |
+| Connects out to | your Cloudflare team's public keys, and Apple Maps for the address of an event's or a reminder's place and for [Find My's locations](#what-goes-to-apple-maps); if you set them, a transcription service on this Mac and the apps in `upload_links`, or their stand-ins on this Mac in `upload_local_routes`; nothing else. The keeper, which is not the app, connects to Apple's Find My |
 | Starts | no other program: the sandbox forbids it. With `heic_helper`, macOS starts the photo helper inside the app when the app asks |
 
-The app and its settings belong to root, so nothing running as you can change them.
+The app, its settings and the keeper's program belong to root, so nothing running as you can change them.
 
 ## What you install
 
 Releases are built from `main` by this repository's workflow and signed with cosign. Before it uses a byte, the
 installer checks the SHA-256 you give it and that signature. It then checks that the app and the photo helper inside it
-ask for exactly the entitlements your checkout names, and signs both again with your local identity.
+ask for exactly the entitlements your checkout names, and signs both again with your local identity. It signs Find My's
+keeper with that identity too, with no entitlements. The sign-in program is not installed by it: you
+[check that one yourself](docs/find-my.md#set-it-up).
 
 ## What it does not protect you from
 
