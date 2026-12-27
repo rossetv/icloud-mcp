@@ -302,6 +302,7 @@ exits) echo "the keeper is not there" >&2; exit 4 ;;
 hangs) exec /bin/sleep 60 ;;
 silent) echo "Find My is on." ;;
 newer) echo 'find-my-status: {"wire":2,"publicKey":"$key"}' ;;
+signed-in) echo 'find-my-status: {"wire":1,"on":true,"publicKey":"$key","login":"good","history":"none"}' ;;
 *) echo "Find My is on."; echo 'find-my-status: {"wire":1,"on":true,"publicKey":"$key","login":"none","history":"none"}'; echo "from the shell" ;;
 esac
 EOF
@@ -1476,6 +1477,16 @@ enable
 [ "$status" = 0 ] || fail "--find-my, user not logged in: exit $status, not 0: $out"
 case "$out" in *"testowner is not logged in"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "--find-my, user not logged in: not said, or no sign-in command: $out" ;; esac
 case "$out" in *config.json*) fail "--find-my, user not logged in: blamed the config: $out" ;; esac
+
+# --- an update of a Mac with Find My on and no login says how to sign in, and only then.
+installed
+set_find_my true
+run install.sh "${install_args[@]}"
+case "$status $out" in "0 "*"installed iCloud MCP.app"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "update that turns Find My on: no sign-in command: $status $out" ;; esac
+echo signed-in >"$T/ctl/keeper"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "update, signed in: exit $status: $out"
+case "$out" in *find-my-sign-in*) fail "update, signed in: asked to sign in: $out" ;; esac
 
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \

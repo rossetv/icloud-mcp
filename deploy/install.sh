@@ -286,7 +286,7 @@ aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
 stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0 agent_written=0
 had_daemon=0 keeper_stopped=0 keeper_placed=0 plist_placed=0 req_placed=0 find_my_pending=0
-app_requirement="" keeper_requirement="" keeper_public_key=""
+app_requirement="" keeper_requirement="" keeper_public_key="" keeper_login=""
 find_my_on() {
 	[ "$(plutil -extract find_my.on raw -o - "$config" 2>/dev/null)" = true ]
 }
@@ -518,6 +518,7 @@ prove_keeper() {
 		keeper_public_key="$(plutil -extract publicKey raw -o - - <<<"$line" 2>/dev/null)" &&
 		[[ "$keeper_public_key" =~ ^[A-Za-z0-9_-]{43}$ ]] ||
 		die "the Find My keeper gave no status of this version with its public key"
+	keeper_login="$(plutil -extract login raw -o - - <<<"$line" 2>/dev/null || true)"
 }
 
 # Makes what is missing for find_my.on as config.json has it, loads the keeper and proves that it
@@ -1072,6 +1073,10 @@ install_release() {
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
+	# Turned on in config.json and never signed in: the update made the keeper, and this is the next step.
+	if find_my_on && [ "$keeper_login" = none ]; then
+		print_sign_in
+	fi
 }
 
 # How to sign in, with the key the keeper's status gave.
