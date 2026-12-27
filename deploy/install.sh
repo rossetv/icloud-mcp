@@ -321,6 +321,17 @@ requirement_of() { # path
 	printf '%s\n' "$req"
 }
 
+# Administrators can write to /Applications without a password, so the app found there is approved
+# only if it is whole, root's and signed with the installed keeper's certificate. All of it is asked
+# of the build app_requirement names, so an app swapped in meanwhile does not pass the keeper's door.
+check_installed_app() {
+	local leaf='certificate leaf = H"[0-9a-f]*"'
+	[ "$(grep -o "$leaf" <<<"$app_requirement")" = "$(grep -o "$leaf" <<<"$keeper_requirement")" ] &&
+		codesign --verify --strict --deep -R="$app_requirement" "$app" &&
+		[ "$(stat -f %u "$app")" = 0 ] ||
+		die "$app is not the app this installer put there: install again, then run this again"
+}
+
 # One value of a record in this Mac's directory, or nothing.
 dscl_value() { # record, key
 	local out
@@ -1060,6 +1071,7 @@ apply_find_my() {
 		die "Find My is off: put \"find_my\": { \"on\": true } in $config first"
 	app_requirement="$(requirement_of "$app")"
 	keeper_requirement="$(requirement_of "$keeper")"
+	check_installed_app
 	printf '%s\n' "$keeper_requirement" >"$work/find-my-keeper.req"
 	[ "$had" = 0 ] || cp -p "$keeper_plist" "$work/before.plist"
 	[ ! -f "$keeper_req" ] || cp -p "$keeper_req" "$work/before.req"

@@ -127,9 +127,10 @@ case " $* " in
 	;;
 *" --extract-certificates="*)
 	for a; do
-		case "$a" in --extract-certificates=*) echo leaf >"${a#*=}0" ;; esac
+		case "$a" in --extract-certificates=*) cat "$last/Contents/leaf" 2>/dev/null >"${a#*=}0" || echo leaf >"${a#*=}0" ;; esac
 	done
 	;;
+*" --verify --strict "*) [ ! -e "$last/Contents/changed" ] || exit 3 ;;
 esac
 EOF
 # security -i reads its commands from stdin: only the command's name is logged, never the password.
@@ -1354,6 +1355,22 @@ echo exits >"$T/ctl/keeper"
 enable
 [ "$status" = 6 ] && [ "$(plist_value Marker)" = old-daemon ] && [ -e "$T/keeper-loaded" ] && [ "$(cat "$keeper_req")" = old-requirement ] ||
 	fail "--find-my over an old daemon fails: it was not put back: $status $out"
+
+# --- --find-my approves only the app the installer put there: whole, root's, and signed with the
+# keeper's certificate.
+spoil_leaf() { echo another >"$app/Contents/leaf"; }
+spoil_seal() { : >"$app/Contents/changed"; }
+spoil_app_owner() { echo "$app" >"$T/ctl/real-owner"; }
+for spoil in spoil_leaf spoil_seal spoil_app_owner; do
+	installed
+	set_find_my true
+	"$spoil"
+	enable
+	[ "$status" = 1 ] || fail "--find-my, $spoil: exit $status, not 1: $out"
+	case "$out" in *"is not the app this installer put there: install again"*) ;; *) fail "--find-my, $spoil: no plain message: $out" ;; esac
+	no_find_my_made "--find-my, $spoil"
+	called '^(launchctl|install|chown|chflags) ' && fail "--find-my, $spoil: changed something"
+done
 
 # --- the request log is rotated with the audit log, and a large find-my.log emptied.
 fresh
