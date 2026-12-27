@@ -555,11 +555,11 @@ func (canned) Call(_ context.Context, r findmy.Request) (findmy.Answer, error) {
 	return findmy.DecodeAnswer(b)
 }
 
-// TestFindMyMemoryChild is the app that TestFindMyMemory measures.
+// TestFindMyMemoryChild is the app that TestMeasureFindMyMemory measures.
 func TestFindMyMemoryChild(t *testing.T) {
 	mode, listen := os.Getenv("ICLOUD_MCP_CHILD_FINDMY"), os.Getenv("ICLOUD_MCP_CHILD_LISTEN")
 	if mode == "" {
-		t.Skip("run by TestFindMyMemory")
+		t.Skip("run by TestMeasureFindMyMemory")
 	}
 	setMemoryLimit(os.LookupEnv)
 	auditLog := ownContainer(t)
@@ -596,7 +596,7 @@ func footprint(t *testing.T, pid int) float64 {
 	return n
 }
 
-func TestFindMyMemory(t *testing.T) {
+func TestMeasureFindMyMemory(t *testing.T) {
 	if os.Getenv("ICLOUD_MCP_MEASURE") != "1" {
 		t.Skip("set ICLOUD_MCP_MEASURE=1 to measure")
 	}
