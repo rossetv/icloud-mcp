@@ -73,7 +73,8 @@ func (j *jar) merge(lines []string, host string, now time.Time) {
 		if p.Domain != "" {
 			c.Domain = "." + strings.ToLower(strings.TrimPrefix(p.Domain, "."))
 		}
-		if !c.Kept() || (c.Domain != host && !strings.HasSuffix(host, c.Domain)) {
+		// "."+host is Domain=host, which a browser keeps.
+		if !c.Kept() || (c.Domain != host && c.Domain != "."+host && !strings.HasSuffix(host, c.Domain)) {
 			continue
 		}
 		if p.Path != "" {

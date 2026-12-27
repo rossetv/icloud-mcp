@@ -411,3 +411,19 @@ func TestCookiesOfAnAnswerThatBreaksOffAreKept(t *testing.T) {
 		t.Error("the new cookie was lost")
 	}
 }
+
+func TestACookieForTheHostItselfIsKeptAndNoOtherDomains(t *testing.T) {
+	for domain, want := range map[string]int{
+		"setup.icloud.com":   1,
+		"a.setup.icloud.com": 0,
+		"www.icloud.com":     0,
+		"up.icloud.com":      0,
+	} {
+		var j jar
+		j.merge([]string{"X-APPLE-WEBAUTH-USER=q;Path=/;Domain=" + domain}, "setup.icloud.com", time.Now())
+		u, _ := url.Parse(loginURL)
+		if len(j) != want || (want == 1 && j.header(u, time.Now()) == "") {
+			t.Error(domain, len(j))
+		}
+	}
+}
