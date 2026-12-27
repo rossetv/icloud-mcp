@@ -1152,7 +1152,11 @@ daemon_arguments() { # test name
 		[ "$(for i in 0 1 2 3 4 5 6 7; do plutil -extract "ProgramArguments.$i" raw -o - "$keeper_plist"; done)" = "$want" ] ||
 		fail "$1: ProgramArguments are not the contract's: $(plutil -p "$keeper_plist")"
 }
-plist_value() { plutil -extract "$1" raw -o - "$keeper_plist" 2>/dev/null; }
+# Nothing for a missing key: macOS 15's plutil prints its complaint to standard output.
+plist_value() {
+	local value
+	value="$(plutil -extract "$1" raw -o - "$keeper_plist" 2>/dev/null)" && printf '%s\n' "$value"
+}
 fresh
 set_find_my true
 run install.sh "${install_args[@]}"
