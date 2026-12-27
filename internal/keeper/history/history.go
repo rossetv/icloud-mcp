@@ -517,6 +517,19 @@ func (s *Store) find(ctx context.Context, db *sqlite.DB, ref string) (id int64, 
 	return id, a, err
 }
 
+// Family reports whether a recorded device is one of the family's, reading
+// nothing of where it has been.
+func (s *Store) Family(ctx context.Context, ref string) (bool, error) {
+	using.Lock()
+	defer using.Unlock()
+	var a about
+	err := s.read(ctx, func(db *sqlite.DB) (err error) {
+		_, a, err = s.find(ctx, db, ref)
+		return err
+	})
+	return a.Family, err
+}
+
 // Delete removes one device and all that is recorded of it.
 func (s *Store) Delete(ctx context.Context, ref string) error {
 	using.Lock()

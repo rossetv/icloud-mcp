@@ -79,11 +79,21 @@ func (k *Keeper) devices(ctx context.Context) findmy.Answer {
 	a := findmy.Answer{Fault: f, Partial: list.Partial}
 	// What is recorded can be asked about whatever Apple says, or no longer
 	// lists. A record that cannot be read is left out.
-	a.Recorded = k.recorded().Recorded
+	for _, r := range k.recorded().Recorded {
+		if k.shows(r.Family, nil) {
+			a.Recorded = append(a.Recorded, r)
+		}
+	}
 	for _, d := range list.Devices {
 		a.Devices = append(a.Devices, k.device(d))
 	}
 	return a
+}
+
+// shows says whether the app may have anything of a recorded device: with family
+// off none of the family's, and a mark that could not be read counts as theirs.
+func (k *Keeper) shows(family bool, err error) bool {
+	return k.o.Settings.Family || !family && err == nil
 }
 
 // device is a device as it is given out: our id, and names cleaned.
@@ -209,6 +219,9 @@ func (k *Keeper) history(ctx context.Context, r findmy.Request) findmy.Answer {
 	if err != nil {
 		return fault(historyFault(err))
 	}
+	if !k.shows(store.Family(ctx, r.Device)) {
+		return fault(findmy.FaultNoDevice)
+	}
 	t, err := store.Timeline(ctx, r.Device, r.From, to)
 	if err != nil {
 		return fault(historyFault(err))
@@ -232,6 +245,9 @@ func (k *Keeper) lastVisit(ctx context.Context, r findmy.Request) findmy.Answer 
 	store, err := k.reader()
 	if err != nil {
 		return fault(historyFault(err))
+	}
+	if !k.shows(store.Family(ctx, r.Device)) {
+		return fault(findmy.FaultNoDevice)
 	}
 	v, err := store.LastVisit(ctx, r.Device, r.Latitude, r.Longitude, min(r.Radius, maxRadius))
 	if err != nil {

@@ -68,6 +68,8 @@ from getting at your login. An update needs none of this again.
 
 - Every 5 minutes, where each of your devices is, and your family's with `"family": true`. Without it, Apple is not
   asked for theirs.
+- Turning `family` off stops Claude seeing the family's devices and their past; what was recorded stays until you
+  [delete it](#delete).
 - About every 30 minutes the iPhones are asked for a fresh location.
 - The history, your family's too, is kept until you delete it. There is no age setting.
 - The login and the history lie in sealed files that belong to a user of their own, not in the Keychain, and are left
