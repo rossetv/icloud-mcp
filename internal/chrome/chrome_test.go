@@ -3,8 +3,10 @@ package chrome
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -108,4 +110,102 @@ func TestAChromeThatCrashedIsNoticedAndCleanedUp(t *testing.T) {
 	}
 	closed(t, c)
 	nothingLeft(t, c)
+}
+
+func TestOnlyTheProfilesThatNobodyUsesAreRemoved(t *testing.T) {
+	t.Parallel()
+	parent, elsewhere := t.TempDir(), t.TempDir()
+	fill := func(dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "profile"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	left := fill(filepath.Join(parent, dirPrefix+"left"))
+	other := fill(filepath.Join(parent, "other"))
+	empty := filepath.Join(parent, dirPrefix+"empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := fill(filepath.Join(elsewhere, "target"))
+	link := filepath.Join(parent, dirPrefix+"link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	used, lock, err := newDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	fill(used)
+	// A second sign-in leaves the first one's alone.
+	_, second, err := newDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = second.Close()
+
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Error("a profile that nobody uses stayed")
+	}
+	for _, kept := range []string{
+		filepath.Join(used, "profile"), filepath.Join(other, "profile"), empty, link, filepath.Join(target, "profile"),
+	} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Error("removed:", err)
+		}
+	}
+}
+
+// The program is killed outright: its Chrome keeps the folder while it is up,
+// ends by itself, and the next sign-in removes what stayed.
+func TestAProgramKilledOutrightLeavesNoChromeAndAFolderForTheNextOneToRemove(t *testing.T) {
+	if os.Getenv("CHROME_HELPER") != "" {
+		c, _ := start(t, nil)
+		_, _ = fmt.Printf("CHROME %d %s\n", c.cmd.Process.Pid, c.Dir())
+		time.Sleep(time.Minute)
+		return
+	}
+	if _, err := os.Stat(Binary); err != nil {
+		t.Skip("Google Chrome is not installed")
+	}
+	t.Parallel()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "CHROME_HELPER=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	var pgid int
+	var dir string
+	if _, err := fmt.Fscanf(out, "CHROME %d %s\n", &pgid, &dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		_ = os.RemoveAll(dir)
+	}()
+	// Held still, so that it is surely up when the program has gone.
+	if err := syscall.Kill(-pgid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if lock, err := lockDir(dir, syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		_ = lock.Close()
+		t.Error("the folder counts as unused while its Chrome is up")
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGCONT)
+	if !waitGone(pgid, 30*time.Second) {
+		t.Fatal("Chrome stayed up without its program")
+	}
+	removeLeftovers(os.TempDir())
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Error("the profile stayed")
+	}
 }

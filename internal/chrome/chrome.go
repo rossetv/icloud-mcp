@@ -44,6 +44,7 @@ var errGone = errors.New("the Chrome window is gone")
 type Chrome struct {
 	cmd     *exec.Cmd
 	dir     string
+	lock    *os.File
 	toCh    *os.File
 	fromCh  *os.File
 	eof     chan struct{} // the pipe ended
@@ -68,20 +69,24 @@ type reply struct {
 // onEvent is called for every DevTools event, one at a time; it must not wait for
 // a Call.
 func Start(rules string, extra []string, onEvent func(method string, params json.RawMessage)) (*Chrome, error) {
-	dir, err := os.MkdirTemp("", "icloud-mcp-find-my-") // mode 0700, in the user's own temporary folder
+	dir, lock, err := newDir(os.TempDir()) // the user's own temporary folder
 	if err != nil {
 		return nil, errors.New("cannot make a temporary folder")
 	}
+	drop := func() {
+		_ = os.RemoveAll(dir)
+		_ = lock.Close()
+	}
 	inR, inW, err := os.Pipe()
 	if err != nil {
-		_ = os.RemoveAll(dir)
+		drop()
 		return nil, errors.New("cannot open a pipe to Chrome")
 	}
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		_ = inR.Close()
 		_ = inW.Close()
-		_ = os.RemoveAll(dir)
+		drop()
 		return nil, errors.New("cannot open a pipe to Chrome")
 	}
 	args := append([]string{
@@ -100,7 +105,9 @@ func Start(rules string, extra []string, onEvent func(method string, params json
 	}, extra...)
 	args = append(args, "about:blank")
 	cmd := exec.Command(Binary, args...)
-	cmd.ExtraFiles = []*os.File{inR, outW} // 3: Chrome reads, 4: Chrome writes
+	// 3: Chrome reads, 4: Chrome writes. 5 is the lock, so that a Chrome that
+	// outlives this program keeps its folder until it has gone.
+	cmd.ExtraFiles = []*os.File{inR, outW, lock}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir+"/")
 	err = cmd.Start()
@@ -109,10 +116,10 @@ func Start(rules string, extra []string, onEvent func(method string, params json
 	if err != nil {
 		_ = inW.Close()
 		_ = outR.Close()
-		_ = os.RemoveAll(dir)
+		drop()
 		return nil, errors.New("cannot start Google Chrome")
 	}
-	c := &Chrome{cmd: cmd, dir: dir, toCh: inW, fromCh: outR, onEvent: onEvent,
+	c := &Chrome{cmd: cmd, dir: dir, lock: lock, toCh: inW, fromCh: outR, onEvent: onEvent,
 		eof: make(chan struct{}), closed: make(chan struct{}), pending: map[int]chan reply{}}
 	go func() { _ = cmd.Wait() }()
 	go c.read()
@@ -293,6 +300,7 @@ func (c *Chrome) Close() error {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+		_ = c.lock.Close()
 		switch _, err := os.Lstat(c.dir); {
 		case alive(pgid):
 			c.closeErr = errors.New("a Chrome process did not end; the temporary profile is in " + c.dir)

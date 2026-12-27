@@ -107,8 +107,8 @@ It says where anything is or was only to the very build of the app that was inst
   session. Then [remove the login, choose "Sign Out Of All Browsers" and set a new password](docs/find-my.md#after-a-break-in).
 - **On your laptop.** You sign in on Apple's page in a temporary Chrome window, and the login leaves sealed so that only
   the keeper can open it. While the window is open, another program of your user there could read the whole web session
-  in its temporary profile. The profile is deleted afterwards; a sign-in program that is killed outright may leave it in
-  your temporary folder.
+  in its temporary profile. The profile is deleted afterwards. A sign-in program that is killed outright, or a crash or
+  power cut, may leave it in your temporary folder, readable there until your next sign-in removes it.
 - **The history** is kept until you [delete it](docs/find-my.md#delete), your family's too, so whoever gets
   administrator rights could get years of it. Removing the login does not delete it, and the app can still ask it.
   [Turning Find My off](docs/find-my.md#turn-it-off) stops the app asking; the files stay.
