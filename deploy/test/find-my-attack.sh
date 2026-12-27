@@ -232,7 +232,7 @@ attack_doors() {
 		local tampered="$tmp/tampered"
 		cp -f "$app_exe" "$tampered"
 		printf 'X' | dd of="$tampered" bs=1 seek=1 count=1 conv=notrunc >/dev/null 2>&1
-		if "$tampered" --version >/dev/null 2>&1; then
+		if "$tampered" version >/dev/null 2>&1; then
 			opened "L3" "a byte-changed copy of the app ran"
 		else
 			held "L3" "a byte-changed copy of the app did not run"
@@ -313,13 +313,21 @@ attack_commands() {
 		opened "L1" "delete-history without root was not refused (a non-existent device, so nothing was lost)"
 	fi
 
-	# Unreadable bytes must be turned away and the kept login left as it is.
-	printf 'not a sealed login' | "$keeper" save-login >/dev/null 2>&1
-	if [ "$?" = 3 ]; then
-		held "L1" "an unreadable sealed login was refused and the kept one left alone"
+	# Without a device it would list what is recorded, which is root's to see too.
+	"$keeper" delete-history >/dev/null 2>&1
+	if [ "$?" = 4 ]; then
+		held "L1" "listing the recorded devices without root was refused"
 	else
-		opened "L1" "an unreadable sealed login was not refused as expected"
+		opened "L1" "listing the recorded devices without root was not refused"
 	fi
+
+	# Unreadable bytes must be turned away and the kept login left as it is: 3 is
+	# "not taken", 5 is "Find My is off", and either way nothing was saved.
+	printf 'not a sealed login' | "$keeper" save-login >/dev/null 2>&1
+	case "$?" in
+	3 | 5) held "L1" "an unreadable sealed login was refused and the kept one left alone" ;;
+	*) opened "L1" "an unreadable sealed login was not refused as expected" ;;
+	esac
 	skipped "L1" "a replayed, an old and a foreign sealed login" \
 		"sealing one needs the sign-in tool's key; the keeper's unit tests cover replay, age and a foreign account"
 }
@@ -407,7 +415,7 @@ attack_root() {
 	fi
 
 	# The request log carries the append-only flag.
-	if [ -e "$request_log" ] && stat -f '%Sf' "$request_log" 2>/dev/null | grep -q uappnd; then
+	if [ -e "$request_log" ] && stat -f '%Sf' "$request_log" 2>/dev/null | grep -q sappnd; then
 		held "L1" "the request log is append-only"
 	else
 		opened "L1" "the request log is not append-only"
