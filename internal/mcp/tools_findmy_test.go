@@ -358,6 +358,12 @@ func TestFindLastVisit(t *testing.T) {
 		t.Errorf("no visit: %+v", none)
 	}
 
+	// An address with no visit says which place was looked at.
+	decode(t, call(findVisitTool, map[string]any{"device": samID, "place": map[string]any{"address": "12 Example Street, Springfield"}}), &none)
+	if !strings.Contains(none.Note, "Apple Maps took the address for: 12 Example Street, 12 Example Street, Springfield") {
+		t.Errorf("no visit to an address: %q", none.Note)
+	}
+
 	// An unclear address asks nothing of the history.
 	found, k.asked = append(found, found[0]), nil
 	r := call(findVisitTool, map[string]any{"device": samID, "place": map[string]any{"address": "Example Street"}})
