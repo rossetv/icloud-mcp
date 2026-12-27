@@ -12,7 +12,7 @@ import (
 const (
 	stayRadius = 150.0 // metres
 	stayMin    = 10 * time.Minute
-	gapMax     = 90 * time.Minute // three missed half-hourly requests
+	GapMax     = 90 * time.Minute // three missed half-hourly requests
 
 	accuracyBonus = 350.0  // metres; the most a point's accuracy widens a place
 	vague         = 200.0  // metres; a point worse than this may be a wild one
@@ -119,7 +119,7 @@ func (m *middle) at() (lat, lon float64) {
 }
 
 // builder turns points, fed in order of time, into parts. Parts with no more
-// than gapMax between their points make a chain; between chains is noRecord.
+// than GapMax between their points make a chain; between chains is noRecord.
 type builder struct {
 	// The stay that may be growing. Its points are held only until it is long
 	// enough to be one.
@@ -140,7 +140,7 @@ func (b *builder) near(p Point) bool {
 	return metres(lat, lon, p.Latitude, p.Longitude) <= min(stayRadius+p.Accuracy, accuracyBonus)
 }
 
-func (b *builder) joins(p Point) bool { return p.At.Sub(b.last) <= gapMax && b.near(p) }
+func (b *builder) joins(p Point) bool { return p.At.Sub(b.last) <= GapMax && b.near(p) }
 
 func (b *builder) add(p Point) {
 	if p.Accuracy > useless {
@@ -217,7 +217,7 @@ func (b *builder) place(p Part) {
 
 // link starts a new chain when at is too long after the last one.
 func (b *builder) link(at time.Time) {
-	if b.open && at.Sub(b.chainEnd) <= gapMax {
+	if b.open && at.Sub(b.chainEnd) <= GapMax {
 		return
 	}
 	if b.open {
@@ -253,9 +253,9 @@ func (b *builder) finish(from, to time.Time) []Part {
 	if start := parts[0].From; start.After(from) {
 		parts = slices.Insert(parts, 0, Part{Kind: "noRecord", From: from, To: start})
 	}
-	// A period that reaches past the newest point by less than gapMax is one
+	// A period that reaches past the newest point by less than GapMax is one
 	// that ends now: it ends there.
-	if end := b.chainEnd; to.Sub(end) >= gapMax || end.Before(from) {
+	if end := b.chainEnd; to.Sub(end) >= GapMax || end.Before(from) {
 		parts = append(parts, Part{Kind: "noRecord", From: end, To: to})
 	}
 	var cut []Part
@@ -343,7 +343,7 @@ func (s *Store) LastVisit(ctx context.Context, ref string, lat, lon, radius floa
 				if p.Accuracy > useless {
 					continue
 				}
-				if v.Found && v.From.Sub(p.At) > gapMax {
+				if v.Found && v.From.Sub(p.At) > GapMax {
 					return false
 				}
 				if metres(lat, lon, p.Latitude, p.Longitude) > radius+min(p.Accuracy, accuracyBonus) {

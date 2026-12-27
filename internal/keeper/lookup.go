@@ -238,6 +238,8 @@ func (k *Keeper) lastVisit(ctx context.Context, r findmy.Request) findmy.Answer 
 		return fault(historyFault(err))
 	}
 	visit := findmy.Visit(v)
+	// A record that stopped long ago does not say where the device is now.
+	visit.Latest = v.Latest && k.now().Sub(v.To) < history.GapMax
 	return findmy.Answer{Visit: &visit}
 }
 

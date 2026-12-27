@@ -153,7 +153,7 @@ type findMyVisitOut struct {
 	Found          bool     `json:"found"`
 	From           string   `json:"from,omitempty"`
 	To             string   `json:"to,omitempty"`
-	StillThere     bool     `json:"stillThere,omitempty" jsonschema:"the newest record is at the place"`
+	StillThere     bool     `json:"stillThere,omitempty" jsonschema:"the newest record is at the place, and is recent"`
 	SeenOnce       bool     `json:"seenOnce,omitempty" jsonschema:"one sighting, not a stay"`
 	Since          string   `json:"since,omitempty" jsonschema:"where this device's record begins"`
 	Place          string   `json:"place,omitempty"`
