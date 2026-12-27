@@ -370,6 +370,10 @@ func TestFindLastVisit(t *testing.T) {
 	if !r.IsError || !strings.HasPrefix(r.text(), "nothing was looked up in the history: it is not certain") || len(k.asked) != 0 {
 		t.Errorf("unclear address: %q, asked %+v", r.text(), k.asked)
 	}
+	// The list it advises from never gives a radius that would be refused.
+	if !strings.Contains(r.text(), "radius 500)") || strings.Contains(r.text(), "radius 900") {
+		t.Errorf("advised radius: %q", r.text())
+	}
 	for name, place := range map[string]map[string]any{
 		"radius":    {"latitude": 10.0, "longitude": 20.0, "radius": 501},
 		"half":      {"latitude": 10.0},

@@ -358,7 +358,7 @@ func (f *findMy) visit(ctx context.Context, in findMyVisitIn) (findMyVisitOut, e
 	if err != nil {
 		return out, err
 	}
-	at, taken, err := (&placeIn{Address: p.Address, Latitude: p.Latitude, Longitude: p.Longitude, Radius: p.Radius}).look(ctx, f.find, "nothing was looked up in the history")
+	at, taken, err := (&placeIn{Address: p.Address, Latitude: p.Latitude, Longitude: p.Longitude, Radius: p.Radius, radiusCap: maxVisitRadius}).look(ctx, f.find, "nothing was looked up in the history")
 	if err != nil {
 		return out, err
 	}
