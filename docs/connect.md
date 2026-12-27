@@ -74,6 +74,7 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `upload_secret_file` | `""` | optional; lets Claude upload files from the chat; see [Files Claude uploads](#files-claude-uploads) |
 | `upload_url` | `https://<public_host>/upload` | optional; the address an upload from Claude is sent to |
 | `heic_helper` | `false` | optional; converts photos in a separate program; see [Upload links](#upload-links) |
+| `find_my` | `{"on": false, "family": false}` | optional; where your devices, and your family's, are; see [Find My](find-my.md) |
 | `limits.max_request_bytes` | 40 MiB | up to 256 MiB |
 | `limits.max_response_bytes` | 8 MiB | 1 to 64 MiB; a longer answer becomes an error |
 | `limits.call_timeout_seconds` | 60 | up to 600 |

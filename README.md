@@ -1,13 +1,13 @@
 # icloud-mcp
 
-Give Claude your iCloud Mail, Calendars, Reminders, Contacts, Notes, Drive and Messages. It is an MCP server you run
-yourself, on a Mac that stays on, behind your own sign-in.
+Give Claude your iCloud Mail, Calendars, Reminders, Contacts, Notes, Drive and Messages, and, if you turn it on,
+Find My. It is an MCP server you run yourself, on a Mac that stays on, behind your own sign-in.
 
 ![You ask Claude to move the dentist to Friday and tell Sam. Claude finds the event through your proxy and iCloud MCP on your Mac. You approve the change and the text. Both are done.](docs/images/one-request.svg)
 
 ## What Claude can do
 
-![For each app, what Claude looks at, what it adds or moves, and what it asks you about first. The two tools for sending handed-over files also ask you themselves, in the chat.](docs/images/apps.svg)
+![For each app, what Claude looks at, what it adds or moves, and what it asks you about first. For Find My Claude only looks. The two tools for sending handed-over files also ask you themselves, in the chat.](docs/images/apps.svg)
 
 Claude is told to ask before anything in the last column. To enforce it, require approval for those tools in the
 connector's settings in Claude; `mail_send_handed_files` and `messages_send_handed_file` ask you themselves.
@@ -17,6 +17,8 @@ If your other apps take or hand out one-time file links, a file can also go betw
 and a file they hand over can go by email or iMessage after a question in the chat, or on a calendar event, in a mail
 reply or into iCloud Drive: [files between apps](docs/tools.md#files-between-apps). With one more setting, Claude can
 [upload a file from the chat](docs/connect.md#files-claude-uploads), such as a picture, to use it the same way.
+
+Find My is off until you turn it on, and your family's devices are a second setting: [Find My](docs/find-my.md).
 
 ## Install
 
@@ -54,6 +56,7 @@ Then, at the Mac:
 |---|---|
 | [Connect Claude](docs/connect.md) | Cloudflare, your own proxy, or a token; every setting |
 | [Tools](docs/tools.md) | what each one is called, refuses and can undo |
+| [Find My](docs/find-my.md) | where your devices are and were: set up, delete, turn off |
 | [Keep it running](docs/running.md) | update, roll back, logs, uninstall |
 | [Security](SECURITY.md) | what is checked, and what is not |
 | [Contributing](CONTRIBUTING.md) | build, test, release |
