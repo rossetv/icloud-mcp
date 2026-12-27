@@ -1,0 +1,368 @@
+package history
+
+import (
+	"context"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/rossetv/icloud-mcp/internal/native/sqlite"
+)
+
+const (
+	stayRadius = 150.0 // metres
+	stayMin    = 10 * time.Minute
+	gapMax     = 90 * time.Minute // three missed half-hourly requests
+
+	accuracyBonus = 350.0  // metres; the most a point's accuracy widens a place
+	vague         = 200.0  // metres; a point worse than this may be a wild one
+	useless       = 1000.0 // metres; a point worse than this says nothing
+)
+
+// Timeline is where a device was over a period, and when its record begins.
+type Timeline struct {
+	Since time.Time
+	Parts []Part
+}
+
+// Part is a stretch of a Timeline: stay, seen, moving or noRecord. Only stay
+// and seen have a location.
+type Part struct {
+	Kind                          string
+	From, To                      time.Time
+	Latitude, Longitude, Accuracy float64
+}
+
+// Visit is the last time a device was near a place.
+type Visit struct {
+	Found, Seen, Latest           bool
+	From, To, Since               time.Time
+	Latitude, Longitude, Accuracy float64
+}
+
+// days calls f with the points of one day at a time, in order of time, newest
+// day first if asked, until f says to stop. Only one day is held.
+func (s *Store) days(ctx context.Context, db *sqlite.DB, id, from, to int64, newestFirst bool, f func([]Point) bool) error {
+	sql := "SELECT day, sealed FROM point WHERE device = ? AND day BETWEEN ? AND ? ORDER BY day, id"
+	if newestFirst {
+		sql = "SELECT day, sealed FROM point WHERE device = ? AND day BETWEEN ? AND ? ORDER BY day DESC, id DESC"
+	}
+	rows, err := db.Query(ctx, sql, id, from, to)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var held []Point
+	var current int64
+	flush := func() bool {
+		slices.SortFunc(held, func(a, b Point) int { return a.At.Compare(b.At) })
+		return len(held) == 0 || f(held)
+	}
+	for rows.Next() {
+		var day int64
+		var blob []byte
+		if err := rows.Scan(&day, &blob); err != nil {
+			return err
+		}
+		if day != current {
+			if !flush() {
+				return nil
+			}
+			held, current = held[:0], day
+		}
+		plain, err := s.box.open(blob, "point", id, day)
+		if err != nil {
+			return err
+		}
+		p, err := decodePoint(plain)
+		if err != nil {
+			return err
+		}
+		held = append(held, p)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	flush()
+	return nil
+}
+
+// metres is the distance between two locations over the globe.
+func metres(lat1, lon1, lat2, lon2 float64) float64 {
+	const radians = math.Pi / 180
+	a := math.Pow(math.Sin((lat2-lat1)*radians/2), 2) +
+		math.Cos(lat1*radians)*math.Cos(lat2*radians)*math.Pow(math.Sin((lon2-lon1)*radians/2), 2)
+	return 2 * 6371000 * math.Asin(min(1, math.Sqrt(a)))
+}
+
+// middle is the mean of points, weighted to the accurate ones.
+type middle struct {
+	lat, lon            float64 // of the first point
+	dlat, dlon, weights float64
+	best                float64
+}
+
+func (m *middle) add(p Point) {
+	if m.weights == 0 {
+		m.lat, m.lon, m.best = p.Latitude, p.Longitude, p.Accuracy
+	}
+	w := 1 / math.Pow(max(p.Accuracy, 10), 2)
+	m.weights += w
+	m.dlat += w * (p.Latitude - m.lat)
+	// The short way round, so that a place on the date line stays there.
+	m.dlon += w * math.Remainder(p.Longitude-m.lon, 360)
+	m.best = min(m.best, p.Accuracy)
+}
+
+func (m *middle) at() (lat, lon float64) {
+	return m.lat + m.dlat/m.weights, math.Remainder(m.lon+m.dlon/m.weights, 360)
+}
+
+// builder turns points, fed in order of time, into parts. Parts with no more
+// than gapMax between their points make a chain; between chains is noRecord.
+type builder struct {
+	// The stay that may be growing. Its points are held only until it is long
+	// enough to be one.
+	mid         middle
+	first, last time.Time
+	young       []Point
+	wild        *Point // waits for the next point to say whether it is one
+
+	open             bool // a chain is being built
+	chainStart, done time.Time
+	chainEnd         time.Time
+	stays, loose     int
+	lone             Point
+
+	parts []Part
+}
+
+func (b *builder) near(p Point) bool {
+	lat, lon := b.mid.at()
+	return metres(lat, lon, p.Latitude, p.Longitude) <= min(stayRadius+p.Accuracy, accuracyBonus)
+}
+
+func (b *builder) joins(p Point) bool { return p.At.Sub(b.last) <= gapMax && b.near(p) }
+
+func (b *builder) add(p Point) {
+	if p.Accuracy > useless {
+		return
+	}
+	if w := b.wild; w != nil {
+		b.wild = nil
+		if !b.joins(p) {
+			b.feed(*w)
+		}
+	}
+	if p.Accuracy > vague && b.mid.weights > 0 && !b.near(p) {
+		b.wild = &p
+		return
+	}
+	b.feed(p)
+}
+
+func (b *builder) feed(p Point) {
+	for b.mid.weights > 0 && !b.joins(p) {
+		b.close()
+	}
+	if b.mid.weights == 0 {
+		b.first = p.At
+	}
+	b.mid.add(p)
+	b.last = p.At
+	if b.last.Sub(b.first) >= stayMin {
+		b.young = nil
+		return
+	}
+	b.young = append(b.young, p)
+}
+
+// close ends the growing stay. One too short to be a stay gives up its first
+// point, and the others are tried again: a stay may begin among them.
+func (b *builder) close() {
+	mid, young, first, last := b.mid, b.young, b.first, b.last
+	b.mid, b.young = middle{}, nil
+	if last.Sub(first) >= stayMin {
+		lat, lon := mid.at()
+		b.link(first)
+		if first.After(b.done) {
+			b.parts = append(b.parts, Part{Kind: "moving", From: b.done, To: first})
+		}
+		b.parts = append(b.parts, Part{Kind: "stay", From: first, To: last, Latitude: lat, Longitude: lon, Accuracy: mid.best})
+		b.done, b.chainEnd = last, last
+		b.stays++
+		return
+	}
+	b.link(young[0].At)
+	b.chainEnd, b.lone = young[0].At, young[0]
+	b.loose++
+	for _, p := range young[1:] {
+		b.feed(p)
+	}
+}
+
+// link starts a new chain when at is too long after the last one.
+func (b *builder) link(at time.Time) {
+	if b.open && at.Sub(b.chainEnd) <= gapMax {
+		return
+	}
+	if b.open {
+		b.endChain()
+		b.parts = append(b.parts, Part{Kind: "noRecord", From: b.chainEnd, To: at})
+	}
+	b.open, b.chainStart, b.done, b.chainEnd, b.stays, b.loose = true, at, at, at, 0, 0
+}
+
+func (b *builder) endChain() {
+	switch {
+	case b.stays == 0 && b.loose == 1:
+		p := b.lone
+		b.parts = append(b.parts, Part{Kind: "seen", From: p.At, To: p.At, Latitude: p.Latitude, Longitude: p.Longitude, Accuracy: p.Accuracy})
+	case b.chainEnd.After(b.done):
+		b.parts = append(b.parts, Part{Kind: "moving", From: b.done, To: b.chainEnd})
+	}
+}
+
+// finish gives the parts that cover from to to.
+func (b *builder) finish(from, to, since time.Time) []Part {
+	if b.wild != nil {
+		w := *b.wild
+		b.wild = nil
+		b.feed(w)
+	}
+	for b.mid.weights > 0 {
+		b.close()
+	}
+	if !b.open {
+		return []Part{{Kind: "noRecord", From: from, To: to}}
+	}
+	b.endChain()
+	parts := b.parts
+	if start := parts[0].From; start.After(from) {
+		if from.Before(since) || start.Sub(from) > gapMax || parts[0].Kind == "seen" {
+			parts = slices.Insert(parts, 0, Part{Kind: "noRecord", From: from, To: start})
+		} else {
+			parts[0].From = from
+		}
+	}
+	// A period that reaches past the newest point by less than gapMax is one
+	// that ends now: it ends there.
+	if end := b.chainEnd; to.Sub(end) >= gapMax {
+		parts = append(parts, Part{Kind: "noRecord", From: end, To: to})
+	}
+	var cut []Part
+	for _, p := range parts {
+		if p.From.Before(from) {
+			p.From = from
+		}
+		if p.To.After(to) {
+			p.To = to
+		}
+		if p.To.After(p.From) || p.Kind == "seen" && p.To.Equal(p.From) {
+			cut = append(cut, p)
+		}
+	}
+	return cut
+}
+
+// Timeline says where the device was between from and to. The parts cover the
+// period in order without overlap.
+func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (Timeline, error) {
+	var t Timeline
+	has, err := s.check(ctx)
+	if err != nil {
+		return t, err
+	}
+	if !has {
+		return t, ErrNoDevice
+	}
+	err = s.read(ctx, func(db *sqlite.DB) error {
+		id, a, err := s.find(ctx, db, ref)
+		if err != nil {
+			return err
+		}
+		t = Timeline{Since: a.Since}
+		if !to.After(from) {
+			return nil
+		}
+		var b builder
+		// A day either side, so that a stay is seen whole.
+		err = s.days(ctx, db, id, dayOf(from.Add(-24*time.Hour)), dayOf(to.Add(24*time.Hour)), false, func(day []Point) bool {
+			for _, p := range day {
+				if !p.At.Before(from.Add(-24*time.Hour)) && !p.At.After(to.Add(24*time.Hour)) {
+					b.add(p)
+				}
+			}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		t.Parts = b.finish(from, to, a.Since)
+		return nil
+	})
+	if err != nil {
+		return Timeline{}, err
+	}
+	return t, nil
+}
+
+// LastVisit finds the newest run of points within radius metres of the place.
+func (s *Store) LastVisit(ctx context.Context, ref string, lat, lon, radius float64) (Visit, error) {
+	var v Visit
+	has, err := s.check(ctx)
+	if err != nil {
+		return v, err
+	}
+	if !has {
+		return v, ErrNoDevice
+	}
+	radius = max(radius, stayRadius)
+	err = s.read(ctx, func(db *sqlite.DB) error {
+		id, a, err := s.find(ctx, db, ref)
+		if err != nil {
+			return err
+		}
+		v = Visit{Since: a.Since}
+		var mid middle
+		points, elsewhere := 0, false
+		err = s.days(ctx, db, id, 0, math.MaxInt32, true, func(day []Point) bool {
+			for _, p := range slices.Backward(day) {
+				if p.Accuracy > useless {
+					continue
+				}
+				if v.Found && v.From.Sub(p.At) > gapMax {
+					return false
+				}
+				if metres(lat, lon, p.Latitude, p.Longitude) > radius+min(p.Accuracy, accuracyBonus) {
+					// A vague point amid the visit may be a wild one.
+					if v.Found && p.Accuracy <= vague {
+						return false
+					}
+					elsewhere = elsewhere || !v.Found
+					continue
+				}
+				if !v.Found {
+					v.Found, v.Latest, v.To = true, !elsewhere, p.At
+				}
+				v.From = p.At
+				mid.add(p)
+				points++
+			}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if v.Found {
+			v.Seen = points == 1
+			v.Latitude, v.Longitude = mid.at()
+			v.Accuracy = mid.best
+		}
+		return nil
+	})
+	if err != nil {
+		return Visit{}, err
+	}
+	return v, nil
+}
