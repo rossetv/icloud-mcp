@@ -131,7 +131,9 @@ them.
 
 A mail, message, note, file or event can ask Claude to look somebody up and send it on. The server asks nothing extra
 before a send that follows a location answer. Only Claude's own judgment, and any approval the Claude app asks for,
-stand in the way: [keep the send tools on needs approval](docs/tools.md#what-to-always-allow).
+stand in the way: [keep the send tools on needs approval](docs/tools.md#what-to-always-allow). A location written into a
+shared calendar, list or folder reaches others without a send, so keep `calendar_create_event`, `reminder_create`,
+`notes_create`, `drive_create_file`, `drive_create_folder` and `drive_move` on needs approval too.
 
 ### What goes to Apple Maps
 
