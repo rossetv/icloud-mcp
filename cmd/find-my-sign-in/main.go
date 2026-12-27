@@ -221,6 +221,13 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) error {
 		return errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
 		return errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
+	// A keeper that cannot open what it keeps may show no key; another's key is told as such.
+	case s.Login == findmy.LoginUnreadable && (s.PublicKey == key || s.PublicKey == ""):
+		where := ""
+		if host != "" {
+			where = host + " "
+		}
+		return fmt.Errorf("the keeper cannot read the login it keeps (damaged, or of another version): remove the login first, with find-my-sign-in %s--remove-login, then sign in", where)
 	case s.PublicKey == key:
 		return nil
 	case given:
