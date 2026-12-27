@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -260,9 +261,9 @@ func TestAKeeperThatCannotBeAsked(t *testing.T) {
 		}
 		want := "status"
 		switch {
-		case tc.err == context.DeadlineExceeded && tc.args[0] == "remove-login":
+		case errors.Is(tc.err, context.DeadlineExceeded) && tc.args[0] == "remove-login":
 			want = "may not have been removed: the keeper did not answer in time"
-		case tc.err == context.DeadlineExceeded:
+		case errors.Is(tc.err, context.DeadlineExceeded):
 			want = "did not answer in time: see its log"
 		}
 		if exit == exitFailed && !strings.Contains(errs, want) {
