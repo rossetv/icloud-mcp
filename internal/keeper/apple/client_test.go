@@ -36,9 +36,10 @@ func invented() login.Login {
 	return login.Login{
 		Cookies: []login.Cookie{
 			cookie("X-APPLE-WEBAUTH-TOKEN", `"v=2:t=`+canary+`=="`),
-			cookie("NOT-LISTED", "unlisted"),
+			cookie("X-APPLE-WEBAUTH-HSA-LOGIN", "unlisted"),
+			cookie("X-APPLE-DS-WEB-SESSION-TOKEN", "unlisted"),
 		},
-		Token:    login.Token{Token: canary, Country: "GBR"},
+		Token:    login.Token{Token: canary, Trust: "trusted", Country: "GBR"},
 		LoginURL: loginURL, FindURL: findURL, Agent: "Browser/1.0",
 	}
 }
@@ -196,7 +197,7 @@ func TestRenewSendsTheTokenOnce(t *testing.T) {
 		if err := c.Renew(t.Context()); !errors.Is(err, want) {
 			t.Error(status, err)
 		}
-		if len(a.sent) != 1 || a.sent[0].URL.String() != loginURL || a.bodies[0] != `{"dsWebAuthToken":"`+canary+`","accountCountryCode":"GBR","extended_login":false}` {
+		if len(a.sent) != 1 || a.sent[0].URL.String() != loginURL || a.bodies[0] != `{"dsWebAuthToken":"`+canary+`","trustToken":"trusted","accountCountryCode":"GBR","extended_login":false}` {
 			t.Error("not one renewal with the token", status, len(a.sent))
 		}
 		if a.sent[0].GetBody != nil {
@@ -239,8 +240,9 @@ func TestOnlyKeptCookiesLeaveAndStay(t *testing.T) {
 	set := []string{
 		`X-APPLE-WEBAUTH-TOKEN="v=2:t=new==";Path=/;Domain=.icloud.com;Secure;HttpOnly`,
 		`X-APPLE-WEBAUTH-USER="q";Expires=Fri, 01-Jan-2100 00:00:00 GMT;Path=/;Domain=.icloud.com`,
-		`NOT-LISTED=unlisted;Path=/;Domain=.icloud.com`,
-		`X-APPLE-WEBAUTH-EVIL=1;Domain=.example.com`,
+		`X-APPLE-WEBAUTH-HSA-LOGIN=unlisted;Path=/;Domain=.icloud.com`,
+		`X-APPLE-DS-WEB-SESSION-TOKEN=unlisted;Path=/;Domain=.icloud.com`,
+		`X-APPLE-WEBAUTH-VALIDATE=1;Domain=.example.com`,
 	}
 	c, a := client(true,
 		reply{status: 200, body: `{"content":[]}`, cookies: set},

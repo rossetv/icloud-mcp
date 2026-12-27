@@ -18,7 +18,7 @@ func invented() Login {
 	return Login{
 		Cookies: []Cookie{
 			{Name: "X-APPLE-WEBAUTH-TOKEN", Value: `"v=2:t=` + canary + `"`, Domain: ".icloud.com", Path: "/", Expires: -1, HTTPOnly: true},
-			{Name: "X_APPLE_WEB_KB-EXAMPLE", Value: canary, Domain: ".icloud.com", Path: "/", Expires: -1},
+			{Name: "X-APPLE-WEBAUTH-USER", Value: canary, Domain: ".icloud.com", Path: "/", Expires: -1},
 		},
 		Token:    Token{Token: canary, Trust: canary, Country: "GBR", Extended: true},
 		LoginURL: "https://setup.icloud.com/setup/ws/1/accountLogin?clientId=" + canary,
@@ -138,7 +138,9 @@ func TestTrimKeepsTheListedCookiesAndTheRenewalOnlyIfAsked(t *testing.T) {
 	l := invented()
 	l.Cookies = append(l.Cookies,
 		Cookie{Name: "NOT-LISTED", Value: canary, Domain: ".icloud.com", Path: "/"},
-		Cookie{Name: "X-APPLE-WEB-ID-AND-MORE", Value: canary, Domain: ".icloud.com", Path: "/"},
+		Cookie{Name: "X-APPLE-WEBAUTH-HSA-LOGIN", Value: canary, Domain: ".icloud.com", Path: "/"},
+		Cookie{Name: "X-APPLE-DS-WEB-SESSION-TOKEN", Value: canary, Domain: ".icloud.com", Path: "/"},
+		Cookie{Name: "X-APPLE-WEBAUTH-TOKEN-AND-MORE", Value: canary, Domain: ".icloud.com", Path: "/"},
 		Cookie{Name: "X-APPLE-WEBAUTH-USER", Value: canary, Domain: ".example.com", Path: "/"})
 	want := invented()
 	if got := l.Trim(); !reflect.DeepEqual(got.Cookies, want.Cookies) {

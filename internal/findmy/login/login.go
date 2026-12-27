@@ -139,16 +139,7 @@ func (c Cookie) Valid() bool {
 }
 
 // Kept reports whether the cookie is on the list of those that are kept.
-func (c Cookie) Kept() bool { return c.Valid() && listed(c.Name, keptCookies) }
-
-func listed(name string, list []string) bool {
-	return slices.ContainsFunc(list, func(entry string) bool {
-		if prefix, ok := strings.CutSuffix(entry, "*"); ok {
-			return strings.HasPrefix(name, prefix)
-		}
-		return name == entry
-	})
-}
+func (c Cookie) Kept() bool { return c.Valid() && slices.Contains(keptCookies, c.Name) }
 
 // Trim is the login cut down to what is kept.
 func (l Login) Trim() Login { return l.trim(keepRenewal) }
