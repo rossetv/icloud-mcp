@@ -511,11 +511,14 @@ attack_root() {
 		exit 2
 	fi
 
-	# The job must run as the keeper's user, never as root.
-	if launchctl print "system/$label" 2>/dev/null | grep -Eq "username[[:space:]=]+$keeper_user"; then
+	# The job must run as the keeper's user. One that names no user runs as root.
+	local job
+	if ! job="$(launchctl print "system/$label" 2>/dev/null)"; then
+		skipped "L1" "the keeper's job runs as its own user" "could not read the job; is it loaded?"
+	elif grep -Eq "^[[:space:]]*username = $keeper_user\$" <<<"$job"; then
 		held "L1" "the keeper's job runs as its own user"
 	else
-		skipped "L1" "the keeper's job runs as its own user" "could not read the job; is it loaded?"
+		opened "L1" "the keeper's job does not run as its own user"
 	fi
 
 	# The data folder is out of Time Machine.
@@ -541,19 +544,24 @@ attack_root() {
 	skipped "L6" "the keeper's self-confinement (no exec, no fork, no listening)" \
 		"applied by the keeper at start, not readable from the job; proved by the door and keeper tests"
 
-	# After an update the older, still-signed build is set aside; its cdhash no longer
-	# matches, so the command door must refuse it. Its path is the installer's; point
-	# ICLOUD_MCP_OLD_KEEPER at it to test.
+	# An older build is still signed, but its cdhash no longer matches, so the command door
+	# must refuse it. The installer keeps no copy after a good update: make one before it, in
+	# root's own folder since it is run as root here, and name it:
+	#   sudo cp /Library/PrivilegedHelperTools/io.github.rossetv.icloud-mcp.find-my /var/root/old-keeper
+	#   (update)
+	#   sudo ICLOUD_MCP_OLD_KEEPER=/var/root/old-keeper deploy/test/find-my-attack.sh --root
 	local old="${ICLOUD_MCP_OLD_KEEPER:-}"
 	if [ -z "$old" ] || [ ! -x "$old" ]; then
-		skipped "L3" "the older build set aside by --keep-old is refused" \
-			"no set-aside build found; set ICLOUD_MCP_OLD_KEEPER to its path after an update"
+		skipped "L3" "an older build of the keeper is refused" \
+			"before an update, sudo cp $keeper /var/root/old-keeper; after it, give that path after sudo as ICLOUD_MCP_OLD_KEEPER="
 	elif ! "$keeper" status >/dev/null 2>&1 || ! "$old" version >/dev/null 2>&1; then
-		skipped "L3" "the older set-aside build is refused" "it, or the keeper itself, does not run"
+		skipped "L3" "an older build of the keeper is refused" "it, or the keeper itself, does not run"
+	elif [ "$("$old" version)" = "$("$keeper" version)" ]; then
+		skipped "L3" "an older build of the keeper is refused" "the copy is the installed version: update first"
 	elif "$old" status >/dev/null 2>&1; then
-		opened "L3" "the older set-aside build was still served by the keeper"
+		opened "L3" "an older build of the keeper was still served"
 	else
-		held "L3" "the older set-aside build was refused by the keeper"
+		held "L3" "an older build of the keeper was refused"
 	fi
 }
 
@@ -588,7 +596,7 @@ if [ "$dry" = 1 ]; then
 	skipped "L1" "delete-history and recorded without sudo; an unreadable, old and foreign sealed login" "dry run"
 	skipped "L6" "with --root: the keeper's listening sockets" "dry run"
 	skipped "L1" "a planted value in the day's logs and crash reports" "dry run"
-	skipped "L1/L5" "with --root: the job's user, Time Machine exclusion, the append-only request log, the set-aside older build refused" "dry run"
+	skipped "L1/L5" "with --root: the job's user, Time Machine exclusion, the append-only request log, an older build of the keeper refused" "dry run"
 	summary
 	exit 0
 fi
