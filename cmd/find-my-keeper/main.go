@@ -8,19 +8,41 @@
 //	find-my-keeper remove-login         removes the login
 //	find-my-keeper delete-history [DEVICE | --all]
 //	find-my-keeper version              prints the version
+//
+// The keeper does not stay running: launchd starts it, it answers, and it ends.
+// The other commands ask it through its second door.
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
+
+	"github.com/rossetv/icloud-mcp/internal/findmy"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// Where the keeper's things are. They are never arguments.
+const (
+	dataDir     = "/private/var/db/icloud-mcp-find-my"
+	configPath  = "/Library/Application Support/icloud-mcp/config.json"
+	reqPath     = "/Library/Application Support/icloud-mcp/find-my-keeper.req"
+	logPath     = "/Library/Logs/icloud-mcp/find-my.log" // launchd makes it standard error
+	requestPath = "/Library/Logs/icloud-mcp/find-my-requests.log"
+)
+
+// memoryLimit is what the runtime tries to stay under.
+const memoryLimit = 24 << 20
 
 const usage = "usage: find-my-keeper [status | save-login | remove-login | delete-history [DEVICE | --all] | version]"
 
@@ -84,18 +106,58 @@ func parseArgs(args []string) (command, error) {
 	return c, nil
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd, err := parseArgs(args)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n%s\n", err, usage)
 		return exitUsage
 	}
-	if cmd.name == "version" {
+	switch cmd.name {
+	case "version":
 		_, _ = fmt.Fprintln(stdout, version)
 		return exitDone
+	case "serve":
+		if err := serveByLaunchd(cmd, stderr); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return exitFailed
+		}
+		return exitDone
 	}
-	_, _ = fmt.Fprintln(stderr, cmd.name+": not built yet")
-	return exitFailed
+	return ask(context.Background(), cmd, newCaller(), stdin, stdout, stderr)
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+// mayServe refuses the users who must not hold the login: root, which needs no
+// keeper, and the user it serves, whose other programs could then read it.
+func mayServe(uid, euid int, served uint32) error {
+	switch {
+	case uid == 0 || euid == 0:
+		return errors.New("the keeper does not serve as root")
+	case uint32(uid) == served || uint32(euid) == served:
+		return errors.New("the keeper does not serve as the user it answers")
+	}
+	return nil
+}
+
+// serveByLaunchd is serve with the real doors, paths and Apple.
+func serveByLaunchd(cmd command, stderr io.Writer) error {
+	// Before anything, so that no SIGTERM is missed.
+	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer cancel()
+	if err := mayServe(os.Getuid(), os.Geteuid(), cmd.userID); err != nil {
+		return err
+	}
+	debug.SetMemoryLimit(memoryLimit)
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if err := confineSelf(log, dataDir, configPath, requestPath); err != nil {
+		return err
+	}
+	return serve(stop, serving{
+		userID: cmd.userID, app: cmd.app, commands: cmd.ownCaller,
+		dir: dataDir, requests: requestPath,
+		settings: func() (findmy.Settings, error) { return findmy.ReadSettings(configPath) },
+		listen:   listenDoor,
+		log:      log,
+	})
+}
+
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
