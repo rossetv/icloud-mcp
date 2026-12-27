@@ -397,3 +397,17 @@ func TestNoPrivateAddressIsConnectedTo(t *testing.T) {
 		}
 	}
 }
+
+func TestCookiesOfAnAnswerThatBreaksOffAreKept(t *testing.T) {
+	c := New(invented(), true, tripper(func(*http.Request) (*http.Response, error) {
+		h := http.Header{"Set-Cookie": {`X-APPLE-WEBAUTH-TOKEN=new;Path=/;Domain=.icloud.com`}}
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil
+	}))
+	var n NetworkError
+	if err := c.Renew(t.Context()); !errors.As(err, &n) {
+		t.Fatal(err)
+	}
+	if got := c.Login().Cookies; len(got) != 1 || got[0].Value != "new" {
+		t.Error("the new cookie was lost")
+	}
+}

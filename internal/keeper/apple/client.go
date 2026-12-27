@@ -108,11 +108,12 @@ func (c *Client) post(ctx context.Context, timeout time.Duration, u *url.URL, bo
 		return 0, nil, NetworkError{Sent: sent.Load()}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Before the body: an answer that breaks off has still set them.
+	c.jar.merge(resp.Header.Values("Set-Cookie"), u.Hostname(), time.Now())
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return 0, nil, NetworkError{Sent: true}
 	}
-	c.jar.merge(resp.Header.Values("Set-Cookie"), u.Hostname(), time.Now())
 	if len(b) > maxAnswer {
 		return 0, nil, ErrBusy
 	}
