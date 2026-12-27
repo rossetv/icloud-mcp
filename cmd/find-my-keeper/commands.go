@@ -209,7 +209,10 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 			return exitDone
 		case findmy.FaultNoDevice:
 			return fail(exitFailed, "no such device is recorded: delete-history without one lists them")
-		case findmy.FaultOtherKey, findmy.FaultNewer, findmy.FaultDamaged:
+		case findmy.FaultDamaged:
+			// Also a key or folder that cannot be opened: only the status says whether the history was looked at.
+			return fail(exitFailed, "the keeper could not do it: see what is wrong with "+keeperCommand+" status")
+		case findmy.FaultOtherKey, findmy.FaultNewer:
 			return fail(exitFailed, "the history cannot be read: delete-history --all removes it")
 		}
 	}

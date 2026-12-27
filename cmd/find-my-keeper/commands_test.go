@@ -222,6 +222,18 @@ func TestDeletingHistoryIsForRootAndWithoutADeviceOnlyLists(t *testing.T) {
 	}
 }
 
+func TestAHistoryNobodyLookedAtIsNotToBeDeleted(t *testing.T) {
+	c := newCommander(t)
+	c.uid = 0
+	if err := os.WriteFile(filepath.Join(c.dir, "keys"), []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exit, _, errs := c.run("", "delete-history")
+	if exit != exitFailed || strings.Contains(errs, "--all") || !strings.Contains(errs, "find-my status") {
+		t.Errorf("exit %d, %q", exit, errs)
+	}
+}
+
 func TestAKeeperThatCannotBeAsked(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
