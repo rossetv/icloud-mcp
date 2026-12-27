@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/messages"
 	"github.com/rossetv/icloud-mcp/internal/native/contacts"
+	"github.com/rossetv/icloud-mcp/internal/native/door"
 	"github.com/rossetv/icloud-mcp/internal/native/eventkit"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/notes"
@@ -117,6 +119,13 @@ var sentinelWords = map[string]map[error]string{
 	},
 	"contacts": {
 		contacts.ErrNotFound: "contact not found; search again",
+	},
+	"find my": {
+		findmy.ErrNoKeeper:   noKeeperWords,
+		findmy.ErrTurnedAway: noKeeperWords,
+		door.ErrCut:          "the Find My keeper did not answer: it turned this app away or stopped midway. Try again in a minute; if it lasts, the owner has to run the installer's --find-my step (docs/find-my.md)",
+		findmy.ErrWire:       "the Find My keeper is another version than this app: the owner has to run the installer again",
+		findmy.ErrMessage:    "the Find My keeper gave an answer that cannot be read: the owner has to run the installer again",
 	},
 }
 

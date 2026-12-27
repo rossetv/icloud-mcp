@@ -46,7 +46,7 @@ type plainError struct {
 }
 
 // knownErrors is every condition the tools report to Claude in plain words.
-var knownErrors = slices.Concat(mailErrors, uploadErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors)
+var knownErrors = slices.Concat(mailErrors, uploadErrors, noteErrors, driveErrors, messageErrors, calendarErrors, contactErrors, findMyErrors)
 
 // AppleScript error numbers for an item that does not exist: no such object, and
 // no such index, which a "first … whose" lookup gives when nothing matches.
