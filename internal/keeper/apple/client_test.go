@@ -166,7 +166,7 @@ func TestAskNamesExactlyOneDevice(t *testing.T) {
 
 func TestEachStatusOfFindMy(t *testing.T) {
 	for status, want := range map[int]error{200: nil, 401: ErrLapsed, 403: ErrLapsed, 421: ErrLapsed, 450: ErrLapsed,
-		302: ErrBusy, 400: ErrBusy, 404: ErrBusy, 429: ErrBusy, 500: ErrBusy, 503: ErrBusy} {
+		302: ErrBusy, 400: ErrBusy, 404: ErrBusy, 408: ErrBusy, 429: ErrBusy, 500: ErrBusy, 503: ErrBusy} {
 		c, a := client(true, reply{status: status, body: `{"content":[]}`})
 		if _, err := c.Devices(t.Context()); !errors.Is(err, want) {
 			t.Error("list", status, err)
@@ -175,9 +175,10 @@ func TestEachStatusOfFindMy(t *testing.T) {
 			t.Error("sent more than once on", status)
 		}
 		c, _ = client(true, reply{status: status})
-		// An ask is never a lapse: the list before it has just worked.
-		if want == ErrLapsed {
-			want = ErrBusy
+		// An ask is never a lapse: the list before it has just worked. Any
+		// refusal is of that one device, but not a call to slow down.
+		if status >= 400 && status < 500 && status != 408 && status != 429 {
+			want = ErrDenied
 		}
 		if err := c.Ask(t.Context(), "x"); !errors.Is(err, want) {
 			t.Error("ask", status, err)

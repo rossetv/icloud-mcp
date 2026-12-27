@@ -6,6 +6,50 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 )
 
+// The own phone is listed, and so asked, before Sam's.
+func TestAPhoneThatCannotBeAskedDoesNotKeepTheOthersFromIt(t *testing.T) {
+	t.Parallel()
+	for name, status := range map[string]int{"400": 400, "404": 404, "450": 450} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := makeWorld(t)
+			w.signIn()
+			w.apple.set(func(a *fakeApple) { a.asks = map[string]outcome{"own": {status: status}} })
+			w.check()
+			if w.apple.count("ask:sam") != 1 {
+				t.Error("the next phone was not asked")
+			}
+		})
+	}
+}
+
+// Recording must not wait because a phone cannot be asked.
+func TestRefusedAsksAreNotCountedAsMissedChecks(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.apple.set(func(a *fakeApple) { a.asks = map[string]outcome{"sam": {status: 400}} })
+	w.check()
+	if st, _ := w.k.load(); st.Misses != 0 || !st.NotBefore.IsZero() {
+		t.Error("backed off:", st.Misses)
+	}
+}
+
+func TestAnOutageStopsTheRoundOfAsking(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]outcome{"429": busy429, "500": trouble, "408": {status: 408}, "no answer": lost, "no network": unsent} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := makeWorld(t)
+			w.signIn()
+			w.apple.set(func(a *fakeApple) { a.asks = map[string]outcome{"own": answer} })
+			w.check()
+			if w.apple.count("list") != 1 || w.apple.count("ask:sam") != 0 {
+				t.Error("asked on:", w.apple.count("list"), w.apple.count("ask:sam"))
+			}
+		})
+	}
+}
+
 // An ask follows a list that has just worked, so its refusal says nothing
 // about the login.
 func TestAnAskRefusedAsALapseLeavesTheLogin(t *testing.T) {

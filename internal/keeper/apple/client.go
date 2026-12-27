@@ -29,6 +29,9 @@ var (
 	ErrRefused = errors.New("the login was refused by Apple")
 	// ErrBusy is trouble at Apple: never a reason to renew.
 	ErrBusy = errors.New("no usable answer from Apple just now")
+	// ErrDenied is Apple refusing to ask one device, which says nothing about
+	// the next.
+	ErrDenied = errors.New("the request to wake the device was refused")
 
 	errAddress = errors.New("not one of Apple's addresses, not called")
 	errDevice  = errors.New("no single device to ask")
@@ -160,10 +163,16 @@ func (c *Client) Ask(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if status != http.StatusOK {
+	switch {
+	case status == http.StatusOK:
+		return nil
+	// A timeout or a call to slow down would meet the next device too.
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests:
 		return ErrBusy
+	case status >= 400 && status < 500:
+		return ErrDenied
 	}
-	return nil
+	return ErrBusy
 }
 
 // Renew sends the login's token to Apple, in exactly one request.

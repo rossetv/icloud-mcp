@@ -105,7 +105,13 @@ func (k *Keeper) askPhones(ctx context.Context, list apple.List) {
 		if d.Kind != "iPhone" {
 			continue
 		}
-		if k.exchange(ctx, forCheck, func(ctx context.Context, c *apple.Client) error { return c.Ask(ctx, d.ID) }) != findmy.FaultNone {
+		var asked error
+		f := k.exchange(ctx, forCheck, func(ctx context.Context, c *apple.Client) error {
+			asked = c.Ask(ctx, d.ID)
+			return asked
+		})
+		// Anything but a refusal of this one device would meet the next too.
+		if f != findmy.FaultNone && !errors.Is(asked, apple.ErrDenied) {
 			return
 		}
 	}

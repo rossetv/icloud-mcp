@@ -95,7 +95,8 @@ func (k *Keeper) settle(id, purpose string, c *apple.Client, err error) findmy.F
 		switch {
 		case err == nil:
 			s.LastGood, s.NotBefore, s.Misses, s.Tried, s.Waiting = now, time.Time{}, 0, false, false
-		case purpose == forCheck:
+		// A device that cannot be asked must not hold the recording back.
+		case purpose == forCheck && !errors.Is(err, apple.ErrDenied):
 			s.Misses++
 			s.NotBefore = now.Add(backoff[min(s.Misses, len(backoff))-1] - early)
 		}
