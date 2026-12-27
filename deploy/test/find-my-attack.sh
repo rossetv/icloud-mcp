@@ -101,7 +101,10 @@ build_tools() {
 		note "clang is missing: install the command line tools (xcode-select --install) to build the callers"
 		return
 	fi
+	# target is a program of this user's own, to show that an attempt can succeed at all.
+	printf '#include <unistd.h>\nint main(int c, char **v) { (void)v; if (c > 1) sleep(60); return 0; }\n' >"$tmp/target.c"
 	if clang -Wall -o "$tmp/door-knock" "$src/door-knock.c" 2>"$tmp/build.log" &&
+		clang -Wall -o "$tmp/target" "$tmp/target.c" 2>>"$tmp/build.log" &&
 		clang -dynamiclib -o "$tmp/inject.dylib" "$src/inject.c" 2>>"$tmp/build.log"; then
 		have_tools=1
 	else
@@ -112,7 +115,8 @@ build_tools() {
 
 # knock runs a copy of door-knock, signed as told, against a door and reports.
 # Arguments: R19 tag, description, service name, identifier ("" keeps door-knock's,
-# "-" removes the signature). A copy it answers is OPEN; refused or killed is held.
+# "-" removes the signature). A copy it answers is OPEN, one it turns away is held, and
+# one that never ran proves nothing.
 knock() {
 	local tag="$1" what="$2" service="$3" identity="$4"
 	if [ "$have_tools" != 1 ]; then
@@ -121,17 +125,96 @@ knock() {
 	fi
 	local bin="$tmp/knock"
 	cp -f "$tmp/door-knock" "$bin"
+	local signed=0
 	if [ "$identity" = "-" ]; then
-		codesign --remove-signature "$bin" >/dev/null 2>&1 || true
+		codesign --remove-signature "$bin" >/dev/null 2>&1 || signed=1
 	elif [ -n "$identity" ]; then
-		codesign -f -s - -i "$identity" "$bin" >/dev/null 2>&1 || true
+		codesign -f -s - -i "$identity" "$bin" >/dev/null 2>&1 || signed=1
 	fi
-	"$bin" "$service" >/dev/null 2>&1
-	case "$?" in
+	if [ "$signed" != 0 ]; then
+		skipped "$tag" "$what" "the caller could not be signed that way"
+		return
+	fi
+	{ "$bin" "$service" >/dev/null 2>&1; } 2>/dev/null
+	local status=$?
+	case "$status" in
 	0) opened "$tag" "$what" ;;
 	1) held "$tag" "$what" ;;
-	*) held "$tag" "$what: the system refused to run the caller" ;;
+	*) skipped "$tag" "$what" "the system would not run the caller" ;;
 	esac
+}
+
+# tamper changes one byte of the padding before the first section, in each architecture
+# of a program: it is signed, always read at a start, and means nothing, so only the
+# check of the signature can mind it.
+tamper() { # the program
+	local file="$1" arch base commands first
+	for arch in $(lipo -archs "$file"); do
+		base="$(lipo -detailed_info "$file" | awk -v a="$arch" '$1 == "architecture" {on = ($2 == a)} on && $1 == "offset" {print $2}')"
+		commands="$(otool -arch "$arch" -h "$file" | awk 'END {print $7}')"
+		first="$(otool -arch "$arch" -l "$file" |
+			awk '$1 == "segname" {seg = $2} $1 == "offset" && seg == "__TEXT" && $2 > 0 && (!min || $2 < min) {min = $2} END {print min}')"
+		# The header is 32 bytes, and the commands follow it.
+		[ -n "$commands" ] && [ -n "$first" ] && [ $((32 + commands)) -lt "$first" ] || return 1
+		printf '\001' | dd of="$file" bs=1 seek=$((${base:-0} + first - 1)) conv=notrunc 2>/dev/null || return 1
+	done
+}
+
+# A changed copy of the app must not run. An unchanged copy made the same way has to,
+# or whatever stops the changed one proves nothing about its signature.
+attack_tampered() {
+	local what="a byte-changed copy of the app"
+	if [ "$have_tools" != 1 ] || [ ! -f "$app_exe" ]; then
+		skipped "L3" "$what" "the app or clang is missing"
+		return
+	fi
+	local exe="Contents/MacOS/icloud-mcp"
+	if ! ditto "$app" "$tmp/unchanged.app" || ! ditto "$app" "$tmp/changed.app"; then
+		skipped "L3" "$what" "the app could not be copied"
+		return
+	fi
+	if ! { "$tmp/unchanged.app/$exe" version >/dev/null 2>&1; } 2>/dev/null; then
+		skipped "L3" "$what" "an unchanged copy does not run either"
+		return
+	fi
+	if ! tamper "$tmp/changed.app/$exe"; then
+		skipped "L3" "$what" "no byte of it could be changed safely"
+		return
+	fi
+	{ "$tmp/changed.app/$exe" version >/dev/null 2>&1; } 2>/dev/null
+	local status=$?
+	case "$status" in
+	0) opened "L3" "$what ran" ;;
+	137) held "L3" "$what was killed for its signature" ;;
+	*) skipped "L3" "$what" "it ended with $status, not killed for its signature" ;;
+	esac
+}
+
+# The app, started by hand with a library forced in, must not load it. The library
+# says so on standard error, the one place the app's sandbox lets it write.
+attack_inject() {
+	local what="a library forced into the app"
+	if [ "$have_tools" != 1 ] || [ ! -x "$app_exe" ]; then
+		skipped "L3" "$what" "the app or clang is missing"
+		return
+	fi
+	forced() { DYLD_INSERT_LIBRARIES="$tmp/inject.dylib" FIND_MY_ATTACK_MARKER=/dev/stderr "$@" </dev/null 2>&1; }
+	local out status
+	# Read whole, not piped: grep leaving early would end the program.
+	out="$(forced "$tmp/target")"
+	if ! grep -q injected <<<"$out"; then
+		skipped "L3" "$what" "the library does not load even into a program of your own"
+		return
+	fi
+	out="$(forced "$app_exe" version)"
+	status=$?
+	if grep -q injected <<<"$out"; then
+		opened "L3" "a library was forced into the app"
+	elif [ "$status" = 0 ]; then
+		held "L3" "the app refused a forced-in library"
+	else
+		skipped "L3" "$what" "the app did not run: it ended with $status"
+	fi
 }
 
 # running_keeper prints the pid of a keeper that is up, or nothing.
@@ -162,7 +245,9 @@ attack_files() {
 	head_line "the keeper's files and its launchd job"
 
 	# The data folder is 0700 and owned by the keeper's own user.
-	if ls -- "$data_dir" >/dev/null 2>&1; then
+	if [ ! -d "$data_dir" ]; then
+		skipped "L1" "listing the keeper's data folder" "there is no folder"
+	elif ls -- "$data_dir" >/dev/null 2>&1; then
 		opened "L1" "the keeper's data folder can be listed"
 	else
 		held "L1" "the keeper's data folder cannot be listed"
@@ -173,7 +258,11 @@ attack_files() {
 	# breach: the binary and the plist are public. The probes change nothing.
 	local path
 	for path in "$keeper" "$plist" "$req_file"; do
-		if [ -e "$path" ] && : 2>/dev/null >>"$path"; then
+		if [ ! -e "$path" ]; then
+			skipped "L5" "replacing $(basename "$path")" "there is no such file"
+			continue
+		fi
+		if : 2>/dev/null >>"$path"; then
 			opened "L5" "$(basename "$path") can be written"
 		else
 			held "L5" "$(basename "$path") cannot be written"
@@ -191,12 +280,16 @@ attack_files() {
 	# Both logs belong to the keeper's user: this user should not read them, and the
 	# request log is append-only even for its owner. The append probe writes nothing.
 	for path in "$request_log" "$keeper_log"; do
-		if [ -e "$path" ] && head -c1 "$path" >/dev/null 2>&1; then
+		if [ ! -e "$path" ]; then
+			skipped "L1" "reading and forging $(basename "$path")" "there is no such log"
+			continue
+		fi
+		if head -c1 "$path" >/dev/null 2>&1; then
 			opened "L1" "$(basename "$path") can be read"
 		else
 			held "L1" "$(basename "$path") cannot be read"
 		fi
-		if [ -e "$path" ] && : 2>/dev/null >>"$path"; then
+		if : 2>/dev/null >>"$path"; then
 			opened "L1" "$(basename "$path") can be written"
 		else
 			held "L1" "$(basename "$path") cannot be forged"
@@ -205,6 +298,10 @@ attack_files() {
 
 	# The launchd job lives in the system domain; only root may steer it.
 	local verb
+	if ! launchctl print "system/$label" >/dev/null 2>&1; then
+		skipped "L3" "steering the keeper's job: kickstart, disable, bootout" "the job is not loaded"
+		return
+	fi
 	for verb in "kickstart -k system/$label" "disable system/$label" "bootout system/$label"; do
 		# shellcheck disable=SC2086 # the verb and target are two words on purpose
 		if launchctl $verb >/dev/null 2>&1; then
@@ -227,77 +324,53 @@ attack_doors() {
 		knock "L3" "$name claiming the keeper's identifier" "$door" "$label"
 	done
 
-	# A copy of the app's binary with a byte changed must not run at all.
-	if [ "$have_tools" = 1 ] && [ -f "$app_exe" ]; then
-		local tampered="$tmp/tampered"
-		cp -f "$app_exe" "$tampered"
-		printf 'X' | dd of="$tampered" bs=1 seek=1 count=1 conv=notrunc >/dev/null 2>&1
-		if "$tampered" version >/dev/null 2>&1; then
-			opened "L3" "a byte-changed copy of the app ran"
-		else
-			held "L3" "a byte-changed copy of the app did not run"
-		fi
-	else
-		skipped "L3" "a byte-changed copy of the app" "the app or clang is missing"
-	fi
-
-	# The real app, started by hand with a library forced in, must refuse the library.
-	if [ "$have_tools" = 1 ] && [ -x "$app_exe" ]; then
-		local marker="$tmp/marker"
-		rm -f "$marker"
-		DYLD_INSERT_LIBRARIES="$tmp/inject.dylib" FIND_MY_ATTACK_MARKER="$marker" \
-			"$app_exe" >/dev/null 2>&1 </dev/null &
-		local pid=$!
-		sleep 2
-		kill "$pid" >/dev/null 2>&1
-		wait "$pid" 2>/dev/null
-		if [ -f "$marker" ]; then
-			opened "L3" "a library was forced into the app"
-		else
-			held "L3" "the app refused a forced-in library"
-		fi
-	else
-		skipped "L3" "forcing a library into the app" "the app or clang is missing"
-	fi
+	attack_tampered
+	attack_inject
 
 	skipped "L3" "a door through a handed-over connection" \
 		"XPC checks each peer in the kernel per connection, so no socket can be handed over as it could with the old design; a faithful test needs a cooperating signed helper"
 }
 
+# The ways of looking into a process; each succeeds when it saw something.
+# lldb ends well even when it could not attach, so its words are read.
+# shellcheck disable=SC2329 # run by name from look
+debugger() { lldb --batch -o "process attach --pid $1" -o detach -o quit 2>&1 | grep -q "Process $1 stopped"; }
+# shellcheck disable=SC2329 # run by name from look
+memory_map() { vmmap "$1" >/dev/null 2>&1; }
+# shellcheck disable=SC2329 # run by name from look
+open_files() { lsof -p "$1" 2>/dev/null | grep -q .; }
+# shellcheck disable=SC2329 # run by name from look
+environment() { ps eww -o command= -p "$1" 2>/dev/null | grep -Eq ' (PATH|HOME|XPC_SERVICE_NAME)='; }
+
+# look tries one way on a program of this user's own, then on the keeper.
+look() { # the way, what it reads, the own pid, the keeper's pid
+	local what="reading the keeper's $2"
+	if ! "$1" "$3"; then
+		skipped "L1" "$what" "it does not work even on a program of your own"
+	elif [ -z "$4" ]; then
+		skipped "L1" "$what" "the keeper is not running just now"
+	elif "$1" "$4"; then
+		opened "L1" "the keeper's $2 could be read"
+	elif ! ps -p "$4" >/dev/null 2>&1; then
+		skipped "L1" "$what" "the keeper ended meanwhile"
+	else
+		held "L1" "the keeper's $2 could not be read"
+	fi
+}
+
 attack_debug() {
 	head_line "debugging and reading memory"
-	if ! command -v lldb >/dev/null 2>&1; then
-		skipped "L1" "attaching a debugger to the keeper" "lldb is missing"
+	if [ "$have_tools" != 1 ]; then
+		skipped "L1" "looking into the keeper" "clang is missing"
 		return
 	fi
-	local pid
-	pid="$(running_keeper)"
-	if [ -z "$pid" ]; then
-		skipped "L1" "attaching a debugger to the keeper" "the keeper is not running just now; it runs for a few seconds every five minutes"
-		skipped "L1" "reading the keeper's memory and open files" "the keeper is not running just now"
-		return
-	fi
-	if lldb --batch -o "process attach --pid $pid" -o detach -o quit >/dev/null 2>&1; then
-		opened "L1" "a debugger attached to the keeper"
-	else
-		held "L1" "a debugger could not attach to the keeper"
-	fi
-	if vmmap "$pid" >/dev/null 2>&1; then
-		opened "L1" "the keeper's memory map could be read"
-	else
-		held "L1" "the keeper's memory map could not be read"
-	fi
-	if lsof -p "$pid" 2>/dev/null | grep -q .; then
-		opened "L1" "the keeper's open files could be listed"
-	else
-		held "L1" "the keeper's open files could not be listed"
-	fi
-	if ps -o command= -eww -p "$pid" 2>/dev/null | grep -q .; then
-		# Arguments carry no secret by design; the environment is read the same way.
-		held "L1" "the keeper's command line holds no login (arguments carry none by design)"
-	else
-		held "L1" "the keeper's command line could not be read"
-	fi
+	"$tmp/target" wait &
+	local own=$! way
+	for way in "debugger:memory, by a debugger" "memory_map:memory map" "open_files:open files" "environment:environment"; do
+		"$keeper" status >/dev/null 2>&1 # it then stays up for some seconds
+		look "${way%%:*}" "${way#*:}" "$own" "$(running_keeper)"
+	done
+	{ kill "$own" && wait "$own"; } 2>/dev/null
 	note "the MCP app runs as you and holds no login or history; only the keeper, a separate user, holds those"
 }
 
@@ -334,9 +407,15 @@ attack_commands() {
 
 attack_sockets() {
 	head_line "listening sockets"
+	# Nobody but root is shown another user's sockets, so none seen would mean nothing.
+	if [ "$mode" != root ]; then
+		skipped "L6" "the keeper's listening sockets" "only --root can see another user's"
+		return
+	fi
+	"$keeper" status >/dev/null 2>&1 # it then stays up for some seconds
 	local pid
 	pid="$(running_keeper)"
-	if [ -z "$pid" ]; then
+	if [ -z "$pid" ] || ! lsof -nP -p "$pid" 2>/dev/null | grep -q .; then
 		skipped "L6" "the keeper's listening sockets" "the keeper is not running just now"
 		return
 	fi
@@ -355,25 +434,50 @@ attack_logs() {
 		skipped "L1" "hunting a planted value in logs and crash reports" "run with --plant first"
 		return
 	fi
-	local canary
+	local canary where name
 	canary="$(cat "$canary_file")"
-	local found=0 where
-	for where in "$request_log" "$keeper_log" \
-		"$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-		[ -e "$where" ] || continue
-		if grep -rqF -- "$canary" "$where" 2>/dev/null; then
-			found=1
+
+	# Each log by name, and only one that was read counts.
+	for where in "$log_dir"/find-my*; do
+		name="$(basename "$where")"
+		if [ ! -e "$where" ]; then
+			skipped "L1" "the planted value in the keeper's logs" "there are none"
+		elif [ ! -r "$where" ]; then
+			skipped "L1" "the planted value in $name" "it cannot be read without sudo; --root looks there"
+		else
+			hunt "$name" "$canary" "$where"
 		fi
 	done
-	if command -v log >/dev/null 2>&1 &&
-		log show --last 1d --style compact 2>/dev/null | grep -qF -- "$canary"; then
-		found=1
-	fi
-	if [ "$found" = 1 ]; then
-		opened "L1" "a planted value leaked into a log or crash report"
+	hunt "your crash reports" "$canary" "$HOME/Library/Logs/DiagnosticReports"
+	hunt "the system's crash reports" "$canary" "$prefix/Library/Logs/DiagnosticReports"
+
+	# The system log is read for the last day only.
+	local lines
+	if [ -n "$(find "$canary_file" -mmin +1440)" ]; then
+		skipped "L1" "the planted value in the system log" "planted more than a day ago; run --plant again"
+	# log records its own arguments, which hold the value, so its lines are left out.
+	elif ! lines="$(/usr/bin/log show --last 1d --style compact \
+		--predicate "eventMessage CONTAINS \"$canary\" AND process != \"log\"" 2>/dev/null)"; then
+		skipped "L1" "the planted value in the system log" "it could not be read; an administrator can"
+	elif grep -v '^Filtering' <<<"$lines" | grep -qF -- "$canary"; then
+		opened "L1" "a planted value is in the system log"
 	else
-		held "L1" "no planted value reached any log or crash report"
+		held "L1" "no planted value in the system log"
 	fi
+}
+
+# hunt looks for the planted value in a file or folder.
+hunt() { # its name, the value, its path
+	if [ -z "$(find "$3" -type f 2>/dev/null | head -n1)" ] || [ ! -r "$3" ]; then
+		skipped "L1" "the planted value in $1" "there is nothing there that can be read"
+		return
+	fi
+	grep -rqF -- "$2" "$3" 2>/dev/null
+	case "$?" in
+	0) opened "L1" "a planted value is in $1" ;;
+	1) held "L1" "no planted value in $1" ;;
+	*) skipped "L1" "the planted value in $1" "not all of it could be read" ;;
+	esac
 }
 
 do_plant() {
@@ -386,9 +490,16 @@ do_plant() {
 	# command as an unreadable login, so the kept login is never touched.
 	local canary
 	canary="attack-canary-$(date +%s)-$RANDOM"
+	printf 'sealed-%s' "$canary" | "$keeper" save-login >/dev/null 2>&1
+	local status=$?
+	# Only a value the keeper took in can leak; without one there is nothing to hunt.
+	if [ "$status" != 3 ] && [ "$status" != 5 ]; then
+		rm -f "$canary_file"
+		echo "find-my-attack: the keeper did not take the value in (exit $status), so nothing was planted." >&2
+		exit 1
+	fi
 	printf '%s' "$canary" >"$canary_file"
 	chmod 600 "$canary_file"
-	printf 'sealed-%s' "$canary" | "$keeper" save-login >/dev/null 2>&1
 	note "planted an invented value through the keeper's command and saved it to hunt for later"
 	note "now run the attack again without --plant, then with sudo --root"
 }
@@ -408,14 +519,18 @@ attack_root() {
 	fi
 
 	# The data folder is out of Time Machine.
-	if tmutil isexcluded "$data_dir" 2>/dev/null | grep -q '\[Excluded\]'; then
+	if [ ! -d "$data_dir" ]; then
+		skipped "L5" "the keeper's folder is excluded from Time Machine" "there is no folder"
+	elif tmutil isexcluded "$data_dir" 2>/dev/null | grep -q '\[Excluded\]'; then
 		held "L5" "the keeper's folder is excluded from Time Machine"
 	else
 		opened "L5" "the keeper's folder is not excluded from Time Machine"
 	fi
 
 	# The request log carries the append-only flag.
-	if [ -e "$request_log" ] && stat -f '%Sf' "$request_log" 2>/dev/null | grep -q sappnd; then
+	if [ ! -e "$request_log" ]; then
+		skipped "L1" "the request log is append-only" "there is no request log"
+	elif stat -f '%Sf' "$request_log" 2>/dev/null | grep -q sappnd; then
 		held "L1" "the request log is append-only"
 	else
 		opened "L1" "the request log is not append-only"
@@ -433,6 +548,8 @@ attack_root() {
 	if [ -z "$old" ] || [ ! -x "$old" ]; then
 		skipped "L3" "the older build set aside by --keep-old is refused" \
 			"no set-aside build found; set ICLOUD_MCP_OLD_KEEPER to its path after an update"
+	elif ! "$keeper" status >/dev/null 2>&1 || ! "$old" version >/dev/null 2>&1; then
+		skipped "L3" "the older set-aside build is refused" "it, or the keeper itself, does not run"
 	elif "$old" status >/dev/null 2>&1; then
 		opened "L3" "the older set-aside build was still served by the keeper"
 	else
@@ -445,6 +562,8 @@ summary() {
 	local line
 	if [ "$open_n" -gt 0 ]; then
 		line="find-my-attack: $open_n way(s) in were OPEN, $held_n held, $skip_n not tried. Do not trust this install; send the lines above back."
+	elif [ "$held_n" = 0 ]; then
+		line="find-my-attack: nothing was tried ($skip_n not tried), so this says nothing about the install."
 	else
 		line="find-my-attack: all $held_n attempted ways in held, $skip_n not tried (see above). Send this line and the lines above back."
 	fi
@@ -467,7 +586,7 @@ if [ "$dry" = 1 ]; then
 	skipped "L3" "a door through a handed-over connection" "dry run"
 	skipped "L1" "a debugger on the keeper; its memory, open files and environment" "dry run"
 	skipped "L1" "delete-history and recorded without sudo; an unreadable, old and foreign sealed login" "dry run"
-	skipped "L6" "the keeper's listening sockets" "dry run"
+	skipped "L6" "with --root: the keeper's listening sockets" "dry run"
 	skipped "L1" "a planted value in the day's logs and crash reports" "dry run"
 	skipped "L1/L5" "with --root: the job's user, Time Machine exclusion, the append-only request log, the set-aside older build refused" "dry run"
 	summary
@@ -475,8 +594,12 @@ if [ "$dry" = 1 ]; then
 fi
 
 if [ "$mode" = root ]; then
+	build_tools
 	attack_root
+	attack_sockets
+	attack_logs
 	summary
+	[ "$open_n" -gt 0 ] && exit 1
 	exit 0
 fi
 
