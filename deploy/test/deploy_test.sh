@@ -1447,6 +1447,7 @@ case "$out" in *"not tried  [L1] an unreadable sealed login"*"gave no answer"*) 
 # An older build that ends with 1 may have reached the keeper.
 fresh
 fake_keeper "$T/keeper" A
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
 printf '#!/bin/bash\n[ "$1" != version ] || { echo old; exit; }\nexit 1\n' >"$T/old-keeper"
 chmod +x "$T/old-keeper"
 ICLOUD_MCP_OLD_KEEPER="$T/old-keeper" attack attack_root "$T/keeper"
