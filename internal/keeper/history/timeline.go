@@ -128,11 +128,9 @@ type builder struct {
 	young       []Point
 	wild        *Point // waits for the next point to say whether it is one
 
-	open             bool // a chain is being built
-	chainStart, done time.Time
-	chainEnd         time.Time
-	stays, loose     int
-	lone             Point
+	open     bool      // a chain is being built
+	done     time.Time // the parts reach this far
+	chainEnd time.Time // the newest point placed
 
 	parts []Part
 }
@@ -163,7 +161,7 @@ func (b *builder) add(p Point) {
 
 func (b *builder) feed(p Point) {
 	for b.mid.weights > 0 && !b.joins(p) {
-		b.close()
+		b.close(&p)
 	}
 	if b.mid.weights == 0 {
 		b.first = p.At
@@ -178,27 +176,43 @@ func (b *builder) feed(p Point) {
 }
 
 // close ends the growing stay. One too short to be a stay gives up its first
-// point, and the others are tried again: a stay may begin among them.
-func (b *builder) close() {
+// point, and the others are tried again: a stay may begin among them. next is
+// the point that ended it, if one did.
+func (b *builder) close(next *Point) {
 	mid, young, first, last := b.mid, b.young, b.first, b.last
 	b.mid, b.young = middle{}, nil
 	if last.Sub(first) >= stayMin {
 		lat, lon := mid.at()
 		b.link(first)
-		if first.After(b.done) {
-			b.parts = append(b.parts, Part{Kind: "moving", From: b.done, To: first})
-		}
-		b.parts = append(b.parts, Part{Kind: "stay", From: first, To: last, Latitude: lat, Longitude: lon, Accuracy: mid.best})
-		b.done, b.chainEnd = last, last
-		b.stays++
+		b.place(Part{Kind: "stay", From: first, To: last, Latitude: lat, Longitude: lon, Accuracy: mid.best})
 		return
 	}
-	b.link(young[0].At)
-	b.chainEnd, b.lone = young[0].At, young[0]
-	b.loose++
+	p := young[0]
+	// With no other point near it in time, this one is all that is known of
+	// where it was: it is listed, not taken into a move.
+	alone := !b.open || p.At.Sub(b.chainEnd) > stayMin
+	if len(young) > 1 {
+		next = &young[1]
+	}
+	alone = alone && (next == nil || next.At.Sub(p.At) > stayMin)
+	b.link(p.At)
+	b.chainEnd = p.At
+	if alone {
+		b.place(Part{Kind: "seen", From: p.At, To: p.At, Latitude: p.Latitude, Longitude: p.Longitude, Accuracy: p.Accuracy})
+	}
 	for _, p := range young[1:] {
 		b.feed(p)
 	}
+}
+
+// place adds a part that has a location, after a move if it begins later than
+// the parts reach.
+func (b *builder) place(p Part) {
+	if p.From.After(b.done) {
+		b.parts = append(b.parts, Part{Kind: "moving", From: b.done, To: p.From})
+	}
+	b.parts = append(b.parts, p)
+	b.done, b.chainEnd = p.To, p.To
 }
 
 // link starts a new chain when at is too long after the last one.
@@ -210,15 +224,11 @@ func (b *builder) link(at time.Time) {
 		b.endChain()
 		b.parts = append(b.parts, Part{Kind: "noRecord", From: b.chainEnd, To: at})
 	}
-	b.open, b.chainStart, b.done, b.chainEnd, b.stays, b.loose = true, at, at, at, 0, 0
+	b.open, b.done, b.chainEnd = true, at, at
 }
 
 func (b *builder) endChain() {
-	switch {
-	case b.stays == 0 && b.loose == 1:
-		p := b.lone
-		b.parts = append(b.parts, Part{Kind: "seen", From: p.At, To: p.At, Latitude: p.Latitude, Longitude: p.Longitude, Accuracy: p.Accuracy})
-	case b.chainEnd.After(b.done):
+	if b.chainEnd.After(b.done) {
 		b.parts = append(b.parts, Part{Kind: "moving", From: b.done, To: b.chainEnd})
 	}
 }
@@ -231,7 +241,7 @@ func (b *builder) finish(from, to time.Time) []Part {
 		b.feed(w)
 	}
 	for b.mid.weights > 0 {
-		b.close()
+		b.close(nil)
 	}
 	if !b.open {
 		return []Part{{Kind: "noRecord", From: from, To: to}}

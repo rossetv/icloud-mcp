@@ -26,9 +26,24 @@ func TestAnEveningStayHasItsTimes(t *testing.T) {
 func TestTwoStaysAndAJourney(t *testing.T) {
 	s := track(t,
 		fix(at(9, 0), home, 20), fix(at(9, 30), home, 20), fix(at(10, 0), home, 20),
-		fix(at(10, 20), home+0.03, 20), fix(at(10, 40), home+0.07, 20),
+		fix(at(10, 10), home+0.01, 20), fix(at(10, 20), home+0.03, 20), fix(at(10, 30), home+0.05, 20),
+		fix(at(10, 40), home+0.07, 20), fix(at(10, 50), home+0.09, 20),
 		fix(at(11, 0), away, 20), fix(at(11, 30), away, 20))
 	wantShape(t, timeline(t, s, at(9, 0), at(11, 30)), "stay 09:00-10:00, moving 10:00-11:00, stay 11:00-11:30")
+}
+
+func TestAPointWithNoOtherNearInTimeIsSeenAmidTheMoves(t *testing.T) {
+	s := track(t,
+		fix(at(19, 0), home, 20), fix(at(19, 30), home, 20), fix(at(20, 0), home, 20),
+		fix(at(20, 30), home+0.05, 20),
+		fix(at(21, 0), away, 20), fix(at(21, 30), away, 20),
+		fix(at(22, 0), home+0.05, 20))
+	tl := timeline(t, s, at(19, 0), at(22, 0))
+	wantShape(t, tl, "stay 19:00-20:00, moving 20:00-20:30, seen 20:30-20:30, moving 20:30-21:00, "+
+		"stay 21:00-21:30, moving 21:30-22:00, seen 22:00-22:00")
+	if tl.Parts[2].Latitude != home+0.05 {
+		t.Fatal(tl.Parts[2])
+	}
 }
 
 func TestAStayBeginsAmongPointsTooShortToBeOne(t *testing.T) {
