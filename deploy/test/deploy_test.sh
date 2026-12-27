@@ -1372,6 +1372,27 @@ for spoil in spoil_leaf spoil_seal spoil_app_owner; do
 	called '^(launchctl|install|chown|chflags) ' && fail "--find-my, $spoil: changed something"
 done
 
+# --- a config the app cannot read stops --find-my before anything changes: plutil, which reads the
+# setting, lets these through.
+for bad in '{"find_my": {"on": true,}}' '{"find_my": {"on": true}, /* mine */ "listen": null}' \
+	'{"find_my": {"on": true, "familly": true}}' '{"find_my": {"on": "true"}}'; do
+	installed
+	printf '%s\n' "$bad" >"$config_dir/config.json"
+	enable
+	[ "$status" = 1 ] || fail "--find-my, config $bad: exit $status, not 1: $out"
+	case "$out" in *"cannot read $config_dir/config.json: correct it"*) ;; *) fail "--find-my, config $bad: file not named: $out" ;; esac
+	no_find_my_made "--find-my, config $bad"
+	called '^(launchctl|install|chown|chflags) ' && fail "--find-my, config $bad: changed something"
+done
+# An app that is not up after the restart is said to be down, not set up.
+installed
+set_find_my true
+: >"$T/ctl/agent-down"
+enable
+[ "$status" = 4 ] || fail "--find-my, app stays down: exit $status, not 4: $out"
+case "$out" in *"the app is not running"*"$config_dir/config.json"*) ;; *) fail "--find-my, app stays down: not said: $out" ;; esac
+case "$out" in *"Find My is set up"*) fail "--find-my, app stays down: said it is set up" ;; esac
+
 # --- the request log is rotated with the audit log, and a large find-my.log emptied.
 fresh
 mkdir -p "$log_dir"

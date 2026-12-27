@@ -60,7 +60,8 @@ root can write; its one line is the keychain's password. The keychain name must 
 
 exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
 3 failed after the service was stopped, the old app is back and running, and so is Find My's keeper;
-4 failed after the service was stopped and the old app or keeper could not be put back: it is down;
+4 failed after the service was stopped and the old app or keeper could not be put back, or the app
+did not come up after --find-my restarted it: it is down;
 5 the old app or keeper did not stop in time; it was started again and nothing changed (safe to retry
 later);
 6 --find-my: Find My could not be set up: the app runs as before, and Find My does not
@@ -287,6 +288,25 @@ had_daemon=0 keeper_stopped=0 keeper_placed=0 plist_placed=0 req_placed=0 find_m
 app_requirement="" keeper_requirement="" keeper_public_key=""
 find_my_on() {
 	[ "$(plutil -extract find_my.on raw -o - "$config" 2>/dev/null)" = true ]
+}
+
+# The app's reader takes only strict JSON, and find_my with on and family alone. plutil, which
+# reads find_my.on here, passes trailing commas and comments.
+check_config() {
+	perl -MJSON::PP -0777 -e '
+		my $find = JSON::PP->new->utf8->decode(<>)->{find_my} // {};
+		for (keys %$find) {
+			die unless /^(on|family)$/ && (!defined $find->{$_} || JSON::PP::is_bool($find->{$_}));
+		}' "$config" 2>/dev/null ||
+		die "the app cannot read $config: correct it, then run this again"
+}
+
+app_up() { # 10 seconds after a start, long enough for one that cannot run to have ended
+	sleep 10
+	case "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)" in
+	*"pid = "*) ;;
+	*) return 1 ;;
+	esac
 }
 
 keeper_loaded() {
@@ -1020,13 +1040,7 @@ install_release() {
 
 	# 8. The new agent must stay up; if it does not, the failure puts the old app back. The rotation
 	# job comes only after it has.
-	sleep 10
-	local state
-	state="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
-	case "$state" in
-	*"pid = "*) ;;
-	*) die "the new app is not running 10 seconds after it started" ;;
-	esac
+	app_up || die "the new app is not running 10 seconds after it started"
 	# Find My's keeper, where it was ever turned on: a failure here is a failure of the install.
 	set_up_find_my "$had_daemon"
 	# 9. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
@@ -1059,12 +1073,13 @@ apply_find_my() {
 	[ -z "$version$sha256$identity$keychain$pw_file" ] || usage
 	check_label
 	resolve_user
-	need_root codesign launchctl plutil dscl shasum sudo chflags chown tmutil
+	need_root codesign launchctl plutil dscl shasum sudo chflags chown tmutil perl
 	no_link "$app" "$config_dir" "$config" "$log_dir" "$keeper" "$keeper_plist" "$keeper_req" \
 		"$keeper_data" "$keeper_log" "$keeper_requests"
 	[ -d "$app" ] && [ -f "$keeper" ] || die "the app and its Find My keeper are not installed: update first"
 	root_only_dir "$(dirname "$keeper")"
 	root_only_file "$keeper"
+	check_config
 	local had=0
 	[ ! -f "$keeper_plist" ] || had=1
 	find_my_on || [ "$had" = 1 ] ||
@@ -1083,6 +1098,10 @@ apply_find_my() {
 	# The app reads the setting and the requirement when it starts.
 	launchctl kickstart -k "gui/$uid/$label" ||
 		echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
+	app_up || {
+		final_status=4
+		die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
+	}
 	if ! find_my_on; then
 		echo "Find My is off: nothing is recorded and Apple is not asked. Status, --remove-login and delete-history still work."
 		return 0
