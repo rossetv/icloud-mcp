@@ -129,7 +129,7 @@ type findMyDevicesOut struct {
 
 type findMyLocateOut struct {
 	findMyDevice
-	Fresh bool `json:"fresh" jsonschema:"whether the location is new, after the asking"`
+	Fresh bool `json:"fresh" jsonschema:"whether the location is new: from after the asking, or at most a minute before it"`
 }
 
 type findMyPart struct {
