@@ -20,7 +20,7 @@ const (
 )
 
 // When the list is read again after a device was asked, counted from the asking.
-var locateAfter = []time.Duration{3, 6, 10, 15, 20, 30, 40}
+var locateAfter = []time.Duration{3, 8, 15, 25, 40}
 
 // cached is the last list, for the login it was read with.
 type cached struct {
@@ -199,7 +199,7 @@ func (k *Keeper) history(ctx context.Context, r findmy.Request) findmy.Answer {
 		return fault(findmy.FaultTooLong)
 	}
 	days := max(int((span+day-1)/day), 1)
-	if a, full := k.limited(countHistory, r.Device, days, historyPerDay); full {
+	if a, full := k.limited(countHistory, "", days, historyPerDay); full {
 		return a
 	}
 	k.past.Lock()

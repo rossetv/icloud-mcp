@@ -13,14 +13,14 @@ import (
 // a count from ahead of the clock still counts, so that setting it back frees
 // nothing.
 const (
-	applePerHour  = 240
-	lookupPerHour = 180 // the rest is the recording's
+	applePerHour  = 360
+	lookupPerHour = 300 // the rest is the recording's
 
-	historyDays    = 7  // in one question
-	historyPerDay  = 60 // device-days
+	historyDays    = 7   // in one question
+	historyPerDay  = 400 // device-days
 	visitsPerDay   = 30
 	maxRadius      = 500 // metres
-	locatePerDay   = 30
+	locatePerDay   = 120
 	locateEvery    = 2 * time.Minute // for each device
 	day            = 24 * time.Hour
 	countApple     = "apple"
@@ -81,13 +81,25 @@ func freed(uses []state.Use, n, most int, window time.Duration) time.Time {
 	return time.Time{}
 }
 
-// take counts n of of against a limit, if there is room for them.
+// take counts n of of against a limit, if there is room for them. Counts within
+// a sixtieth of the window are kept as one, at the latest of their times: the
+// state is rewritten at every request and has to stay small.
 func take(s *state.State, name, of string, n, most int, window time.Duration, now time.Time) bool {
 	uses := recent(s, name, window, now)
 	if sum(uses, "")+n > most {
 		return false
 	}
-	s.Used[name] = append(uses, state.Use{At: now, N: n, Of: of})
+	slot := window / 60
+	i := slices.IndexFunc(uses, func(u state.Use) bool { return u.Of == of && u.At.Truncate(slot).Equal(now.Truncate(slot)) })
+	if i < 0 {
+		uses = append(uses, state.Use{At: now, Of: of})
+		i = len(uses) - 1
+	}
+	uses[i].N += n
+	if now.After(uses[i].At) {
+		uses[i].At = now
+	}
+	s.Used[name] = uses
 	return true
 }
 

@@ -352,7 +352,7 @@ func TestLocateAsksOneDeviceAndStopsAtAFreshLocation(t *testing.T) {
 	})
 	w.pass(time.Minute)
 	got := w.app(findmy.Request{Ask: findmy.AskLocate, Device: id})
-	if !got.Fresh || len(got.Devices) != 1 || got.Devices[0].ID != id || w.slept != 10*time.Second {
+	if !got.Fresh || len(got.Devices) != 1 || got.Devices[0].ID != id || w.slept != 15*time.Second {
 		t.Error("fresh", got.Fresh, len(got.Devices), "after", w.slept)
 	}
 	if w.apple.count("ask:sam") != 1 || w.apple.count("ask:") != 1 {
@@ -410,19 +410,19 @@ func TestHistoryIsLimitedPerQuestionAndPerDayAcrossStartsAndAClockSetBack(t *tes
 	if a := ask(7, time.Second); a.Fault != findmy.FaultTooLong {
 		t.Error("over 7 days:", a.Fault)
 	}
-	for range 8 {
+	for range 57 { // 399 device-days
 		if a := ask(7, 0); a.Fault != "" || a.Timeline == nil {
 			t.Fatal("7 days:", a.Fault)
 		}
 	}
 	w.pass(time.Hour)
-	if a := ask(4, 0); a.Fault != "" { // 60
+	if a := ask(1, 0); a.Fault != "" { // 400
 		t.Fatal(a.Fault)
 	}
 	w.pass(-2 * time.Hour)
 	a := ask(1, 0)
 	if a.Fault != findmy.FaultLimit || !a.Until.Equal(a.Until.Round(0)) || !a.Until.After(w.now().Add(24*time.Hour-time.Minute)) {
-		t.Error("the 61st device-day, with the clock set back:", a.Fault, a.Until)
+		t.Error("the 401st device-day, with the clock set back:", a.Fault, a.Until)
 	}
 	w.pass(27 * time.Hour)
 	if a := ask(1, 0); a.Fault != "" {
@@ -482,7 +482,7 @@ func TestADeviceIsAskedOnceInTwoMinutesAndThirtyTimesADayInAll(t *testing.T) {
 	if f := locate(sam); f != "" {
 		t.Error("another device:", f)
 	}
-	for range 28 {
+	for range 118 {
 		w.pass(2 * time.Minute)
 		if f := locate(own); f != "" {
 			t.Fatal(f)
@@ -491,15 +491,25 @@ func TestADeviceIsAskedOnceInTwoMinutesAndThirtyTimesADayInAll(t *testing.T) {
 	w.pass(2 * time.Minute)
 	n = w.apple.count("ask:")
 	if f := locate(sam); f != findmy.FaultLimit || w.apple.count("ask:") != n {
-		t.Error("the 31st of the day:", f)
+		t.Error("the 121st of the day:", f)
 	}
 }
 
 func TestLookupsLeaveTheRecordingItsShareOfTheHour(t *testing.T) {
 	w := newWorld(t)
 	w.signIn() // one of the hour's lookups
+	// All but a few of the lookups' share are used up already.
+	used := func(purpose string, n int) {
+		if err := w.k.store.Update(func(s *state.State) error {
+			s.Used[countApple] = append(s.Used[countApple], state.Use{At: w.now(), N: n, Of: purpose})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used(forLookup, lookupPerHour-10)
 	limited := 0
-	for range 200 {
+	for range 20 {
 		w.pass(15 * time.Second)
 		w.restart()
 		if a := w.ask(findmy.AskDevices); a.Fault == findmy.FaultLimit {
@@ -509,12 +519,21 @@ func TestLookupsLeaveTheRecordingItsShareOfTheHour(t *testing.T) {
 			limited++
 		}
 	}
-	if n := w.apple.count("list"); n != 179 || limited != 21 {
+	// The sign-in's one and the rest leave nine.
+	if n := w.apple.count("list"); n != 9 || limited != 11 {
 		t.Error(n, "lists,", limited, "refused")
 	}
 	w.check()
-	if w.apple.count("ask:") == 0 || w.apple.count("list") != 180 {
+	if w.apple.count("ask:") == 0 || w.apple.count("list") != 10 {
 		t.Error("the check did not get through")
+	}
+	// The hour's whole limit holds the recording too.
+	used(forCheck, applePerHour-lookupPerHour)
+	sent := w.apple.total()
+	w.pass(5 * time.Minute)
+	w.check()
+	if w.apple.total() != sent {
+		t.Error("asked beyond the hour's limit")
 	}
 }
 
