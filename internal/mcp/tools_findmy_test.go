@@ -204,6 +204,23 @@ func TestFindLocate(t *testing.T) {
 	}
 }
 
+func TestFindNoMatchSaysFamilyIsOff(t *testing.T) {
+	own := findmy.Answer{Health: healthy(), Devices: devicesAnswer().Devices[1:]}
+	for name, tc := range map[string]struct {
+		answer findmy.Answer
+		said   bool
+	}{"no family listed": {own, true}, "family listed": {devicesAnswer(), false}} {
+		k := &fakeKeeper{answers: map[string]findmy.Answer{findmy.AskDevices: tc.answer}}
+		call := findHandler(t, k, noPlaces, knownSpots())
+		for _, tool := range []string{findDevicesTool, findLocateTool} {
+			words := said(t, call(tool, map[string]any{"device": "Robin"}))
+			if got := strings.Contains(words, "family devices are switched off"); got != tc.said {
+				t.Errorf("%s, %s: %q", name, tool, words)
+			}
+		}
+	}
+}
+
 func TestFindHistory(t *testing.T) {
 	zone := time.FixedZone("", 3600)
 	at := func(h, m int) time.Time { return time.Date(2026, 1, 1, h, m, 0, 0, zone).UTC() }

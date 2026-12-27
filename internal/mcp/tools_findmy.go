@@ -234,7 +234,7 @@ func (f *findMy) devices(ctx context.Context, in findMyDevicesIn) (findMyDevices
 		case a.Fault == findmy.FaultNone && len(recorded) > 0:
 			notes = append(notes, "Find My did not list it just now; its history is under recorded.")
 		case len(recorded) == 0:
-			notes = append(notes, "No device matches. Leave device out to see them all.")
+			notes = append(notes, "No device matches. Leave device out to see them all.", noFamily(a))
 		}
 	}
 	if len(found) > maxPlacedDevices && query != "" {
@@ -432,7 +432,17 @@ func (f *findMy) resolve(ctx context.Context, query string, recorded bool) (find
 		}
 		return findMyWho{}, Problem(joined([]string{words, f.quiet(a)}))
 	}
-	return findMyWho{}, Problem("no device matches; call findmy_devices for the list and its ids")
+	return findMyWho{}, Problem(joined([]string{"no device matches; call findmy_devices for the list and its ids.", noFamily(a)}))
+}
+
+// noFamily is what to add when nothing matches and no family device is listed
+// at all: the answer does not say whether they are switched off.
+func noFamily(a findmy.Answer) string {
+	if a.Partial || slices.ContainsFunc(a.Devices, func(d findmy.Device) bool { return d.Family }) ||
+		slices.ContainsFunc(a.Recorded, func(r findmy.Recorded) bool { return r.Family }) {
+		return ""
+	}
+	return "No family member's device is listed at all: with find_my.family off in this server's settings (the default), family devices are switched off."
 }
 
 // matching gives the devices a query means: by id, else by a whole name or
