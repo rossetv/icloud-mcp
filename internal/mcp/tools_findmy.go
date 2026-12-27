@@ -452,7 +452,9 @@ func matching[T any](all []T, query string, keys func(T) (id, name, owner string
 		func(_, name, owner string, family bool) bool {
 			return name == q || owner == q || theirs && !ours && !family && strings.Contains(name, q)
 		},
-		func(_, name, owner string, _ bool) bool { return strings.Contains(name, q) || strings.Contains(owner, q) },
+		func(_, name, owner string, _ bool) bool {
+			return strings.Contains(name, q) || strings.Contains(owner, q)
+		},
 	} {
 		var found []T
 		for _, d := range all {
