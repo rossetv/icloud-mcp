@@ -6,6 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,5 +253,28 @@ func TestAKeeperThatIsNotOnThisMacIsSaidToBeNotSetUp(t *testing.T) {
 	r.keeperPath = "/nowhere/keeper"
 	if err := r.run(command{name: "status"}); !errors.Is(err, errNotInstalled) {
 		t.Error(err)
+	}
+}
+
+func TestTheSSHOfThePersonsPathIsUsed(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "ssh")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, tc := range []struct{ name, path, want string }{
+		{"on PATH", dir, fake},
+		{"none there", t.TempDir(), "/usr/bin/ssh"},
+		{"in the current folder", ".", "/usr/bin/ssh"},
+	} {
+		t.Setenv("PATH", tc.path)
+		a, err := newApp(io.Discard, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.sshPath != tc.want {
+			t.Errorf("%s: %s", tc.name, a.sshPath)
+		}
 	}
 }

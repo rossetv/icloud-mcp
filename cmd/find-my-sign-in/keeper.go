@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	sshPath    = "/usr/bin/ssh"
+	systemSSH  = "/usr/bin/ssh"
 	keeperPath = "/Library/PrivilegedHelperTools/io.github.rossetv.icloud-mcp.find-my"
 )
 
@@ -40,6 +40,16 @@ const (
 const outputLimit = 64 << 10
 
 var errNotInstalled = errors.New("the Find My keeper is not set up there, or does not answer: run the installer's --find-my step on that Mac")
+
+// findSSH is the ssh on PATH, which may know keys that Apple's does not, such as
+// security keys. A false one learns nothing of the login: all that goes through
+// ssh is sealed to the keeper's key.
+func findSSH() string {
+	if path, err := exec.LookPath("ssh"); err == nil {
+		return path
+	}
+	return systemSSH
+}
 
 // limited keeps the start of what is written and drops the rest.
 type limited struct{ bytes.Buffer }

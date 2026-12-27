@@ -100,7 +100,7 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 	}
 	a := &app{
 		stdout: stdout, stderr: stderr,
-		sshPath: sshPath, keeperPath: keeperPath,
+		sshPath: findSSH(), keeperPath: keeperPath,
 		support:      filepath.Join(config, "icloud-mcp-find-my"),
 		chromeBinary: chrome.Binary,
 		open: func(onEvent func(string, json.RawMessage)) (*chrome.Chrome, error) {
