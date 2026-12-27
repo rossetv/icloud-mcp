@@ -332,9 +332,16 @@ func (f *findMy) history(ctx context.Context, in findMyHistoryIn) (findMyHistory
 		part := findMyPart{Kind: p.Kind, From: stamp(p.From, zone), To: stamp(p.To, zone)}
 		if p.Kind == findmy.PartStay || p.Kind == findmy.PartSeen {
 			part.Latitude, part.Longitude, part.AccuracyMetres = &p.Latitude, &p.Longitude, metres(p.Accuracy)
-			part.Place = placer.name(ctx, p.Latitude, p.Longitude, p.Accuracy)
 		}
 		out.Parts = append(out.Parts, part)
+	}
+	// Stays first: points seen once would otherwise use up the lookups.
+	for _, kind := range []string{findmy.PartStay, findmy.PartSeen} {
+		for i, p := range parts {
+			if p.Kind == kind {
+				out.Parts[i].Place = placer.name(ctx, p.Latitude, p.Longitude, p.Accuracy)
+			}
+		}
 	}
 	if len(out.Parts) == 0 {
 		notes = append(notes, "Nothing is recorded for this period.")

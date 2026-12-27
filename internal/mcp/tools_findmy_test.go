@@ -318,6 +318,20 @@ func TestFindWords(t *testing.T) {
 			t.Errorf("%d lookups, note %q", s.count, out.Note)
 		}
 	})
+	t.Run("stays are named before points seen once", func(t *testing.T) {
+		var parts []findmy.Part
+		for i := range maxLookups {
+			p := fix(float64(i + 20))
+			p.Kind = findmy.PartSeen
+			parts = append(parts, p)
+		}
+		s := &spots{by: map[float64]places.Spot{11: house}}
+		var out findMyHistoryOut
+		decode(t, findHandler(t, history(append(parts, fix(11))...), noPlaces, s)(findHistoryTool, args), &out)
+		if s.count != maxLookups || out.Parts[maxLookups].Place == "" {
+			t.Errorf("%d lookups, the stay: %+v", s.count, out.Parts[maxLookups])
+		}
+	})
 	t.Run("maps fails and the coordinates stand", func(t *testing.T) {
 		s := &spots{err: places.ErrUnreachable}
 		var out findMyHistoryOut
