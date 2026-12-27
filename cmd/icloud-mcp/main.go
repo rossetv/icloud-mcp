@@ -66,7 +66,14 @@ func setMemoryLimit(lookupEnv func(string) (string, bool)) {
 	}
 }
 
+// untrustedEnv replaces the certificates macOS trusts, or loosens how Go checks them.
+var untrustedEnv = []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "GODEBUG"}
+
 func main() {
+	// First, before anything reads them: the app trusts the same however it is started.
+	for _, name := range untrustedEnv {
+		_ = os.Unsetenv(name)
+	}
 	cmd, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
