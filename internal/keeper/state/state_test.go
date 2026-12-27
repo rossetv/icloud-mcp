@@ -362,3 +362,27 @@ func TestStateAndKeysPrintAsRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestResetRemovesOnlyAStateThatCannotBeRead(t *testing.T) {
+	dir := newDir(t)
+	s := open(t, dir, 1)
+	path := filepath.Join(dir, stateFile)
+	save(t, s, func(st *State) { st.ID = "one" })
+	good := readFile(t, dir)
+	for name, file := range map[string][]byte{"good": good, "newer": append([]byte{version + 1}, good[1:]...)} {
+		if err := os.WriteFile(path, file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Reset(); err == nil || !bytes.Equal(readFile(t, dir), file) {
+			t.Errorf("%s: removed, or no error: %v", name, err)
+		}
+	}
+	// A folder in the file's place cannot be read, but could be removed.
+	if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Reset()
+	if info, gone := os.Stat(path); err == nil || gone != nil || !info.IsDir() {
+		t.Errorf("an I/O error: removed, or no error: %v", err)
+	}
+}

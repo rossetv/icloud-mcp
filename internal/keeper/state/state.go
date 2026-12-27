@@ -141,13 +141,19 @@ func (s *Store) Update(change func(*State) error) error {
 	return nil
 }
 
-// Reset removes the state, for one that cannot be read.
+// Reset removes a state that cannot be read, and refuses any other: the counts
+// that the limits rest on go with the file.
 func (s *Store) Reset() error {
 	release, err := writeLock(s.dir)
 	if err != nil {
 		return fmt.Errorf("removing the Find My state: %w", err)
 	}
 	defer release()
+	if _, err := s.Load(); err == nil {
+		return errors.New("the Find My state can be read, so it is not removed")
+	} else if !errors.Is(err, ErrUnreadable) {
+		return err
+	}
 	if err := os.Remove(s.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing the Find My state: %w", err)
 	}
