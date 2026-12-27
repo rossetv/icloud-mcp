@@ -151,11 +151,12 @@ func (k *Keeper) locate(ctx context.Context, ref string) findmy.Answer {
 		} else if f != findmy.FaultNone {
 			break
 		}
-		if i := slices.IndexFunc(list.Devices, named); i >= 0 {
+		// A list without a location for it must not lose the one already known.
+		if i := slices.IndexFunc(list.Devices, named); i >= 0 && list.Devices[i].Fix != nil {
 			found = list.Devices[i]
-		}
-		if fresh = found.Fix != nil && found.Fix.At.After(asked.Add(-time.Minute)); fresh {
-			break
+			if fresh = found.Fix.At.After(asked.Add(-time.Minute)); fresh {
+				break
+			}
 		}
 	}
 	return findmy.Answer{Devices: []findmy.Device{k.device(found)}, Fresh: fresh}
