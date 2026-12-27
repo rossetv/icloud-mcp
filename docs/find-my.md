@@ -33,6 +33,8 @@ Once, on the server's Mac, after [installing or updating](../README.md#install):
    sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user "$(id -un)"
    ```
 
+   If you installed with `--label`, pass the same `--label` here, or the app is not restarted.
+
    Exit status 6 means Find My could not be set up and the app runs as before.
 
 Once, on your laptop, which needs Google Chrome, cosign 3 (`brew install cosign`) and Remote Login turned on at the
@@ -79,6 +81,7 @@ from getting at your login. An update needs none of this again.
 
 | It says | Do |
 |---|---|
+| Find My: off, though you turned it on | `config.json` cannot be read, or this macOS cannot confine the keeper: its log, below, says which |
 | Login: none yet, or ended | sign in |
 | Login: paused until a time | wait; it goes on by itself |
 | the last try to ask Apple failed, or Apple has not answered since a time | see that the server's Mac is online; if it lasts, sign in again |
