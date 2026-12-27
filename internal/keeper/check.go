@@ -39,7 +39,10 @@ func (k *Keeper) Check(ctx context.Context) {
 	now := k.now()
 	var last, asked time.Time
 	err := k.store.Update(func(s *state.State) error {
-		if standing(*s, now, forCheck) != findmy.FaultNone || s.NotBefore.After(now) || !due(s.LastCheck, now, checkEvery) {
+		// A wait longer than any back-off is from a clock that ran ahead; a
+		// pause is what standing says.
+		waiting := s.NotBefore.After(now) && s.NotBefore.Sub(now) <= backoff[len(backoff)-1]
+		if standing(*s, now, forCheck) != findmy.FaultNone || waiting || !due(s.LastCheck, now, checkEvery) {
 			return errNotDue
 		}
 		last, asked, s.LastCheck = s.LastCheck, s.LastAsk, now

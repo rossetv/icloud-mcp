@@ -86,3 +86,20 @@ func TestAPartialListIsReadOnceMoreAlsoWhenNoPhoneIsAsked(t *testing.T) {
 		t.Error(n, "lists,", w.apple.count("ask:")-asks, "asks")
 	}
 }
+
+// A check that failed while the clock ran ahead leaves a wait until that date.
+func TestAWaitLongerThanAnyBackOffDoesNotStopTheChecks(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	w.pass(24 * time.Hour)
+	w.apple.set(func(a *fakeApple) { a.find = trouble })
+	w.check()
+	w.pass(-24 * time.Hour)
+	w.apple.set(func(a *fakeApple) { a.find = ok })
+	before := w.apple.count("list")
+	w.starts(5 * time.Minute)
+	if w.apple.count("list") == before {
+		t.Error("no check after the clock was set right")
+	}
+}
