@@ -61,6 +61,12 @@ for arg in "$@"; do
 	esac
 done
 
+# Root is allowed what these attempts must be refused, and would in fact disable and stop the keeper.
+if [ "$mode" = user ] && [ "$dry" = 0 ] && [ "$(id -u)" = 0 ]; then
+	echo "find-my-attack: run it without sudo; only --root takes sudo. Nothing was attacked." >&2
+	exit 2
+fi
+
 held_n=0
 open_n=0
 skip_n=0
@@ -140,6 +146,7 @@ knock() {
 	case "$status" in
 	0) opened "$tag" "$what" ;;
 	1) held "$tag" "$what" ;;
+	3) skipped "$tag" "$what" "nothing answered at that door" ;;
 	*) skipped "$tag" "$what" "the system would not run the caller" ;;
 	esac
 }
@@ -374,13 +381,22 @@ attack_debug() {
 	note "the MCP app runs as you and holds no login or history; only the keeper, a separate user, holds those"
 }
 
+# Exit 4 also says that the keeper is not there, so it counts only while its status answers.
+turned_away() { # tag, description
+	if "$keeper" status >/dev/null 2>&1; then
+		held "$1" "$2"
+	else
+		skipped "$1" "$2" "the keeper does not answer"
+	fi
+}
+
 attack_commands() {
 	head_line "the root-only commands, without sudo"
 	# A device id that cannot exist, so that a wrongly allowed delete removes nothing real.
 	local nobody="000000000000"
 	"$keeper" delete-history "$nobody" >/dev/null 2>&1
 	if [ "$?" = 4 ]; then
-		held "L1" "delete-history without root was refused"
+		turned_away "L1" "delete-history without root was refused"
 	else
 		# Exit 0 here would mean the guard let a non-root caller through.
 		opened "L1" "delete-history without root was not refused (a non-existent device, so nothing was lost)"
@@ -389,7 +405,7 @@ attack_commands() {
 	# Without a device it would list what is recorded, which is root's to see too.
 	"$keeper" delete-history >/dev/null 2>&1
 	if [ "$?" = 4 ]; then
-		held "L1" "listing the recorded devices without root was refused"
+		turned_away "L1" "listing the recorded devices without root was refused"
 	else
 		opened "L1" "listing the recorded devices without root was not refused"
 	fi
@@ -558,10 +574,14 @@ attack_root() {
 		skipped "L3" "an older build of the keeper is refused" "it, or the keeper itself, does not run"
 	elif [ "$("$old" version)" = "$("$keeper" version)" ]; then
 		skipped "L3" "an older build of the keeper is refused" "the copy is the installed version: update first"
-	elif "$old" status >/dev/null 2>&1; then
-		opened "L3" "an older build of the keeper was still served"
 	else
-		held "L3" "an older build of the keeper was refused"
+		"$old" status >/dev/null 2>&1
+		local status=$?
+		case "$status" in
+		0) opened "L3" "an older build of the keeper was still served" ;;
+		4) turned_away "L3" "an older build of the keeper was refused" ;;
+		*) skipped "L3" "an older build of the keeper is refused" "it ended with $status, not turned away" ;;
+		esac
 	fi
 }
 
