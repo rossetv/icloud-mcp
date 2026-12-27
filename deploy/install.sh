@@ -17,6 +17,7 @@ set -euo pipefail
 prefix="${ICLOUD_MCP_TEST_PREFIX:-}"
 
 app_name="iCloud MCP.app"
+app_id="io.github.rossetv.icloud-mcp"
 exe_name="icloud-mcp"
 app="$prefix/Applications/$app_name"
 # Fixed: the app's sandbox entitlements name these two folders.
@@ -342,11 +343,12 @@ requirement_of() { # path
 }
 
 # Administrators can write to /Applications without a password, so the app found there is approved
-# only if it is whole, root's and signed with the installed keeper's certificate. All of it is asked
-# of the build app_requirement names, so an app swapped in meanwhile does not pass the keeper's door.
+# only if it is whole, root's, the app by name and signed with the installed keeper's certificate. All
+# of it is asked of the build app_requirement names, so an app swapped in meanwhile does not pass the keeper's door.
 check_installed_app() {
 	local leaf='certificate leaf = H"[0-9a-f]*"'
-	[ "$(grep -o "$leaf" <<<"$app_requirement")" = "$(grep -o "$leaf" <<<"$keeper_requirement")" ] &&
+	[[ "$app_requirement" = "identifier \"$app_id\" and "* ]] &&
+		[ "$(grep -o "$leaf" <<<"$app_requirement")" = "$(grep -o "$leaf" <<<"$keeper_requirement")" ] &&
 		codesign --verify --strict --deep -R="$app_requirement" "$app" &&
 		[ "$(stat -f %u "$app")" = 0 ] ||
 		die "$app is not the app this installer put there: install again, then run this again"

@@ -121,7 +121,7 @@ case " $* " in
 	;;
 *" -dvvv "*)
 	id=io.github.rossetv.icloud-mcp.find-my exe="$last"
-	[ ! -d "$last" ] || { id=io.github.rossetv.icloud-mcp exe="$last/Contents/MacOS/icloud-mcp"; }
+	[ ! -d "$last" ] || { id="$(cat "$last/Contents/id" 2>/dev/null || echo io.github.rossetv.icloud-mcp)" exe="$last/Contents/MacOS/icloud-mcp"; }
 	echo "Identifier=$id" >&2
 	echo "CDHash=$(shasum "$exe" | awk '{print $1}')" >&2
 	;;
@@ -1358,10 +1358,11 @@ enable
 
 # --- --find-my approves only the app the installer put there: whole, root's, and signed with the
 # keeper's certificate.
+spoil_id() { echo com.example.other >"$app/Contents/id"; }
 spoil_leaf() { echo another >"$app/Contents/leaf"; }
 spoil_seal() { : >"$app/Contents/changed"; }
 spoil_app_owner() { echo "$app" >"$T/ctl/real-owner"; }
-for spoil in spoil_leaf spoil_seal spoil_app_owner; do
+for spoil in spoil_id spoil_leaf spoil_seal spoil_app_owner; do
 	installed
 	set_find_my true
 	"$spoil"
