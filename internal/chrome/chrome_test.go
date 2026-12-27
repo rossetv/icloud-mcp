@@ -180,8 +180,15 @@ func TestAProgramKilledOutrightLeavesNoChromeAndAFolderForTheNextOneToRemove(t *
 		t.Skip("Google Chrome is not installed")
 	}
 	t.Parallel()
+	// A temporary folder of its own, where no other test's sign-in clears up. Not
+	// t.TempDir, whose path is too long for Chrome's sockets.
+	tmp, err := os.MkdirTemp("", "chrome-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	cmd.Env = append(os.Environ(), "CHROME_HELPER=1")
+	cmd.Env = append(os.Environ(), "CHROME_HELPER=1", "TMPDIR="+tmp)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +220,19 @@ func TestAProgramKilledOutrightLeavesNoChromeAndAFolderForTheNextOneToRemove(t *
 	if !waitGone(pgid, 30*time.Second) {
 		t.Fatal("Chrome stayed up without its program")
 	}
-	removeLeftovers(os.TempDir())
+	// A process leaves its group a moment before its files are closed, and holds
+	// the lock until they are.
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		lock, err := lockDir(dir, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			_ = lock.Close()
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the folder stayed in use after its Chrome had gone:", err)
+		}
+	}
+	removeLeftovers(tmp)
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Error("the profile stayed")
 	}
