@@ -19,6 +19,12 @@ func nativeFind(query string, limit time.Duration) string {
 	return taken(C.places_find(q, C.double(limit.Seconds())))
 }
 
+func nativeReverse(latitude, longitude float64, limit time.Duration) string {
+	return taken(C.places_reverse(C.double(latitude), C.double(longitude), C.double(limit.Seconds())))
+}
+
+func nativeReverseExample(code int) string { return taken(C.places_reverse_example(C.int(code))) }
+
 func nativeExample() string { return taken(C.places_example()) }
 
 func taken(out *C.char) string {
