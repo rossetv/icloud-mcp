@@ -1072,6 +1072,19 @@ install_release() {
 	echo "installed $app_name $version for $user"
 }
 
+# How to sign in, with the key the keeper's status gave.
+print_sign_in() {
+	cat <<EOF
+Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
+release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
+step 3 of docs/find-my.md checks and renames:
+
+  ./find-my-sign-in $user@HOST --key $keeper_public_key
+
+HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
+EOF
+}
+
 apply_find_my() {
 	[ -z "$version$sha256$identity$keychain$pw_file" ] || usage
 	check_label
@@ -1103,26 +1116,23 @@ apply_find_my() {
 	install -m 0644 -o root -g wheel "$work/find-my-keeper.req" "$keeper_req"
 	set_up_find_my "$had"
 	find_my_pending=0
-	# The app reads the setting and the requirement when it starts.
-	launchctl kickstart -k "gui/$uid/$label" ||
-		echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
-	app_up || {
-		final_status=4
-		die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
-	}
+	# The app reads the setting and the requirement when it starts. A user who is not logged in has no
+	# gui domain, so there is nothing to restart, and nothing wrong with what was set up.
+	if launchctl print "gui/$uid" >/dev/null 2>&1; then
+		launchctl kickstart -k "gui/$uid/$label" ||
+			echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
+		app_up || {
+			final_status=4
+			die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
+		}
+	else
+		echo "install.sh: $user is not logged in, so the app is not running: it takes up the change when they log in" >&2
+	fi
 	if ! find_my_on; then
 		echo "Find My is off: nothing is recorded and Apple is not asked. Status, --remove-login and delete-history still work."
 		return 0
 	fi
-	cat <<EOF
-Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
-release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
-step 3 of docs/find-my.md checks and renames:
-
-  ./find-my-sign-in $user@HOST --key $keeper_public_key
-
-HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
-EOF
+	print_sign_in
 }
 
 check_checkout

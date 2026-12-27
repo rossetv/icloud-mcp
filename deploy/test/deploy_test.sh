@@ -238,6 +238,7 @@ case "$*" in
 	;;
 "print system/io.github.rossetv.icloud-mcp.find-my") [ -e "$T/keeper-loaded" ]; exit ;;
 "print gui/4242/com.example.wrong") exit 1 ;;
+"print gui/4242") [ ! -e "$T/ctl/logged-out" ]; exit ;;
 "bootstrap system "*)
 	# $T/ctl/rotate-fails: the first start of the rotation job fails; the rollback's own works.
 	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system .*rotate' "$T/calls")" -gt 1 ] || exit 1
@@ -1446,6 +1447,16 @@ set_find_my true
 rm -f "$T/booted"
 enable
 case "$out" in *"no service "*) fail "--find-my, service not loaded: a right install was refused: $out" ;; esac
+
+# --- --find-my while the server's user is not logged in sets Find My up and blames nothing.
+installed
+set_find_my true
+rm -f "$T/booted"
+: >"$T/ctl/logged-out"
+enable
+[ "$status" = 0 ] || fail "--find-my, user not logged in: exit $status, not 0: $out"
+case "$out" in *"testowner is not logged in"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "--find-my, user not logged in: not said, or no sign-in command: $out" ;; esac
+case "$out" in *config.json*) fail "--find-my, user not logged in: blamed the config: $out" ;; esac
 
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \
