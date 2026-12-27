@@ -38,7 +38,6 @@ const (
 	dataDir     = "/private/var/db/icloud-mcp-find-my"
 	configPath  = "/Library/Application Support/icloud-mcp/config.json"
 	reqPath     = "/Library/Application Support/icloud-mcp/find-my-keeper.req"
-	logPath     = "/Library/Logs/icloud-mcp/find-my.log" // launchd makes it standard error
 	requestPath = "/Library/Logs/icloud-mcp/find-my-requests.log"
 )
 
