@@ -31,8 +31,6 @@ func TestExitStatuses(t *testing.T) {
 		err  string
 	}{
 		{[]string{"version"}, exitDone, "dev\n", ""},
-		{nil, exitFailed, "", "not built yet"},
-		{[]string{"server.example.com", "--status"}, exitFailed, "", "not built yet"},
 		{[]string{"-oProxyCommand=x"}, exitUsage, "", "usage:"},
 		{[]string{"server.example.com;id"}, exitUsage, "", "usage:"},
 		{[]string{"a b"}, exitUsage, "", "usage:"},
