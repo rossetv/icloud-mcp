@@ -237,6 +237,7 @@ case "$*" in
 	exit
 	;;
 "print system/io.github.rossetv.icloud-mcp.find-my") [ -e "$T/keeper-loaded" ]; exit ;;
+"print gui/4242/com.example.wrong") exit 1 ;;
 "bootstrap system "*)
 	# $T/ctl/rotate-fails: the first start of the rotation job fails; the rollback's own works.
 	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system .*rotate' "$T/calls")" -gt 1 ] || exit 1
@@ -1429,6 +1430,22 @@ printf '#!/bin/bash\n[ "$1" != version ] || { echo old; exit; }\nexit 1\n' >"$T/
 chmod +x "$T/old-keeper"
 ICLOUD_MCP_OLD_KEEPER="$T/old-keeper" attack attack_root "$T/keeper"
 case "$out" in *"an older build of the keeper is refused (it ended with 1, so it may have been answered: look at"*) ;; *) fail "attack, older build ends with 1: not said to look at it: $out" ;; esac
+
+# --- --find-my with a label no service was installed under stops before it changes anything.
+installed
+set_find_my true
+out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$config_dir/install.sh" --find-my --user testowner --label com.example.wrong 2>&1)"
+status=$?
+[ "$status" = 1 ] || fail "--find-my, wrong label: exit $status, not 1: $out"
+case "$out" in *"no service com.example.wrong for testowner: pass the --label you installed with"*) ;; *) fail "--find-my, wrong label: label not named: $out" ;; esac
+no_find_my_made "--find-my, wrong label"
+called '^(launchctl (bootout|kickstart|bootstrap)|install|chown|chflags) ' && fail "--find-my, wrong label: changed something"
+# A service that is installed and not loaded is not mistaken for that.
+installed
+set_find_my true
+rm -f "$T/booted"
+enable
+case "$out" in *"no service "*) fail "--find-my, service not loaded: a right install was refused: $out" ;; esac
 
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \

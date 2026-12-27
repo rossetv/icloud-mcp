@@ -1082,6 +1082,11 @@ apply_find_my() {
 	[ -d "$app" ] && [ -f "$keeper" ] || die "the app and its Find My keeper are not installed: update first"
 	root_only_dir "$(dirname "$keeper")"
 	root_only_file "$keeper"
+	# Loaded, or with its plist in place for a user who is not logged in: either shows the label.
+	local agent="Library/LaunchAgents/$label.plist"
+	[ -e "$home/$agent" ] || [ -L "$home/$agent" ] || [ -e "$prefix/$agent" ] ||
+		launchctl print "gui/$uid/$label" >/dev/null 2>&1 ||
+		die "no service $label for $user: pass the --label you installed with"
 	check_config
 	local had=0
 	[ ! -f "$keeper_plist" ] || had=1
