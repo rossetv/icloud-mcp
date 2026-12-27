@@ -34,10 +34,10 @@ Once, on the server's Mac, after [installing or updating](../README.md#install):
    sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user "$(id -un)"
    ```
 
-   If you installed with `--label`, pass the same `--label` here, or the app is not restarted.
+   If you installed with `--label`, pass the same `--label` here, or it stops before changing anything.
 
    Exit status 6 means Find My could not be set up and the app runs as before. Exit status 4 means the app did not come
-   up after the restart, as also happens with a wrong or forgotten `--label`.
+   up after the restart.
 
 Once, on your laptop, which must be a Mac with Google Chrome and cosign 3 (`brew install cosign`). The server's Mac
 needs Remote Login turned on, for the user the server runs as:
