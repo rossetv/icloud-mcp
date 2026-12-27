@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="1000" viewBox="0 0 830 1000" role="img" aria-label="Five chats with Claude about Find My. Now: Sam’s iPhone is near Central Station, seen 3 minutes ago. Watching: Claude looks again and again while it is working, sees you get home, and texts Sam with the Messages tool that was already there. The past: your iPhone was at 12 Example Street from 19:40 to 23:15. The last visit: the last one recorded since recording began. When the login has ended, Claude says so and asks you to sign in again on the laptop. AirTags and people outside the family group are not covered, and it is off until turned on."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8s linear infinite}
+@keyframes k0{0%,6.23%{opacity:0}8.73%,10.97%{opacity:1}13.47%,100%{opacity:0}}@keyframes k1{0%,9.73%{opacity:0}12.22%,14.96%{opacity:1}17.46%,100%{opacity:0}}@keyframes k2{0%,13.72%{opacity:0}16.21%,18.95%{opacity:1}21.45%,100%{opacity:0}}@keyframes k3{0%,22.69%{opacity:0}25.19%,27.43%{opacity:1}29.93%,100%{opacity:0}}@keyframes k4{0%,26.18%{opacity:0}28.68%,31.42%{opacity:1}33.92%,100%{opacity:0}}@keyframes k5{0%,30.17%{opacity:0;stroke-dashoffset:32}30.42%{opacity:1;stroke-dashoffset:32}32.42%,36.16%{opacity:1;stroke-dashoffset:0}39.9%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k6{0%,30.17%{transform:translate(98px,352px);opacity:0}30.55%{transform:translate(98px,352px);opacity:1}32.42%{transform:translate(98px,384px);opacity:1}34.91%,100%{transform:translate(98px,384px);opacity:0}}@keyframes k7{0%,32.42%{opacity:0}34.91%,36.66%{opacity:1}39.15%,100%{opacity:0}}@keyframes k8{0%,35.41%{opacity:0;stroke-dashoffset:22}35.66%{opacity:1;stroke-dashoffset:22}37.66%,41.4%{opacity:1;stroke-dashoffset:0}45.14%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k9{0%,35.41%{transform:translate(156px,416px);opacity:0}35.79%{transform:translate(156px,416px);opacity:1}37.66%{transform:translate(178px,416px);opacity:1}40.15%,100%{transform:translate(178px,416px);opacity:0}}@keyframes k10{0%,37.66%{opacity:0}40.15%,41.9%{opacity:1}44.39%,100%{opacity:0}}@keyframes k11{0%,40.65%{opacity:0;stroke-dashoffset:22}40.9%{opacity:1;stroke-dashoffset:22}42.89%,46.63%{opacity:1;stroke-dashoffset:0}50.37%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k12{0%,40.65%{transform:translate(294px,416px);opacity:0}41.02%{transform:translate(294px,416px);opacity:1}42.89%{transform:translate(316px,416px);opacity:1}45.39%,100%{transform:translate(316px,416px);opacity:0}}@keyframes k13{0%,42.89%{opacity:0}45.39%,47.13%{opacity:1}49.63%,100%{opacity:0}}@keyframes k14{0%,45.89%{opacity:0;stroke-dashoffset:22}46.13%{opacity:1;stroke-dashoffset:22}48.13%,51.87%{opacity:1;stroke-dashoffset:0}55.61%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,45.89%{transform:translate(432px,416px);opacity:0}46.26%{transform:translate(432px,416px);opacity:1}48.13%{transform:translate(454px,416px);opacity:1}50.62%,100%{transform:translate(454px,416px);opacity:0}}@keyframes k16{0%,48.13%{opacity:0}50.62%,54.36%{opacity:1}56.86%,100%{opacity:0}}@keyframes k17{0%,53.12%{opacity:0;stroke-dashoffset:44}53.37%{opacity:1;stroke-dashoffset:44}55.36%,59.1%{opacity:1;stroke-dashoffset:0}62.84%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,53.12%{transform:translate(570px,416px);opacity:0}53.49%{transform:translate(570px,416px);opacity:1}55.36%{transform:translate(614px,416px);opacity:1}57.86%,100%{transform:translate(614px,416px);opacity:0}}@keyframes k19{0%,55.36%{opacity:0}57.86%,60.1%{opacity:1}62.59%,100%{opacity:0}}@keyframes k20{0%,58.85%{opacity:0;stroke-dashoffset:26}59.1%{opacity:1;stroke-dashoffset:26}61.1%,64.84%{opacity:1;stroke-dashoffset:0}68.58%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,58.85%{transform:translate(702px,452px);opacity:0}59.23%{transform:translate(702px,452px);opacity:1}61.1%{transform:translate(702px,478px);opacity:1}63.59%,100%{transform:translate(702px,478px);opacity:0}}@keyframes k22{0%,61.1%{opacity:0}63.59%,67.33%{opacity:1}69.83%,100%{opacity:0}}@keyframes k23{0%,66.08%{opacity:0}68.58%,71.32%{opacity:1}73.82%,100%{opacity:0}}@keyframes k24{0%,75.06%{opacity:0}77.56%,79.8%{opacity:1}82.29%,100%{opacity:0}}@keyframes k25{0%,78.55%{opacity:0}81.05%,83.79%{opacity:1}86.28%,100%{opacity:0}}@keyframes k26{0%,82.54%{opacity:0}85.04%,87.28%{opacity:1}89.78%,100%{opacity:0}}@keyframes k27{0%,86.03%{opacity:0}88.53%,91.27%{opacity:1}93.77%,100%{opacity:0}}@keyframes k28{0%,6.23%{opacity:0}8.73%,18.95%{opacity:1}21.45%,100%{opacity:0}}@keyframes k29{0%,22.69%{opacity:0}25.19%,71.32%{opacity:1}73.82%,100%{opacity:0}}@keyframes k30{0%,75.06%{opacity:0}77.56%,91.27%{opacity:1}93.77%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="999" rx="14" class="page"/>
+<text x="24" y="40" textLength="373.7" class="f-title c-ink">Ask Claude where a device is, or was</text>
+<text x="24" y="63" textLength="396.9" class="f-sub c-quiet">Claude can now look in Find My. Blue is new, grey was there.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k28">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="170.6" class="f-label c-grey">Now: one question, one look.</text>
+<circle cx="244.6" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k29">
+<circle cx="244.6" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="258.6" y="90" textLength="233.8" class="f-label c-grey">Watching: look after look, then the text.</text>
+<circle cx="523.4" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k30">
+<circle cx="523.4" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="537.4" y="90" textLength="154.7" class="f-label c-grey">The past: from the record.</text>
+<g transform="translate(0 28)">
+<rect x="24" y="98" width="782" height="124" rx="14" class="tint-grey"/>
+<rect x="40" y="127" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 131.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="74" y="124" width="185" height="32" rx="12" class="card"/>
+<text x="166.5" y="144.5" text-anchor="middle" textLength="140.5" class="f-text c-ink">Where’s Sam’s iPhone?</text>
+<rect x="40" y="175" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 179.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="172" width="310" height="32" rx="12" class="tint-blue"/>
+<text x="229" y="192.5" text-anchor="middle" textLength="252.2" class="f-text c-ink">Near Central Station, seen 3 minutes ago.</text>
+<rect x="500" y="119.5" width="124" height="88" rx="10" class="shade"/>
+<rect x="500" y="118" width="124" height="88" rx="10" class="card"/>
+<rect x="512" y="129" width="26" height="24" rx="4" class="tint-grey"/>
+<rect x="546" y="129" width="34" height="24" rx="4" class="tint-grey"/>
+<rect x="588" y="129" width="24" height="24" rx="4" class="tint-grey"/>
+<rect x="512" y="161" width="40" height="34" rx="4" class="tint-grey"/>
+<rect x="560" y="161" width="52" height="34" rx="4" class="tint-grey"/>
+<path d="M566 178c-7-9-13-15-13-24a13 13 0 0 1 26 0c0 9-6 15-13 24z" class="solid-blue"/><circle cx="566" cy="154" r="5" class="on-page"/>
+<text x="640" y="148" textLength="102.9" class="f-small c-quiet">If a location is old,</text>
+<text x="640" y="164.5" textLength="136.1" class="f-small c-quiet">Claude can ask that one</text>
+<text x="640" y="181" textLength="126.5" class="f-small c-quiet">device for a fresh one.</text>
+<rect x="24" y="248" width="782" height="278" rx="14" class="tint-grey"/>
+<rect x="40" y="277" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 281.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="74" y="274" width="315" height="32" rx="12" class="card"/>
+<text x="231.5" y="294.5" text-anchor="middle" textLength="256" class="f-text c-ink">Text Sam when I get home: dinner is ready</text>
+<rect x="40" y="323" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 327.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="320" width="363" height="32" rx="12" class="tint-blue"/>
+<text x="255.5" y="340.5" text-anchor="middle" textLength="299.4" class="f-text c-ink">I’ll keep looking. This lasts only while I’m working.</text>
+<rect x="40" y="385.5" width="116" height="64" rx="10" class="shade"/>
+<rect x="40" y="384" width="116" height="64" rx="10" class="tint-blue"/>
+<g transform="translate(51 393) scale(0.75)" class="icon s-blue"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="75" y="407" textLength="40.2" class="f-bold c-ink">Look 1</text>
+<text x="52" y="432" textLength="84.5" class="f-small c-quiet">Central Station</text>
+<rect x="178" y="385.5" width="116" height="64" rx="10" class="shade"/>
+<rect x="178" y="384" width="116" height="64" rx="10" class="tint-blue"/>
+<g transform="translate(189 393) scale(0.75)" class="icon s-blue"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="213" y="407" textLength="41.9" class="f-bold c-ink">Look 2</text>
+<text x="190" y="432" textLength="74.1" class="f-small c-quiet">not home yet</text>
+<rect x="316" y="385.5" width="116" height="64" rx="10" class="shade"/>
+<rect x="316" y="384" width="116" height="64" rx="10" class="tint-blue"/>
+<g transform="translate(327 393) scale(0.75)" class="icon s-blue"><path d="M2.8 12c4.6-7.2 13.8-7.2 18.4 0-4.6 7.2-13.8 7.2-18.4 0z"/><circle cx="12" cy="12" r="2.7"/></g>
+<text x="351" y="407" textLength="42.2" class="f-bold c-ink">Look 3</text>
+<text x="328" y="432" textLength="74.1" class="f-small c-quiet">not home yet</text>
+<rect x="454" y="385.5" width="116" height="64" rx="10" class="shade"/>
+<rect x="454" y="384" width="116" height="64" rx="10" class="tint-blue"/>
+<g transform="translate(465 393) scale(0.75)" class="icon s-blue"><path d="M5.2 12.6l4.4 4.4 9.2-9.8"/></g>
+<text x="489" y="407" textLength="42.5" class="f-bold c-ink">Look 4</text>
+<text x="466" y="432" textLength="31.4" class="f-small c-quiet">home</text>
+<path d="M98 352L98 384" class="line"/>
+<path d="M94.4 379.2L98 384L101.6 379.2" class="line"/>
+<path d="M156 416L178 416" class="line"/>
+<path d="M173.2 412.4L178 416L173.2 419.6" class="line"/>
+<path d="M294 416L316 416" class="line"/>
+<path d="M311.2 412.4L316 416L311.2 419.6" class="line"/>
+<path d="M432 416L454 416" class="line"/>
+<path d="M449.2 412.4L454 416L449.2 419.6" class="line"/>
+<rect x="614" y="381.5" width="176" height="72" rx="10" class="shade"/>
+<rect x="614" y="380" width="176" height="72" rx="10" class="card"/>
+<rect x="626" y="401" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(631.4 406.4) scale(0.8)" class="icon s-white"><path d="M4 5.4h16v10.8h-8.6L7 20v-3.8H4zM8 9.2h8M8 12.4h5"/></g>
+<text x="666" y="412.3" textLength="91.2" class="f-bold c-ink">Messages tool</text>
+<text x="666" y="428.8" textLength="99.7" class="f-small c-quiet">was already there</text>
+<path d="M570 416L614 416" class="line"/>
+<path d="M609.2 412.4L614 416L609.2 419.6" class="line"/>
+<path d="M702 452L702 478" class="line"/>
+<path d="M698.4 473.2L702 478L705.6 473.2" class="line"/>
+<rect x="614" y="478" width="176" height="32" rx="12" class="card"/>
+<text x="702" y="498.5" text-anchor="middle" textLength="141.3" class="f-text c-ink">To Sam: dinner is ready</text>
+<rect x="40" y="481" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 485.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="478" width="229" height="32" rx="12" class="tint-blue"/>
+<text x="188.5" y="498.5" text-anchor="middle" textLength="179.6" class="f-text c-ink">You’re home. I’ve texted Sam.</text>
+<rect x="24" y="552" width="383" height="204" rx="14" class="tint-grey"/>
+<rect x="40" y="581" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 585.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="74" y="578" width="252" height="32" rx="12" class="card"/>
+<text x="200" y="598.5" text-anchor="middle" textLength="199.8" class="f-text c-ink">Where was I last Thursday night?</text>
+<rect x="40" y="625" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 629.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="622" width="283" height="50" rx="12" class="tint-blue"/>
+<text x="215.5" y="642.5" text-anchor="middle" textLength="227.3" class="f-text c-ink">Your iPhone was at 12 Example Street</text>
+<text x="215.5" y="660.5" text-anchor="middle" textLength="122.3" class="f-text c-ink">from 19:40 to 23:15.</text>
+<path d="M56 714H375" class="line"/>
+<rect x="122" y="707" width="179" height="14" rx="7" class="solid-blue"/>
+<text x="211" y="697" text-anchor="middle" textLength="106.3" class="f-label c-blue">12 Example Street</text>
+<text x="122" y="740" text-anchor="middle" textLength="32.1" class="f-small c-quiet">19:40</text>
+<text x="301" y="740" text-anchor="middle" textLength="31.3" class="f-small c-quiet">23:15</text>
+<rect x="423" y="552" width="383" height="204" rx="14" class="tint-grey"/>
+<rect x="439" y="581" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(443.7 585.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="473" y="578" width="284" height="32" rx="12" class="card"/>
+<text x="615" y="598.5" text-anchor="middle" textLength="228.8" class="f-text c-ink">When was I last at 12 Example Street?</text>
+<rect x="439" y="625" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(443.7 629.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="473" y="622" width="274" height="50" rx="12" class="tint-blue"/>
+<text x="610" y="642.5" text-anchor="middle" textLength="219.6" class="f-text c-ink">On Sunday, from 14:10 to 16:30. The</text>
+<text x="610" y="660.5" text-anchor="middle" textLength="180.9" class="f-text c-ink">record begins on 1 December.</text>
+<path d="M455 714H525" class="line dash"/><path d="M525 714H774M525 705v18" class="line"/>
+<circle cx="630" cy="714" r="6" class="solid-grey"/><circle cx="724" cy="714" r="8" class="solid-blue"/>
+<text x="480" y="697" text-anchor="middle" textLength="54.3" class="f-small c-quiet">no record</text>
+<text x="525" y="740" text-anchor="middle" textLength="92.6" class="f-small c-quiet">recording began</text>
+<text x="630" y="740" text-anchor="middle" textLength="52.7" class="f-small c-quiet">Thursday</text>
+<text x="724" y="740" text-anchor="middle" textLength="41.9" class="f-small c-quiet">Sunday</text>
+<text x="724" y="697" text-anchor="middle" textLength="49.6" class="f-label c-blue">last visit</text>
+<rect x="24" y="782" width="782" height="142" rx="14" class="tint-grey"/>
+<rect x="40" y="811" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 815.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="74" y="808" width="185" height="32" rx="12" class="card"/>
+<text x="166.5" y="828.5" text-anchor="middle" textLength="140.5" class="f-text c-ink">Where’s Sam’s iPhone?</text>
+<rect x="40" y="857" width="26" height="26" rx="7.3" class="solid-grey"/>
+<g transform="translate(44.7 861.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="854" width="579" height="50" rx="12" class="tint-blue"/>
+<text x="363.5" y="874.5" text-anchor="middle" textLength="492" class="f-text c-ink">The Find My login has ended and nothing is being recorded. Sign in again on your</text>
+<text x="363.5" y="892.5" text-anchor="middle" textLength="379.4" class="f-text c-ink">laptop, with find-my-sign-in. I can still answer from the history.</text>
+<text x="415" y="952" text-anchor="middle" textLength="468.9" class="f-small c-quiet">Not covered: AirTags, and people outside your family group. Off until you turn it on.</text>
+<g class="play" style="animation-name:k0">
+<rect x="73" y="123" width="187" height="34" rx="13" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k1">
+<rect x="73" y="171" width="312" height="34" rx="13" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k2">
+<rect x="499" y="117" width="126" height="90" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k3">
+<rect x="73" y="273" width="317" height="34" rx="13" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k4">
+<rect x="73" y="319" width="365" height="34" rx="13" class="ring l-blue"/>
+</g>
+<path d="M98 352L98 384" stroke-dasharray="32" class="play hot l-blue" style="animation-name:k5"/>
+<g class="play" style="animation-name:k6"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k7">
+<rect x="39" y="383" width="118" height="66" rx="11" class="ring l-blue"/>
+</g>
+<path d="M156 416L178 416" stroke-dasharray="22" class="play hot l-blue" style="animation-name:k8"/>
+<g class="play" style="animation-name:k9"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k10">
+<rect x="177" y="383" width="118" height="66" rx="11" class="ring l-blue"/>
+</g>
+<path d="M294 416L316 416" stroke-dasharray="22" class="play hot l-blue" style="animation-name:k11"/>
+<g class="play" style="animation-name:k12"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k13">
+<rect x="315" y="383" width="118" height="66" rx="11" class="ring l-blue"/>
+</g>
+<path d="M432 416L454 416" stroke-dasharray="22" class="play hot l-blue" style="animation-name:k14"/>
+<g class="play" style="animation-name:k15"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k16">
+<rect x="453" y="383" width="118" height="66" rx="11" class="ring l-blue"/>
+</g>
+<path d="M570 416L614 416" stroke-dasharray="44" class="play hot l-blue" style="animation-name:k17"/>
+<g class="play" style="animation-name:k18"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k19">
+<rect x="613" y="379" width="178" height="74" rx="11" class="ring l-grey"/>
+</g>
+<path d="M702 452L702 478" stroke-dasharray="26" class="play hot l-grey" style="animation-name:k20"/>
+<g class="play" style="animation-name:k21"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k22">
+<rect x="613" y="477" width="178" height="34" rx="13" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k23">
+<rect x="73" y="477" width="231" height="34" rx="13" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k24">
+<rect x="73" y="577" width="254" height="34" rx="13" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k25">
+<rect x="73" y="621" width="285" height="52" rx="13" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k26">
+<rect x="472" y="577" width="286" height="34" rx="13" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k27">
+<rect x="472" y="621" width="276" height="52" rx="13" class="ring l-blue"/>
+</g>
+<rect x="40" y="87" width="49.2" height="22" rx="11" class="on-page"/>
+<text x="50" y="102.2" textLength="26" class="f-label c-grey">Now</text>
+<rect x="40" y="237" width="82.1" height="22" rx="11" class="on-page"/>
+<text x="50" y="252.2" textLength="55.5" class="f-label c-grey">Watching</text>
+<rect x="40" y="541" width="77.6" height="22" rx="11" class="on-page"/>
+<text x="50" y="556.2" textLength="51.4" class="f-label c-grey">The past</text>
+<rect x="439" y="541" width="104.1" height="22" rx="11" class="on-page"/>
+<text x="449" y="556.2" textLength="75.1" class="f-label c-grey">The last visit</text>
+<rect x="40" y="771" width="190.9" height="22" rx="11" class="on-page"/>
+<text x="50" y="786.2" textLength="152.6" class="f-label c-grey">When the login has ended</text>
+</g>
+</svg>
