@@ -221,6 +221,23 @@ func TestFindNoMatchSaysFamilyIsOff(t *testing.T) {
 	}
 }
 
+func TestFindLocateStopsNamingBeforeTheCallEnds(t *testing.T) {
+	a := devicesAnswer()
+	k := &fakeKeeper{answers: map[string]findmy.Answer{findmy.AskLocate: {Health: healthy(), Devices: a.Devices[:1], Fresh: true}}}
+	var left time.Duration
+	words := func(ctx context.Context, _, _ float64) (places.Spot, error) {
+		end, _ := ctx.Deadline()
+		left = time.Until(end)
+		return station, nil
+	}
+	d := testDeps(&fakeAudit{}, FindMyTools(k, noPlaces, words))
+	d.CallTimeout = time.Minute
+	callTool(t, newHandler(t, d), findLocateTool, map[string]any{"device": samID})
+	if left <= 0 || left > d.CallTimeout-answerMargin {
+		t.Errorf("the lookup may run for %v of a call of %v", left, d.CallTimeout)
+	}
+}
+
 func TestFindHistory(t *testing.T) {
 	zone := time.FixedZone("", 3600)
 	at := func(h, m int) time.Time { return time.Date(2026, 1, 1, h, m, 0, 0, zone).UTC() }

@@ -37,6 +37,7 @@ const (
 	maxVisitRadius   = 500.0
 	quietAfter       = time.Hour
 	maxNameShown     = 64
+	answerMargin     = 2 * time.Second // what a lookup of words leaves of a call, to answer in
 )
 
 // The words for how things stand.
@@ -270,7 +271,14 @@ func (f *findMy) locate(ctx context.Context, in findMyLocateIn) (findMyLocateOut
 	out.findMyDevice, out.Fresh = f.record(d), a.Fresh
 	placer := f.placer()
 	if d.Fix != nil {
-		out.Place = placer.name(ctx, d.Fix.Latitude, d.Fix.Longitude, d.Fix.Accuracy)
+		// The wait for the device may have used most of the call: a slow Maps must not cost the location.
+		lookup := ctx
+		if end, ok := ctx.Deadline(); ok {
+			var cancel context.CancelFunc
+			lookup, cancel = context.WithDeadline(ctx, end.Add(-answerMargin))
+			defer cancel()
+		}
+		out.Place = placer.name(lookup, d.Fix.Latitude, d.Fix.Longitude, d.Fix.Accuracy)
 	}
 	notes := []string{out.Note}
 	switch {
