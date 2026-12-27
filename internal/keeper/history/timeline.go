@@ -234,7 +234,7 @@ func (b *builder) endChain() {
 }
 
 // finish gives the parts that cover from to to.
-func (b *builder) finish(from, to time.Time) []Part {
+func (b *builder) finish(from, to, now time.Time) []Part {
 	if b.wild != nil {
 		w := *b.wild
 		b.wild = nil
@@ -253,9 +253,9 @@ func (b *builder) finish(from, to time.Time) []Part {
 	if start := parts[0].From; start.After(from) {
 		parts = slices.Insert(parts, 0, Part{Kind: "noRecord", From: from, To: start})
 	}
-	// A period that reaches past the newest point by less than GapMax is one
-	// that ends now: it ends there.
-	if end := b.chainEnd; to.Sub(end) >= GapMax || end.Before(from) {
+	// A period that reaches less than GapMax past a newest point that recent may
+	// still be recording: it ends there.
+	if end := b.chainEnd; end.Before(from) || to.Sub(end) >= GapMax || to.Sub(end) > stayMin && now.Sub(end) >= GapMax {
 		parts = append(parts, Part{Kind: "noRecord", From: end, To: to})
 	}
 	var cut []Part
@@ -274,8 +274,8 @@ func (b *builder) finish(from, to time.Time) []Part {
 }
 
 // Timeline says where the device was between from and to. The parts cover the
-// period in order without overlap.
-func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (Timeline, error) {
+// period in order without overlap. now tells a period that has just ended from a past one.
+func (s *Store) Timeline(ctx context.Context, ref string, from, to, now time.Time) (Timeline, error) {
 	using.Lock()
 	defer using.Unlock()
 	var t Timeline
@@ -308,7 +308,7 @@ func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (T
 		if err != nil {
 			return err
 		}
-		t.Parts = b.finish(from, to)
+		t.Parts = b.finish(from, to, now)
 		return nil
 	})
 	if err != nil {

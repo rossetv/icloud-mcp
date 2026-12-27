@@ -222,7 +222,7 @@ func (k *Keeper) history(ctx context.Context, r findmy.Request) findmy.Answer {
 	if !k.shows(store.Family(ctx, r.Device)) {
 		return fault(findmy.FaultNoDevice)
 	}
-	t, err := store.Timeline(ctx, r.Device, r.From, to)
+	t, err := store.Timeline(ctx, r.Device, r.From, to, k.now())
 	if err != nil {
 		return fault(historyFault(err))
 	}
