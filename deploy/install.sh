@@ -557,7 +557,9 @@ put_back_keeper() {
 }
 start_old_keeper() {
 	[ "$had_daemon" = 1 ] || return 0
-	launchctl bootstrap system "$keeper_plist" 2>/dev/null || keeper_loaded
+	launchctl bootstrap system "$keeper_plist" 2>/dev/null && return 0
+	# Refused while the job from before is still ending, and that one is about to go.
+	stop_keeper && launchctl bootstrap system "$keeper_plist" 2>/dev/null
 }
 restore_keeper() {
 	local ok=1

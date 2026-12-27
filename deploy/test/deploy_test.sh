@@ -231,12 +231,24 @@ EOF2
 # that it does not stop.
 stub launchctl <<'EOF'
 case "$*" in
-"bootstrap system "*find-my.plist) : >"$T/keeper-loaded"; exit ;;
-"bootout system/io.github.rossetv.icloud-mcp.find-my")
-	[ -e "$T/ctl/keeper-stuck" ] || rm -f "$T/keeper-loaded"
+"bootstrap system "*find-my.plist)
+	[ ! -e "$T/ctl/keeper-ending" ] || [ ! -e "$T/keeper-loaded" ] || exit 37
+	: >"$T/keeper-loaded"
 	exit
 	;;
-"print system/io.github.rossetv.icloud-mcp.find-my") [ -e "$T/keeper-loaded" ]; exit ;;
+"bootout system/io.github.rossetv.icloud-mcp.find-my")
+	[ -e "$T/ctl/keeper-stuck" ] || [ -e "$T/ctl/keeper-ending" ] || rm -f "$T/keeper-loaded"
+	exit
+	;;
+"print system/io.github.rossetv.icloud-mcp.find-my")
+	if [ -e "$T/ctl/keeper-ending" ] && [ -e "$T/keeper-loaded" ]; then
+		n="$(cat "$T/ctl/keeper-ending")"
+		[ "$n" -gt 0 ] || { rm -f "$T/keeper-loaded" "$T/ctl/keeper-ending"; exit 1; }
+		echo $((n - 1)) >"$T/ctl/keeper-ending"
+	fi
+	[ -e "$T/keeper-loaded" ]
+	exit
+	;;
 "print gui/4242/com.example.wrong") exit 1 ;;
 "print gui/4242") [ ! -e "$T/ctl/logged-out" ]; exit ;;
 "bootstrap system "*)
@@ -1262,6 +1274,13 @@ touch "$T/ctl/keeper-stuck"
 run install.sh "${install_args[@]}"
 [ "$status" = 5 ] && [ "$(cat "$keeper")" = old-keeper ] && [ "$(cat "$app/Contents/marker")" = old ] ||
 	fail "keeper that does not stop: exit $status, or something changed: $out"
+# A keeper still ending after the wait does not count as started: it is started once it has gone.
+fresh
+old_find_my
+echo 60 >"$T/ctl/keeper-ending"
+run install.sh "${install_args[@]}"
+[ "$status" = 5 ] && [ -e "$T/keeper-loaded" ] && [ ! -e "$T/ctl/keeper-ending" ] ||
+	fail "keeper that is slow to end: exit $status, or it was left to end: $out"
 # A keeper that cannot be put back is down, and the exit says so.
 fresh
 old_find_my
