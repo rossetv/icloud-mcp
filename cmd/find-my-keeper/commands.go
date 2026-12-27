@@ -23,6 +23,8 @@ const (
 	askFor = 2 * time.Minute
 	// Longer without an answer from Apple is said.
 	longSilence = time.Hour
+	// How the keeper is run by hand: the status is read on the sign-in computer too.
+	keeperCommand = "sudo /Library/PrivilegedHelperTools/io.github.rossetv.icloud-mcp.find-my"
 )
 
 var (
@@ -242,7 +244,7 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		s.Login = findmy.LoginEnded
 		line("Login: ended on %s: run find-my-sign-in again", stamp(h.Ended))
 	default:
-		line("Login: cannot be read (damaged, or of another version): remove-login, then sign in again")
+		line("Login: cannot be read (damaged, or of another version): on the server's Mac, %s remove-login, then sign in again", keeperCommand)
 	}
 	if !h.LastGood.IsZero() {
 		line("Apple last answered on %s", stamp(h.LastGood))
@@ -274,11 +276,11 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 	case findmy.HistoryNone:
 		line("History: none yet")
 	case findmy.HistoryOtherKey:
-		line("History: sealed with another key, so it cannot be read: sudo delete-history --all removes it")
+		line("History: sealed with another key, so it cannot be read: on the server's Mac, %s delete-history --all removes it", keeperCommand)
 	case findmy.HistoryNewer:
 		line("History: written by a newer version, so this one cannot read it")
 	default:
-		line("History: damaged: sudo delete-history --all removes it")
+		line("History: damaged: on the server's Mac, %s delete-history --all removes it", keeperCommand)
 	}
 	_, _ = io.WriteString(w, s.Line())
 }
