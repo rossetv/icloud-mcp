@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/mail"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"syscall"
 )
 
@@ -20,8 +17,6 @@ type Settings struct {
 	Family bool `json:"family"` // false: Apple is not even asked for family devices
 	// FamilyHistoryDays is how long family history is kept; 0 records none.
 	FamilyHistoryDays int `json:"family_history_days"`
-	// SendFreelyTo are the addresses and numbers a send may go to without a question.
-	SendFreelyTo []string `json:"send_freely_to"`
 }
 
 const (
@@ -30,9 +25,6 @@ const (
 	maxConfigBytes           = 1 << 20
 )
 
-// phoneRe is a number with its country code, however it is spaced.
-var phoneRe = regexp.MustCompile(`^\+[0-9 ().-]+$`)
-
 // ParseSettings reads the find_my object; an absent one is off.
 func ParseSettings(raw json.RawMessage) (Settings, error) {
 	s := Settings{FamilyHistoryDays: defaultFamilyHistoryDays}
@@ -40,31 +32,12 @@ func ParseSettings(raw json.RawMessage) (Settings, error) {
 		return s, nil
 	}
 	if !strict(raw, &s) {
-		return Settings{}, errors.New("find_my: must be an object with on, family, family_history_days and send_freely_to, and nothing else")
+		return Settings{}, errors.New("find_my: must be an object with on, family and family_history_days, and nothing else")
 	}
 	if s.FamilyHistoryDays < 0 || s.FamilyHistoryDays > maxFamilyHistoryDays {
 		return Settings{}, fmt.Errorf("find_my.family_history_days: must be between 0 and %d", maxFamilyHistoryDays)
 	}
-	for i, to := range s.SendFreelyTo {
-		if !validRecipient(to) {
-			return Settings{}, fmt.Errorf("find_my.send_freely_to[%d]: must be an email address or a number with +", i)
-		}
-	}
 	return s, nil
-}
-
-func validRecipient(v string) bool {
-	if strings.Contains(v, "@") {
-		a, err := mail.ParseAddress(v)
-		return err == nil && a.Address == v
-	}
-	digits := 0
-	for _, r := range v {
-		if r >= '0' && r <= '9' {
-			digits++
-		}
-	}
-	return phoneRe.MatchString(v) && digits >= 6 && digits <= 15
 }
 
 // ReadSettings takes find_my out of the config.json at path: root's file in root's

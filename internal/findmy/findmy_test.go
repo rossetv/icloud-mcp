@@ -73,8 +73,7 @@ func TestParseSettings(t *testing.T) {
 		{"null", `null`, off, ""},
 		{"empty", `{}`, off, ""},
 		{"off", `{"on":false}`, off, ""},
-		{"on", `{"on":true,"family":true,"family_history_days":1,"send_freely_to":["sam@example.com","+44 (20) 7946-0000"]}`,
-			Settings{On: true, Family: true, FamilyHistoryDays: 1, SendFreelyTo: []string{"sam@example.com", "+44 (20) 7946-0000"}}, ""},
+		{"on", `{"on":true,"family":true,"family_history_days":1}`, Settings{On: true, Family: true, FamilyHistoryDays: 1}, ""},
 		{"no family history", `{"family_history_days":0}`, Settings{}, ""},
 		{"longest", `{"family_history_days":36500}`, Settings{FamilyHistoryDays: 36500}, ""},
 		{"too long", `{"family_history_days":36501}`, Settings{}, "family_history_days"},
@@ -82,10 +81,6 @@ func TestParseSettings(t *testing.T) {
 		{"unknown field", `{"on":true,"familly":true}`, Settings{}, "nothing else"},
 		{"wrong type", `{"on":"yes"}`, Settings{}, "nothing else"},
 		{"not an object", `true`, Settings{}, "nothing else"},
-		{"number without +", `{"send_freely_to":["02079460000"]}`, Settings{}, "send_freely_to[0]"},
-		{"short number", `{"send_freely_to":["+1"]}`, Settings{}, "send_freely_to[0]"},
-		{"named address", `{"send_freely_to":["Sam <sam@example.com>"]}`, Settings{}, "send_freely_to[0]"},
-		{"two addresses", `{"send_freely_to":["sam@example.com,alex@example.com"]}`, Settings{}, "send_freely_to[0]"},
 	}
 	for _, tc := range cases {
 		got, err := ParseSettings(json.RawMessage(tc.in))
