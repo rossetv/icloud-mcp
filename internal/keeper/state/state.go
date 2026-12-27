@@ -30,6 +30,10 @@ var (
 	ErrNewer = errors.New("the Find My state was written by a newer version")
 )
 
+// writeFile is a variable only so that the keeper's tests, which write
+// thousands of states, can leave the sync to disk out.
+var writeFile = atomicfile.Write
+
 // State is everything of the keeper's that outlives a start.
 type State struct {
 	ID    string
@@ -135,7 +139,7 @@ func (s *Store) Update(change func(*State) error) error {
 		return errors.New("the Find My state cannot be written: it does not encode")
 	}
 	head := []byte{version}
-	if err := atomicfile.Write(s.path(),s.aead.Seal(head, nil, plain, head)); err != nil {
+	if err := writeFile(s.path(), s.aead.Seal(head, nil, plain, head)); err != nil {
 		return fmt.Errorf("writing the Find My state: %w", err)
 	}
 	return nil

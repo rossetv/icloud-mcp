@@ -26,6 +26,9 @@ func TestADayOfStartsAsksAppleExactlySoOften(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			w.set.Family = c.family
+			// Only the count of requests matters: with no new location the
+			// history is not written at every check.
+			w.apple.set(func(a *fakeApple) { a.fixAt = start })
 			w.restart()
 			w.signIn()
 			w.starts(c.time)
