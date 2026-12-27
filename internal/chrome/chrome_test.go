@@ -158,6 +158,15 @@ func TestOnlyTheProfilesThatNobodyUsesAreRemoved(t *testing.T) {
 	}
 }
 
+func TestAnotherUsersFolderIsNotTakenForALeftover(t *testing.T) {
+	t.Parallel()
+	// The system's own folder, which is root's.
+	if lock, err := lockDir("/usr/share", syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
+		_ = lock.Close()
+		t.Error("a folder of another user's was locked")
+	}
+}
+
 // The program is killed outright: its Chrome keeps the folder while it is up,
 // ends by itself, and the next sign-in removes what stayed.
 func TestAProgramKilledOutrightLeavesNoChromeAndAFolderForTheNextOneToRemove(t *testing.T) {
