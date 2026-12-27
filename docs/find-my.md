@@ -55,7 +55,7 @@ needs Remote Login turned on, for the user the server runs as:
 4. Paste the command that step 2 printed, with your server's name for `HOST`, and sign in in the Chrome window:
 
    ```
-   [ -e find-my-sign-in ] || mv find-my-sign-in-*-darwin-*64 find-my-sign-in; chmod +x find-my-sign-in && ./find-my-sign-in sam@server.example.com --key <the key it printed>
+   ./find-my-sign-in sam@server.example.com --key <the key it printed>
    ```
 
 When the login has ended, sign in again with `./find-my-sign-in sam@server.example.com`, written as the first time. If

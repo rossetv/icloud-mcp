@@ -1326,16 +1326,9 @@ enable
 [ "$status" = 0 ] || fail "--find-my: exit $status: $out"
 daemon_arguments "--find-my"
 [ "$(plist_value StartInterval)" = 300 ] || fail "--find-my: no StartInterval"
-grep -qF "./find-my-sign-in testowner@HOST --key $(printf 'A%.0s' {1..43})" <<<"$out" || fail "--find-my: not the laptop's command: $out"
-# Run as printed, in a shell a Mac gives, where only the download lies: not executable, under its own name.
-mkdir "$T/laptop"
-printf '#!/bin/sh\necho "signed in: $*"\n' >"$T/laptop/find-my-sign-in-1.2.3-darwin-arm64"
-: >"$T/laptop/find-my-sign-in-1.2.3-darwin-arm64.sigstore.json"
-command="$(grep -F -- '--key ' <<<"$out")"
-for again in first second; do
-	[ "$(cd "$T/laptop" && zsh -fc "$command" 2>&1)" = "signed in: testowner@HOST --key $(printf 'A%.0s' {1..43})" ] ||
-		fail "--find-my: the laptop's command does not run ($again time): $command"
-done
+# The program as the guide leaves it once checked, never the download: a rename or chmod here would run an unchecked one.
+[ "$(grep -F -- '--key ' <<<"$out")" = "  ./find-my-sign-in testowner@HOST --key $(printf 'A%.0s' {1..43})" ] ||
+	fail "--find-my: not the laptop's command: $out"
 kick_at="$(grep -n "^launchctl kickstart -k gui/4242/$label\$" "$T/calls" | cut -d: -f1)"
 status_at="$(grep -n "^keeper status" "$T/calls" | cut -d: -f1)"
 [ -n "$kick_at" ] && [ -n "$status_at" ] && [ "$status_at" -lt "$kick_at" ] || fail "--find-my: app not restarted after the keeper answered"

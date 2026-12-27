@@ -1111,9 +1111,10 @@ apply_find_my() {
 	fi
 	cat <<EOF
 Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
-release and check it, as docs/find-my.md says. Then run this in the folder it is in:
+release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
+step 3 of docs/find-my.md checks and renames:
 
-  [ -e find-my-sign-in ] || mv find-my-sign-in-*-darwin-*64 find-my-sign-in; chmod +x find-my-sign-in && ./find-my-sign-in $user@HOST --key $keeper_public_key
+  ./find-my-sign-in $user@HOST --key $keeper_public_key
 
 HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
 EOF
