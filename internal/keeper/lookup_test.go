@@ -132,3 +132,40 @@ func TestWithFamilyOffARecordThatCannotBeReadCountsAsFamily(t *testing.T) {
 		t.Error("a device that is not recorded is logged as a failed read")
 	}
 }
+
+// The server gives a call 60 seconds, so a slow list leaves less to wait in.
+func TestTheWaitForALocationCountsTheTimeTheListTook(t *testing.T) {
+	for name, c := range map[string]struct {
+		list  time.Duration
+		asked int
+	}{"slow": {30 * time.Second, 1}, "all the time": {50 * time.Second, 0}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.signIn()
+			w.apple.set(func(a *fakeApple) { a.fixAt = start.Add(-time.Hour) })
+			id := w.deviceID("My iPhone")
+			w.pass(time.Minute)
+			slow := true
+			w.apple.set(func(a *fakeApple) {
+				a.onCall = func(call string) {
+					if call == "list" && slow {
+						slow = false
+						w.pass(c.list)
+					}
+				}
+			})
+			began := w.now()
+			w.app(findmy.Request{Ask: findmy.AskLocate, Device: id})
+			if took := w.now().Sub(began); took > max(c.list, locateFor) {
+				t.Error("took", took)
+			}
+			if n := w.apple.count("ask:"); n != c.asked {
+				t.Fatal(n, "asks")
+			}
+			// One that was never asked may be asked again at once.
+			if a := w.app(findmy.Request{Ask: findmy.AskLocate, Device: id}); (a.Fault == findmy.FaultLimit) != (c.asked == 1) {
+				t.Error("the next one:", a.Fault)
+			}
+		})
+	}
+}
