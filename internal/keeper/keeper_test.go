@@ -223,7 +223,7 @@ func TestARefusedLoginLeavesTheOldOneAndAnUnreachableAppleSaves(t *testing.T) {
 	}
 }
 
-func TestANewLoginStartsWithNothingEndedAndNoRenewalCounted(t *testing.T) {
+func TestANewLoginStartsWithNothingEndedAndKeepsTheCounts(t *testing.T) {
 	w := newWorld(t)
 	w.signIn()
 	w.lapse()
@@ -232,8 +232,42 @@ func TestANewLoginStartsWithNothingEndedAndNoRenewalCounted(t *testing.T) {
 	w.apple.set(func(a *fakeApple) { a.lapsed, a.renew = false, ok })
 	w.signIn()
 	st, _ := w.k.load()
-	if !st.Ended.IsZero() || st.Tried || len(st.Renewals) != 0 || len(st.Used) == 0 {
-		t.Error("kept from before, or the limits lost")
+	if !st.Ended.IsZero() || st.Tried || len(st.Renewals) != 1 || len(st.Used) == 0 {
+		t.Error("kept from before, or the counts lost")
+	}
+}
+
+// Apple counts an account's renewals, however often one signs in.
+func TestSigningInDuringAPauseDoesNotStartTheRenewalsOver(t *testing.T) {
+	t.Parallel()
+	for name, remove := range map[string]bool{"over the old login": false, "after removing it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := makeWorld(t)
+			w.signIn()
+			for range 6 {
+				w.lapse()
+				w.starts(15 * time.Minute)
+			}
+			w.lapse()
+			w.starts(10 * time.Minute)
+			if a := w.ask(findmy.AskDevices); a.Fault != findmy.FaultPaused {
+				t.Fatal("not paused:", a.Fault)
+			}
+			w.apple.set(func(a *fakeApple) { a.lapsed = false })
+			if remove {
+				w.command(findmy.Request{Ask: findmy.AskRemoveLogin})
+			}
+			w.signIn()
+			if a := w.ask(findmy.AskDevices); a.Fault != "" {
+				t.Fatal("the new login does not work at once:", a.Fault)
+			}
+			w.lapse()
+			w.starts(10 * time.Minute)
+			if a := w.ask(findmy.AskDevices); a.Fault != findmy.FaultPaused || w.apple.count("renew") != 0 {
+				t.Error("after the next lapse:", a.Fault, w.apple.count("renew"), "renewals")
+			}
+		})
 	}
 }
 

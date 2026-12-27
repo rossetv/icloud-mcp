@@ -270,7 +270,7 @@ func (k *Keeper) removeLogin() findmy.Answer {
 		if s.Sealed.After(sealed) {
 			sealed = s.Sealed
 		}
-		*s = state.State{ID: rand.Text(), Sealed: sealed, LastAsk: s.LastAsk, Used: s.Used}
+		*s = state.State{ID: rand.Text(), Sealed: sealed, LastAsk: s.LastAsk, Renewals: s.Renewals, Used: s.Used}
 		return nil
 	})
 	if err != nil {
@@ -323,7 +323,8 @@ func (k *Keeper) saveLogin(ctx context.Context, sealed []byte) findmy.Answer {
 		if !at.After(s.Sealed) {
 			return errOld
 		}
-		*s = state.State{ID: rand.Text(), Login: kept, Sealed: at, Saved: now, LastAsk: s.LastAsk, Used: s.Used}
+		// Renewals too: Apple counts them for the account, not for one login.
+		*s = state.State{ID: rand.Text(), Login: kept, Sealed: at, Saved: now, LastAsk: s.LastAsk, Renewals: s.Renewals, Used: s.Used}
 		if checked {
 			s.LastGood = now
 		}
