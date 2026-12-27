@@ -192,7 +192,7 @@ func TestAnAnswerWithoutADeviceListOrTooLargeIsTrouble(t *testing.T) {
 
 func TestRenewSendsTheTokenOnce(t *testing.T) {
 	for status, want := range map[int]error{200: nil, 400: ErrRefused, 401: ErrRefused, 421: ErrRefused, 450: ErrRefused,
-		429: ErrBusy, 302: ErrBusy, 500: ErrBusy, 503: ErrBusy} {
+		404: ErrBusy, 408: ErrBusy, 429: ErrBusy, 302: ErrBusy, 500: ErrBusy, 503: ErrBusy} {
 		c, a := client(true, reply{status: status})
 		if err := c.Renew(t.Context()); !errors.Is(err, want) {
 			t.Error(status, err)

@@ -189,7 +189,10 @@ func (c *Client) Renew(ctx context.Context) error {
 	case status == http.StatusOK:
 		c.moveTo(answer)
 		return nil
-	case status >= 400 && status < 500 && status != http.StatusTooManyRequests:
+	// A 404 or a 408 says nothing about the login.
+	case status == http.StatusNotFound || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests:
+		return ErrBusy
+	case status >= 400 && status < 500:
 		return ErrRefused
 	}
 	return ErrBusy
