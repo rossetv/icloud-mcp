@@ -40,6 +40,10 @@
 	<array>
 		<string>/Library/Logs/icloud-mcp/</string>
 	</array>
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>io.github.rossetv.icloud-mcp.find-my</string>
+	</array>
 	<key>com.apple.security.temporary-exception.sbpl</key>
 	<array>
 		<string>(deny process-exec* (subpath "/"))</string>

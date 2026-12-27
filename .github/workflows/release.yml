@@ -68,9 +68,14 @@ jobs:
           [ -d "$app" ] || { echo "bundle not found" >&2; exit 1; }
           [ -x "$app/Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc/Contents/MacOS/photo-helper" ] ||
             { echo "photo helper not found in the bundle" >&2; exit 1; }
+          [ -x "$RUNNER_TEMP/out/find-my-keeper" ] || { echo "Find My keeper not found" >&2; exit 1; }
+          [ -x "$RUNNER_TEMP/out/find-my-sign-in" ] || { echo "Find My sign-in program not found" >&2; exit 1; }
           name="icloud-mcp-$VERSION-darwin-$ARCH"
           mkdir -p "$RUNNER_TEMP/pack/$name" dist
           cp -R "$app" "$RUNNER_TEMP/pack/$name/"
+          cp "$RUNNER_TEMP/out/find-my-keeper" "$RUNNER_TEMP/pack/$name/"
+          # A file of its own: it is fetched onto the computer one signs in on, not onto the server.
+          cp "$RUNNER_TEMP/out/find-my-sign-in" "dist/find-my-sign-in-$VERSION-darwin-$ARCH"
           cp "${ents[0]}" "$RUNNER_TEMP/pack/$name/entitlements.plist"
           cp packaging/photo-helper/photo.entitlements "$RUNNER_TEMP/pack/$name/photo-helper.entitlements.plist"
           cp "$app/Contents/Info.plist" "$RUNNER_TEMP/pack/$name/Info.plist"
@@ -79,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: bundle-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: dist/*
           if-no-files-found: error
           retention-days: 1
 
@@ -123,9 +128,14 @@ jobs:
       # --certificate-oidc-issuer https://token.actions.githubusercontent.com <asset>
       - name: Checksum and sign (keyless)
         working-directory: dist
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          for f in *.tar.gz; do
+          for arch in arm64 amd64; do
+            [ -f "find-my-sign-in-$VERSION-darwin-$arch" ] || { echo "sign-in program for $arch is missing" >&2; exit 1; }
+          done
+          for f in *.tar.gz find-my-sign-in-*; do
             shasum -a 256 "$f" > "$f.sha256"
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
@@ -137,4 +147,4 @@ jobs:
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "v$VERSION" --notes "Built and signed by the release workflow from main at $GITHUB_SHA." \
-            dist/*.tar.gz dist/*.sha256 dist/*.sigstore.json
+            dist/*
