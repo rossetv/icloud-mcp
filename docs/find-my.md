@@ -93,8 +93,11 @@ from getting at your login. An update needs none of this again.
 | History: damaged, or sealed with another key | delete all history, below |
 | History: written by a newer version | update the server |
 
-If the key file itself is damaged, so that the login and history could not be looked at and step 2 fails too, the old
-history cannot be read any more. Delete only the key file, with
+If the login and history could not be looked at and step 2 fails too, read the log, below. Where it says
+`permission denied` for `keys`, the file is good, so do not delete it: put its owner and mode right with
+`sudo chown _icloudmcp:_icloudmcp /private/var/db/icloud-mcp-find-my/keys` and
+`sudo chmod 600 /private/var/db/icloud-mcp-find-my/keys`. Only where it says `the Find My key file is damaged` is the old
+history past reading. Then delete only the key file, with
 `sudo rm /private/var/db/icloud-mcp-find-my/keys`, run step 2 again for the new key, then `--remove-login` and sign in
 with the command it printed; [delete all history](#delete) to start a new record.
 
