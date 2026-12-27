@@ -19,12 +19,14 @@ fail() {
 }
 
 # --- stubs: each test's folder is $T; stubs read their settings from $T/ctl and log to $T/calls.
+# $T/ctl/fail-at: a pattern; the first call that matches it fails, once.
 stubs="$tmp/bin"
 mkdir "$stubs"
 stub() { # name; the body comes on stdin
 	{
 		echo '#!/bin/bash'
 		echo "echo \"$1 \$*\" >>\"\$T/calls\""
+		echo "[ ! -f \"\$T/ctl/fail-at\" ] || ! /usr/bin/grep -qE -- \"\$(cat \"\$T/ctl/fail-at\")\" <<<\"$1 \$*\" || { /bin/rm \"\$T/ctl/fail-at\"; exit 1; }"
 		cat
 	} >"$stubs/$1"
 	chmod +x "$stubs/$1"
@@ -52,8 +54,34 @@ fi
 /usr/bin/stat "$@" | awk -v me="$(/usr/bin/id -u)" '$1 == me { $1 = 0 } 1'
 exit "${PIPESTATUS[0]}"
 EOF
+# A directory of users and groups: $T/ds/Users/NAME/ATTRIBUTE holds a value. -plist is the one read of
+# the server user's home.
 stub dscl <<'EOF'
-echo "<plist version=\"1.0\"><dict><key>dsAttrTypeStandard:NFSHomeDirectory</key><array><string>$T/home</string></array></dict></plist>"
+if [ "$1" = -plist ]; then
+	echo "<plist version=\"1.0\"><dict><key>dsAttrTypeStandard:NFSHomeDirectory</key><array><string>$T/home</string></array></dict></plist>"
+	exit
+fi
+ds="$T/ds"
+case "$2" in
+-list)
+	[ "$3" != /Users ] || printf '_www %s\ntestowner 4242\nnobody -2\n' "$(cat "$T/ctl/www-uid" 2>/dev/null || echo 70)"
+	[ "$3" != /Groups ] || printf '_www 70\nwheel 0\n'
+	for r in "$ds$3"/*; do
+		[ ! -f "$r/$4" ] || echo "${r##*/} $(cat "$r/$4")"
+	done
+	;;
+-read)
+	[ -f "$ds$3/$4" ] || exit 56
+	p=""
+	[ "$4" != IsHidden ] || p=dsAttrTypeNative:
+	echo "$p$4: $(cat "$ds$3/$4")"
+	;;
+-create)
+	mkdir -p "$ds$3"
+	[ $# -lt 4 ] || echo "$5" >"$ds$3/$4"
+	;;
+-delete) /bin/rm -r "$ds$3" ;;
+esac
 EOF
 stub sysctl <<'EOF'
 echo 1
@@ -80,13 +108,27 @@ version) echo "GitVersion:    $(cat "$T/ctl/cosign-version")" ;;
 verify-blob) exit "$(cat "$T/ctl/cosign-status")" ;;
 esac
 EOF
+# The signature of a program is told by its bytes: another build, another cdhash.
 stub codesign <<'EOF'
+last="${*: -1}"
 case " $* " in
-*" -d "*)
-	case "${*: -1}" in
+*" --entitlements - "*)
+	case "$last" in
 	*.xpc) cat "$T/ctl/signed-helper.plist" ;;
+	*find-my*) cat "$T/ctl/keeper-entitlements" 2>/dev/null || true ;;
 	*) cat "$T/ctl/signed.plist" ;;
 	esac
+	;;
+*" -dvvv "*)
+	id=io.github.rossetv.icloud-mcp.find-my exe="$last"
+	[ ! -d "$last" ] || { id=io.github.rossetv.icloud-mcp exe="$last/Contents/MacOS/icloud-mcp"; }
+	echo "Identifier=$id" >&2
+	echo "CDHash=$(shasum "$exe" | awk '{print $1}')" >&2
+	;;
+*" --extract-certificates="*)
+	for a; do
+		case "$a" in --extract-certificates=*) echo leaf >"${a#*=}0" ;; esac
+	done
 	;;
 esac
 EOF
@@ -140,7 +182,11 @@ stub sudo <<'EOF'
 [ "$1" = -u ] && shift 2
 exec "$@"
 EOF
-stub sleep </dev/null
+# The wait for the keeper's status is the one sleep that takes time, so that a status that hangs is cut.
+stub sleep <<'EOF'
+[ "$1" != 30 ] || exec /bin/sleep 8
+EOF
+stub tmutil </dev/null
 # rm-fails: the app cannot be removed.
 stub rm <<'EOF2'
 if [ -e "$T/ctl/rm-fails" ]; then
@@ -180,13 +226,21 @@ EOF2
 # $T/ctl/lingers holds; "forever" never lets go. Once bootstrapped it shows a pid, unless
 # $T/ctl/agent-down says the new agent dies at once, and $T/ctl/old-down that the old one does
 # too once the rollback starts it (the second bootstrap).
+# Find My's keeper is a job of its own: $T/keeper-loaded says that it is loaded, and $T/ctl/keeper-stuck
+# that it does not stop.
 stub launchctl <<'EOF'
 case "$*" in
+"bootstrap system "*find-my.plist) : >"$T/keeper-loaded"; exit ;;
+"bootout system/io.github.rossetv.icloud-mcp.find-my")
+	[ -e "$T/ctl/keeper-stuck" ] || rm -f "$T/keeper-loaded"
+	exit
+	;;
+"print system/io.github.rossetv.icloud-mcp.find-my") [ -e "$T/keeper-loaded" ]; exit ;;
 "bootstrap system "*)
 	# $T/ctl/rotate-fails: the first start of the rotation job fails; the rollback's own works.
-	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system ' "$T/calls")" -gt 1 ] || exit 1
+	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system .*rotate' "$T/calls")" -gt 1 ] || exit 1
 	# $T/ctl/rotate-restore-fails: the rollback cannot start the old rotation job again.
-	[ ! -e "$T/ctl/rotate-restore-fails" ] || [ "$(grep -c '^launchctl bootstrap system ' "$T/calls")" -le 1 ] || exit 1
+	[ ! -e "$T/ctl/rotate-restore-fails" ] || [ "$(grep -c '^launchctl bootstrap system .*rotate' "$T/calls")" -le 1 ] || exit 1
 	;;
 "kickstart "*)
 	# $T/ctl/kickstart-status: the first start fails with this exit code.
@@ -221,7 +275,24 @@ broad="$tmp/broad.entitlements"
 broaden "$ents" "$broad"
 broad_helper="$tmp/broad-helper.entitlements"
 broaden "$helper_ents" "$broad_helper"
-make_release() { # name, entitlements, the helper's (none: no helper)
+# The keeper's stand-in answers status as $T/ctl/keeper says.
+key="$(printf 'A%.0s' {1..43})"
+fake_keeper() { # path, build
+	cat >"$1" <<EOF
+#!/bin/bash
+# build $2
+echo "keeper \$*" >>"\$T/calls"
+case "\$(cat "\$T/ctl/keeper" 2>/dev/null)" in
+exits) echo "the keeper is not there" >&2; exit 4 ;;
+hangs) exec /bin/sleep 60 ;;
+silent) echo "Find My is on." ;;
+newer) echo 'find-my-status: {"wire":2,"publicKey":"$key"}' ;;
+*) echo "Find My is on."; echo 'find-my-status: {"wire":1,"on":true,"publicKey":"$key","login":"none","history":"none"}'; echo "from the shell" ;;
+esac
+EOF
+	chmod +x "$1"
+}
+make_release() { # name, entitlements, the helper's (none: no helper), the keeper (build, none or link)
 	local d="$tmp/fx/$1/icloud-mcp-1.2.3-darwin-arm64"
 	mkdir -p "$d/iCloud MCP.app/Contents/MacOS"
 	cp "$repo/packaging/Info.plist" "$d/iCloud MCP.app/Contents/Info.plist"
@@ -235,6 +306,11 @@ make_release() { # name, entitlements, the helper's (none: no helper)
 		chmod +x "$d/iCloud MCP.app/$helper_path/Contents/MacOS/photo-helper"
 		cp "$3" "$d/photo-helper.entitlements.plist"
 	fi
+	case "${4:-A}" in
+	none) ;;
+	link) ln -s /usr/bin/true "$d/find-my-keeper" ;;
+	*) fake_keeper "$d/find-my-keeper" "${4:-A}" ;;
+	esac
 	tar -czf "$tmp/fx/$1.tar.gz" -C "$tmp/fx/$1" "icloud-mcp-1.2.3-darwin-arm64"
 	shasum -a 256 "$tmp/fx/$1.tar.gz" | awk '{print $1}'
 }
@@ -242,6 +318,9 @@ sha="$(make_release good "$ents" "$helper_ents")"
 broad_sha="$(make_release broad "$broad" "$helper_ents")"
 broad_helper_sha="$(make_release broad-helper "$ents" "$broad_helper")"
 alone_sha="$(make_release no-helper "$ents")"
+next_sha="$(make_release next "$ents" "$helper_ents" B)"
+no_keeper_sha="$(make_release no-keeper "$ents" "$helper_ents" none)"
+link_keeper_sha="$(make_release link-keeper "$ents" "$helper_ents" link)"
 
 # --- each test gets a fresh Mac in its own folder.
 n=0
@@ -255,7 +334,11 @@ fresh() {
 	agent="$T/home/Library/LaunchAgents/$label.plist"
 	daemon="$mac/Library/LaunchDaemons/$label.rotate.plist"
 	keychain="$mac/Library/Keychains/signing.keychain-db"
-	mkdir -p "$T/ctl" "$T/flags" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/LaunchDaemons" "$mac/Library/Keychains" "$mac/Library/Logs"
+	keeper="$mac/Library/PrivilegedHelperTools/$label.find-my"
+	keeper_plist="$mac/Library/LaunchDaemons/$label.find-my.plist"
+	keeper_req="$config_dir/find-my-keeper.req"
+	data="$mac/private/var/db/icloud-mcp-find-my"
+	mkdir -p "$T/ctl" "$T/flags" "$T/home/Library" "$mac/Applications" "$mac/Library/LaunchAgents" "$mac/Library/LaunchDaemons" "$mac/Library/Keychains" "$mac/Library/Logs" "$mac/private/var/db"
 	: >"$T/calls"
 	echo 0 >"$T/ctl/uid"
 	echo "$tmp/fx/good.tar.gz" >"$T/ctl/release"
@@ -404,7 +487,7 @@ fresh
 mkdir -p "$app/Contents" "$(dirname "$agent")"
 mkfifo "$agent"
 echo forever >"$T/ctl/lingers"
-run_bounded_early() { out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 20; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"; status=$?; }
+run_bounded_early() { out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 60; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"; status=$?; }
 run_bounded_early "${install_args[@]}"
 [ "$status" = 4 ] || fail "slow stop, FIFO plist: exit $status, not 4: $out"
 called "^launchctl bootstrap gui/4242 $agent\$" && fail "slow stop, FIFO plist: the FIFO was given to launchctl"
@@ -778,8 +861,8 @@ run install.sh "${install_args[@]}"
 called "^launchctl bootstrap gui/4242 $global\$" || fail "global plist rollback: the old agent was not started from the global plist"
 
 # --- a plist path the owner made a FIFO or a link is never read or written as root's convenience: no hang, no copy.
-run_bounded() { # runs install.sh, ends it after 20 seconds
-	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 20; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"
+run_bounded() { # runs install.sh, ends it after 60 seconds
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" perl -e 'alarm 60; exec @ARGV' "$deploy/install.sh" "$@" 2>&1)"
 	status=$?
 }
 fresh
@@ -838,8 +921,9 @@ called '^cosign verify-blob --timeout 120s ' || fail "install: the signature che
 fresh
 pw_file
 SECONDS=0
-run install.sh "${install_args[@]}"
-[ "$SECONDS" -lt 6 ] || fail "password file: the caller waited ${SECONDS}s for the unlock watchdog"
+out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$deploy/install.sh" "${install_args[@]}" 2>&1; echo "$SECONDS" >"$T/ended")"
+held=$((SECONDS - $(cat "$T/ended")))
+[ "$held" -lt 5 ] || fail "password file: the caller was held ${held}s after the install ended, by the unlock watchdog"
 
 # --- when the old app cannot be put back either, the exit says the service is down and keeps the copy.
 fresh
@@ -1003,6 +1087,315 @@ mkdir -p "$app"
 run uninstall.sh --user testowner
 expect_refused "uninstall without root"
 [ -d "$app" ] || fail "uninstall without root: removed the app"
+
+# --- Find My. Never turned on: the program and the requirement lie there, and nothing else is made.
+set_find_my() { # true or false
+	mkdir -p "$config_dir"
+	printf '{"listen": null, "find_my": {"on": %s}}\n' "$1" >"$config_dir/config.json"
+}
+no_find_my_made() { # test name
+	[ ! -e "$keeper_plist" ] && [ ! -e "$data" ] && [ ! -e "$T/ds" ] && [ ! -e "$log_dir/find-my.log" ] &&
+		[ ! -e "$log_dir/find-my-requests.log" ] || fail "$1: a user, folder, log or daemon was made"
+	called '^(dscl \. -create|tmutil|keeper) ' && fail "$1: made or asked something for Find My"
+}
+grep -q "^const Wire = $(sed -n 's/^keeper_wire=//p' "$deploy/install.sh")\$" "$repo/internal/findmy/findmy.go" ||
+	fail "the installer's wire version is not findmy.Wire"
+fresh
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "find my never on: exit $status: $out"
+no_find_my_made "find my never on"
+grep -q '^# build A$' "$keeper" || fail "find my never on: the keeper is not in place"
+[ "$(stat -f %Lp "$keeper")" = 755 ] && [ "$(stat -f %Lp "$keeper_req")" = 644 ] || fail "find my never on: keeper or requirement has the wrong mode"
+unlock_at="$(grep -n '^security unlock-keychain' "$T/calls" | cut -d: -f1)"
+sign_at="$(grep -n "^codesign --force --options runtime --timestamp=none --identifier $label.find-my -s Local Signer .*/find-my-keeper\$" "$T/calls" | cut -d: -f1)"
+lock_at="$(grep -n '^security lock-keychain' "$T/calls" | cut -d: -f1)"
+[ -n "$sign_at" ] && [ "$unlock_at" -lt "$sign_at" ] && [ "$sign_at" -lt "$lock_at" ] ||
+	fail "keeper not signed, with no entitlements and its own identifier, in the app's unlock"
+leaf="$(echo leaf | shasum -a 1 | awk '{print $1}')"
+requirement() { # identifier, the signed program's executable
+	echo "identifier \"$1\" and certificate leaf = H\"$leaf\" and cdhash H\"$(shasum "$2" | awk '{print $1}')\""
+}
+first_req="$(cat "$keeper_req")"
+[ "$first_req" = "$(requirement "$label.find-my" "$keeper")" ] || fail "requirement does not name identifier, certificate and build: $first_req"
+called '^codesign --verify -R=identifier ' || fail "the requirement is not tried against the program"
+# An update of a Mac that never turned it on, to a new build, changes the requirement and still makes nothing.
+: >"$T/calls"
+echo "$tmp/fx/next.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]/$sha/$next_sha}"
+[ "$status" = 0 ] || fail "update, find my never on: exit $status: $out"
+no_find_my_made "update, find my never on"
+[ "$(cat "$keeper_req")" != "$first_req" ] && [ "$(cat "$keeper_req")" = "$(requirement "$label.find-my" "$keeper")" ] ||
+	fail "a new build does not change the requirement"
+
+# --- turned on: the user, the folder, the logs and the daemon are made, once.
+daemon_arguments() { # test name
+	local want
+	want="$(printf '%s\n' "$keeper" serve --user-id 4242 --app "$(requirement "$label" "$app/Contents/MacOS/icloud-mcp")" \
+		--commands "$(requirement "$label.find-my" "$keeper")")"
+	[ "$(plutil -extract ProgramArguments raw -o - "$keeper_plist")" = 8 ] &&
+		[ "$(for i in 0 1 2 3 4 5 6 7; do plutil -extract "ProgramArguments.$i" raw -o - "$keeper_plist"; done)" = "$want" ] ||
+		fail "$1: ProgramArguments are not the contract's: $(plutil -p "$keeper_plist")"
+}
+plist_value() { plutil -extract "$1" raw -o - "$keeper_plist" 2>/dev/null; }
+fresh
+set_find_my true
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "find my on: exit $status: $out"
+daemon_arguments "find my on"
+[ "$(plist_value StartInterval)" = 300 ] && [ "$(plist_value UserName)" = _icloudmcp ] && [ "$(plist_value GroupName)" = _icloudmcp ] &&
+	[ "$(plist_value Umask)" = 63 ] && [ "$(plist_value ExitTimeOut)" = 45 ] && [ "$(plist_value StandardErrorPath)" = "$log_dir/find-my.log" ] &&
+	[ -z "$(plist_value KeepAlive)" ] && [ "$(plutil -convert json -o - "$keeper_plist" | python3 -I -c 'import json,sys; print(sorted(json.load(sys.stdin)["MachServices"]))')" = "['$label.find-my', '$label.find-my.commands']" ] ||
+	fail "find my on: the daemon's plist: $(plutil -p "$keeper_plist")"
+[ -e "$T/keeper-loaded" ] || fail "find my on: daemon not loaded"
+called "^sudo -u #4242 $keeper status\$" || fail "find my on: the keeper's status not asked as the server's user"
+for a in "UniqueID 499" "PrimaryGroupID 499" "UserShell /usr/bin/false" "NFSHomeDirectory /var/empty" "Password *" "IsHidden 1"; do
+	[ "$(cat "$T/ds/Users/_icloudmcp/${a%% *}" 2>/dev/null)" = "${a#* }" ] || fail "find my on: user's $a"
+done
+[ "$(cat "$T/ds/Groups/_icloudmcp/PrimaryGroupID")" = 499 ] || fail "find my on: group"
+[ "$(stat -f %Lp "$data")" = 700 ] || fail "find my on: folder open to others"
+called "^chown _icloudmcp:_icloudmcp $data\$" || fail "find my on: folder not the keeper's"
+called "^tmutil addexclusion $data\$" || fail "find my on: folder not left out of Time Machine"
+called "^install -m 0600 -o _icloudmcp -g _icloudmcp /dev/null $log_dir/find-my-requests\\.log\$" || fail "find my on: request log not the keeper's"
+called "^chflags -h sappnd $log_dir/find-my-requests\\.log\$" || fail "find my on: request log not append-only"
+[ -f "$log_dir/find-my.log" ] || fail "find my on: no log"
+cp "$keeper_plist" "$T/plist.first"
+: >"$T/calls"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "find my on, again: exit $status: $out"
+called '^(dscl \. -create|install -m 0600 -o _icloudmcp) ' && fail "find my on, again: made the user or a log again"
+cmp -s "$keeper_plist" "$T/plist.first" || fail "find my on, again: another plist"
+
+# --- off again: the same job, loaded, that nothing wakes, and it is still asked.
+set_find_my false
+: >"$T/calls"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "find my off: exit $status: $out"
+[ -e "$T/keeper-loaded" ] && [ -z "$(plist_value StartInterval)" ] || fail "find my off: not loaded without StartInterval"
+daemon_arguments "find my off"
+called "^sudo -u #4242 $keeper status\$" || fail "find my off: status not asked"
+called '^dscl \. -create' && fail "find my off: made a user"
+
+# --- an id that is taken is passed over.
+fresh
+set_find_my true
+echo 499 >"$T/ctl/www-uid"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] && [ "$(cat "$T/ds/Users/_icloudmcp/UniqueID")" = 498 ] || fail "taken id: not the next one down: $out"
+
+# --- a user of that name that is not ours is left alone and stops the install.
+make_ds_user() { # attribute and value to spoil it with
+	local a
+	mkdir -p "$T/ds/Users/_icloudmcp" "$T/ds/Groups/_icloudmcp"
+	for a in "UniqueID 499" "PrimaryGroupID 499" "UserShell /usr/bin/false" "NFSHomeDirectory /var/empty" "Password *" "IsHidden 1" "$@"; do
+		echo "${a#* }" >"$T/ds/Users/_icloudmcp/${a%% *}"
+	done
+	echo 499 >"$T/ds/Groups/_icloudmcp/PrimaryGroupID"
+	echo '*' >"$T/ds/Groups/_icloudmcp/Password"
+}
+for spoiled in "UserShell /bin/zsh" "Password ********" "NFSHomeDirectory /Users/someone" "UniqueID 501" "IsHidden 0" "PrimaryGroupID 20"; do
+	fresh
+	set_find_my true
+	make_ds_user "$spoiled"
+	run "install.sh" "${install_args[@]}"
+	[ "$status" = 1 ] || fail "foreign user ($spoiled): exit $status, not 1: $out"
+	case "$out" in *"is not the one this installer makes"*) ;; *) fail "foreign user ($spoiled): no plain message: $out" ;; esac
+	called '^(dscl \. -(create|delete)|tmutil) ' && fail "foreign user ($spoiled): changed it"
+	[ ! -e "$keeper_plist" ] || fail "foreign user ($spoiled): daemon left"
+done
+
+# --- a user that could only be half made goes again, so a later run can make it.
+fresh
+set_find_my true
+echo '^dscl \. -create /Users/_icloudmcp UserShell' >"$T/ctl/fail-at"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] && [ ! -e "$T/ds/Users/_icloudmcp" ] && [ ! -e "$T/ds/Groups/_icloudmcp" ] || fail "half-made user: left behind: $status $out"
+
+# --- an update with Find My on, on a Mac that has it: whatever fails after the stop, both old programs,
+# the daemon and the requirement come back.
+old_find_my() { # an installed app and keeper, told apart from the new ones
+	old_app
+	old_agent_plist
+	set_find_my true
+	make_ds_user
+	mkdir -p "$(dirname "$keeper")"
+	echo old-keeper >"$keeper"
+	echo old-requirement >"$keeper_req"
+	plutil -create xml1 "$keeper_plist"
+	plutil -insert Marker -string old-daemon "$keeper_plist"
+	: >"$T/keeper-loaded"
+}
+expect_old_back() { # test name
+	[ "$status" = 3 ] || fail "$1: exit $status, not 3: $out"
+	[ "$(cat "$app/Contents/marker" 2>/dev/null)" = old ] || fail "$1: the old app is not back"
+	[ "$(cat "$keeper" 2>/dev/null)" = old-keeper ] || fail "$1: the old keeper is not back"
+	[ "$(cat "$keeper_req" 2>/dev/null)" = old-requirement ] || fail "$1: the old requirement is not back"
+	[ "$(plist_value Marker)" = old-daemon ] || fail "$1: the old daemon's plist is not back"
+	[ -e "$T/keeper-loaded" ] || fail "$1: the old keeper is not loaded"
+	[ ! -e "$config_dir/previous" ] || fail "$1: aside copy left behind"
+}
+for step in '^mv -h .*/Applications/iCloud MCP\.app ' '^mv -h .*/PrivilegedHelperTools/' '^mv -h .*find-my\.plist ' \
+	'^mv -h .*/find-my-keeper\.req ' '^mv -h .*/stage/find-my-keeper ' '^install -m 0644 .*find-my-keeper\.req$' \
+	'^chflags -h sappnd .*audit\.log$' '^launchctl bootstrap gui' '^chown _icloudmcp' '^install -m 0644 .*LaunchDaemons/.*find-my\.plist$' \
+	'^launchctl bootstrap system .*find-my\.plist' '^launchctl bootstrap system .*rotate'; do
+	fresh
+	old_find_my
+	echo "$step" >"$T/ctl/fail-at"
+	run install.sh "${install_args[@]}"
+	[ ! -e "$T/ctl/fail-at" ] || fail "failure at $step: the step was never reached"
+	expect_old_back "failure at $step"
+done
+# A keeper that exits, hangs, says nothing or is of another version is a failure like the app's.
+for how in exits hangs silent newer; do
+	fresh
+	old_find_my
+	echo "$how" >"$T/ctl/keeper"
+	run install.sh "${install_args[@]}"
+	expect_old_back "keeper that $how"
+done
+# A keeper that does not stop: nothing changed.
+fresh
+old_find_my
+touch "$T/ctl/keeper-stuck"
+run install.sh "${install_args[@]}"
+[ "$status" = 5 ] && [ "$(cat "$keeper")" = old-keeper ] && [ "$(cat "$app/Contents/marker")" = old ] ||
+	fail "keeper that does not stop: exit $status, or something changed: $out"
+# A keeper that cannot be put back is down, and the exit says so.
+fresh
+old_find_my
+echo exits >"$T/ctl/keeper"
+echo '^mv -f -h .*/previous/find-my-keeper ' >"$T/ctl/fail-at"
+run install.sh "${install_args[@]}"
+[ "$status" = 4 ] || fail "keeper cannot be put back: exit $status, not 4: $out"
+[ "$(cat "$config_dir/previous/find-my-keeper" 2>/dev/null)" = old-keeper ] || fail "keeper cannot be put back: its copy is gone"
+
+# --- a first install with Find My on whose keeper fails takes both programs away.
+fresh
+set_find_my true
+echo exits >"$T/ctl/keeper"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] || fail "first install, keeper exits: exit $status, not 1: $out"
+[ ! -e "$app" ] && [ ! -e "$keeper" ] && [ ! -e "$keeper_plist" ] && [ ! -e "$keeper_req" ] && [ ! -e "$T/keeper-loaded" ] ||
+	fail "first install, keeper exits: left something of the programs"
+
+# --- a release without the keeper, with a link for it, or one that keeps entitlements is refused.
+for bad in "no-keeper $no_keeper_sha" "link-keeper $link_keeper_sha"; do
+	fresh
+	echo "$tmp/fx/${bad% *}.tar.gz" >"$T/ctl/release"
+	run install.sh "${install_args[@]/$sha/${bad#* }}"
+	expect_refused "release ${bad% *}"
+	case "$out" in *"missing the Find My keeper"*) ;; *) fail "release ${bad% *}: no plain message: $out" ;; esac
+	expect_untouched "release ${bad% *}"
+done
+fresh
+old_app
+cp "$broad" "$T/ctl/keeper-entitlements"
+run install.sh "${install_args[@]}"
+[ "$status" = 1 ] && [ "$(cat "$app/Contents/marker")" = old ] && [ ! -e "$keeper" ] || fail "keeper with an entitlement: exit $status: $out"
+called '^launchctl bootout' && fail "keeper with an entitlement: stopped the service"
+
+# --- links at the keeper's paths are refused.
+for rel in "Library/PrivilegedHelperTools/$label.find-my" "Library/LaunchDaemons/$label.find-my.plist" \
+	"Library/Application Support/icloud-mcp/find-my-keeper.req" "private/var/db/icloud-mcp-find-my" \
+	"Library/Logs/icloud-mcp/find-my-requests.log"; do
+	fresh
+	mkdir -p "$(dirname "$mac/$rel")" "$T/target"
+	ln -s "$T/target" "$mac/$rel"
+	run install.sh "${install_args[@]}"
+	expect_refused "link at $rel"
+	[ ! -e "$app" ] && [ -z "$(ls "$T/target")" ] || fail "link at $rel: something was written"
+done
+
+# --- --find-my, from the installed copy of the script with nothing beside it.
+installed() { # a Mac with the app and Find My's keeper, not yet turned on
+	fresh
+	run install.sh "${install_args[@]}"
+	[ "$status" = 0 ] || fail "installed: exit $status: $out"
+	: >"$T/calls"
+}
+enable() {
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$config_dir/install.sh" --find-my --user testowner 2>&1)"
+	status=$?
+}
+installed
+enable
+[ "$status" = 1 ] || fail "--find-my while off: exit $status, not 1: $out"
+no_find_my_made "--find-my while off"
+set_find_my true
+enable
+[ "$status" = 0 ] || fail "--find-my: exit $status: $out"
+daemon_arguments "--find-my"
+[ "$(plist_value StartInterval)" = 300 ] || fail "--find-my: no StartInterval"
+grep -qF "./find-my-sign-in testowner@HOST --key $(printf 'A%.0s' {1..43})" <<<"$out" || fail "--find-my: not the laptop's command: $out"
+kick_at="$(grep -n "^launchctl kickstart -k gui/4242/$label\$" "$T/calls" | cut -d: -f1)"
+status_at="$(grep -n "^keeper status" "$T/calls" | cut -d: -f1)"
+[ -n "$kick_at" ] && [ -n "$status_at" ] && [ "$status_at" -lt "$kick_at" ] || fail "--find-my: app not restarted after the keeper answered"
+called '^launchctl bootout gui/' && fail "--find-my: stopped the app before it restarts it"
+set_find_my false
+: >"$T/calls"
+enable
+[ "$status" = 0 ] && [ -e "$T/keeper-loaded" ] && [ -z "$(plist_value StartInterval)" ] || fail "--find-my off: $status $out"
+case "$out" in *"Find My is off"*) ;; *) fail "--find-my off: not said: $out" ;; esac
+# A keeper that fails: exit 6, the app never stopped, and what was there before comes back.
+for how in exits hangs silent; do
+	installed
+	set_find_my true
+	echo "$how" >"$T/ctl/keeper"
+	enable
+	[ "$status" = 6 ] || fail "--find-my, keeper that $how: exit $status, not 6: $out"
+	[ ! -e "$keeper_plist" ] && [ ! -e "$T/keeper-loaded" ] || fail "--find-my, keeper that $how: the new daemon was left"
+	called '^launchctl (bootout|kickstart|bootstrap) (-k )?gui/' && fail "--find-my, keeper that $how: touched the app"
+done
+installed
+set_find_my true
+plutil -create xml1 "$keeper_plist"
+plutil -insert Marker -string old-daemon "$keeper_plist"
+echo old-requirement >"$keeper_req"
+echo exits >"$T/ctl/keeper"
+enable
+[ "$status" = 6 ] && [ "$(plist_value Marker)" = old-daemon ] && [ -e "$T/keeper-loaded" ] && [ "$(cat "$keeper_req")" = old-requirement ] ||
+	fail "--find-my over an old daemon fails: it was not put back: $status $out"
+
+# --- the request log is rotated with the audit log, and a large find-my.log emptied.
+fresh
+mkdir -p "$log_dir"
+echo entry >"$log_dir/audit.log"
+echo request >"$log_dir/find-my-requests.log"
+head -c 11000000 /dev/zero >"$log_dir/find-my.log"
+: >"$T/flags/${log_dir//\//_}_find-my-requests.log"
+run install.sh --rotate-audit --user testowner
+[ "$status" = 0 ] || fail "rotate find-my logs: exit $status: $out"
+old="$(ls "$log_dir"/find-my-requests-*.log 2>/dev/null)"
+[ -n "$old" ] && [ "$(cat "$old")" = request ] && [ ! -s "$log_dir/find-my-requests.log" ] || fail "rotate find-my logs: request log not moved aside"
+called "^chflags -h sappnd $old\$" || fail "rotate find-my logs: old log not append-only"
+called "^chflags -h sappnd $log_dir/find-my-requests\\.log\$" || fail "rotate find-my logs: new log not append-only"
+called "^install -m 0600 -o _icloudmcp -g _icloudmcp /dev/null $log_dir/find-my-requests\\.log\$" || fail "rotate find-my logs: new log not the keeper's"
+[ ! -s "$log_dir/find-my.log" ] || fail "rotate find-my logs: large log not emptied"
+
+# --- uninstall takes the daemon and the programs, keeps what Find My holds; --purge removes that, then the user.
+installed
+set_find_my true
+enable
+: >"$T/calls"
+run uninstall.sh --user testowner
+[ "$status" = 0 ] || fail "uninstall with find my: exit $status: $out"
+[ ! -e "$keeper" ] && [ ! -e "$keeper_plist" ] && [ ! -e "$keeper_req" ] && [ ! -e "$T/keeper-loaded" ] || fail "uninstall: keeper, plist or requirement left"
+[ -d "$data" ] && [ -d "$T/ds/Users/_icloudmcp" ] || fail "uninstall: removed Find My's data or user without --purge"
+case "$out" in *"kept: the Find My login and history"*"--purge"*) ;; *) fail "uninstall: not said what is kept: $out" ;; esac
+: >"$T/calls"
+run uninstall.sh --user testowner --purge
+[ "$status" = 0 ] && [ ! -e "$data" ] && [ ! -e "$T/ds/Users/_icloudmcp" ] && [ ! -e "$T/ds/Groups/_icloudmcp" ] || fail "purge: left something: $out"
+folder_at="$(grep -n "^rm -rf $data\$" "$T/calls" | cut -d: -f1)"
+user_at="$(grep -n '^dscl \. -delete /Users/_icloudmcp$' "$T/calls" | cut -d: -f1)"
+[ -n "$folder_at" ] && [ -n "$user_at" ] && [ "$folder_at" -lt "$user_at" ] || fail "purge: the user went before its folder"
+case "$out" in *"history cannot be read any more"*) ;; *) fail "purge: not said what is lost: $out" ;; esac
+# A user that cannot be removed is said, and the rest goes.
+installed
+set_find_my true
+enable
+echo '^dscl \. -delete /Users/' >"$T/ctl/fail-at"
+run uninstall.sh --user testowner --purge
+[ "$status" = 1 ] && [ ! -e "$data" ] && [ ! -e "$config_dir" ] || fail "purge, user stays: $status $out"
+case "$out" in *"could not be removed"*) ;; *) fail "purge, user stays: not said: $out" ;; esac
 
 # --- the shipped examples parse.
 [ "$(plutil -extract StandardErrorPath raw -o - "$deploy/rotate.plist.example")" = "/Library/Logs/icloud-mcp/rotate.log" ] || fail "rotation job example has no root-owned error log"
