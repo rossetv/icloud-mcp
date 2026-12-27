@@ -116,6 +116,18 @@ func TestFindDevicesSaysWhereAndHowOld(t *testing.T) {
 	}
 }
 
+func TestFindDevicesListsARecordedDeviceOnce(t *testing.T) {
+	a := devicesAnswer()
+	a.Recorded = []findmy.Recorded{{ID: samID, Name: "Sam’s iPhone"}, {ID: "dddddddddddd", Name: "Old iPad"}}
+	k := &fakeKeeper{answers: map[string]findmy.Answer{findmy.AskDevices: a}}
+
+	var out findMyDevicesOut
+	decode(t, findHandler(t, k, noPlaces, knownSpots())(findDevicesTool, map[string]any{}), &out)
+	if len(out.Recorded) != 1 || out.Recorded[0].ID != "dddddddddddd" {
+		t.Errorf("recorded: %+v", out.Recorded)
+	}
+}
+
 func TestFindDeviceMatching(t *testing.T) {
 	all := []findmy.Device{
 		{ID: samID, Name: "iPhone", Owner: "Sam", Family: true},

@@ -203,6 +203,10 @@ func (f *findMy) devices(ctx context.Context, in findMyDevicesIn) (findMyDevices
 		} else {
 			recorded = nil
 		}
+	} else {
+		recorded = slices.DeleteFunc(slices.Clone(recorded), func(r findmy.Recorded) bool {
+			return slices.ContainsFunc(found, func(d findmy.Device) bool { return d.ID == r.ID })
+		})
 	}
 	placer := f.placer()
 	for i, d := range found {
