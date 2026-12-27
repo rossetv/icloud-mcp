@@ -17,6 +17,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/drive"
+	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/mail"
 	"github.com/rossetv/icloud-mcp/internal/mailapp"
 	"github.com/rossetv/icloud-mcp/internal/marker"
@@ -56,10 +57,14 @@ func useContainerTemp(realHome, dataHome string) error {
 	return os.Setenv("TMPDIR", filepath.Join(dataHome, "tmp"))
 }
 
-// starter is where serve gets its config and audit log; tests replace both.
+// starter is where serve gets what it works with; tests replace it.
 type starter struct {
 	load      func() (config.Config, error)
 	openAudit func(path string) (*audit.Log, error)
+	// Only asked for when Find My is on: the way to the keeper that meets the
+	// code requirement, and the words for a location.
+	keeper func(requirement string) findmy.Caller
+	words  func(ctx context.Context, latitude, longitude float64) (places.Spot, error)
 }
 
 func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) error {
@@ -177,6 +182,11 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 	copies := mcp.NewCopies(uploads, cfg.JPEGFor, dropLink, handed)
 	mailer := mailapp.New(mailScript)
 
+	var keeper findmy.Caller
+	if cfg.FindMy.On {
+		keeper = st.keeper(cfg.FindMyKeeper)
+	}
+
 	timeout := time.Duration(cfg.Limits.CallTimeoutSeconds) * time.Second
 	handler, err := mcp.New(mcp.Deps{
 		Version:         version,
@@ -193,6 +203,7 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 			mcp.DriveTools(driveStore, copies),
 			mcp.MessageTools(messageStore, sender, markers, stage, copies),
 			mcp.HandedTools(handed, dropLink, uploadURL, mailer, messageStore, sender, contacts.Names, contactsByClaude),
+			mcp.FindMyTools(keeper, places.Find, st.words),
 		},
 	})
 	if err != nil {

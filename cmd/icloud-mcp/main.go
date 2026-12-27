@@ -15,12 +15,16 @@ import (
 
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
+	"github.com/rossetv/icloud-mcp/internal/findmy/client"
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
+	"github.com/rossetv/icloud-mcp/internal/native/places"
 )
 
 var realStart = starter{
 	load:      func() (config.Config, error) { return config.Load(config.DefaultPath) },
 	openAudit: audit.Open,
+	keeper:    client.New,
+	words:     places.Reverse,
 }
 
 // version is set at build time with -ldflags "-X main.version=...".
