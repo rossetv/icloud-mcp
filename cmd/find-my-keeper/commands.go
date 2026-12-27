@@ -179,10 +179,12 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 			return exitDone
 		case findmy.FaultOff:
 			return fail(exitFindMyOff, "Find My is off: turn it on on the server's Mac first")
-		case findmy.FaultBadLogin, findmy.FaultOldLogin:
+		case findmy.FaultBadLogin:
 			return fail(exitNotTaken, notTaken)
+		case findmy.FaultOldLogin:
+			return fail(exitNotTaken, "this login was not taken as too old: check that the clocks of this Mac and of the computer you signed in on are right, then sign in again")
 		case findmy.FaultRefused:
-			return fail(exitNotTaken, "Apple refused this login, so the one before stays: sign in again")
+			return fail(exitNotTaken, "Apple refused this login, so it was not saved: sign in again")
 		}
 	case "remove-login":
 		if a.Fault == findmy.FaultNone {
@@ -207,7 +209,7 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 	return fail(exitFailed, "the keeper could not do it: try again")
 }
 
-const notTaken = "this login was not taken: it cannot be read or is too old, so sign in again"
+const notTaken = "this login was not taken: it cannot be read, so sign in again"
 
 func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04 -07:00") }
 

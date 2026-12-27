@@ -250,7 +250,7 @@ func (a *app) send(ctx context.Context, host string, sealed []byte) error {
 			_, _ = io.WriteString(a.stdout, printable(string(out)))
 			return nil
 		case code == keeperNotTaken:
-			return errors.New("that login was not taken, and the one before stays: sign in again")
+			return errors.New("that login was not taken: sign in again, and if it is refused again, check that the clocks of this computer and of the server's Mac are right")
 		case code == keeperFindMyOff:
 			return errors.New("the login was not saved: Find My is off there")
 		case code != keeperFailed && (code != sshFailed || host == ""):
