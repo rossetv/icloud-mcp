@@ -153,6 +153,7 @@ Locations and history:
 - A fresh location can take 90 seconds, longer than one question lasts, so Claude may have to look again.
 - That only the named device is woken is not confirmed.
 - Times in history are right to within about half an hour, more if a phone did not answer.
+- A gap of under 90 minutes in the record with the same place before and after is shown as one stay.
 - Visits under about 30 minutes can be missed, and a house number may be a neighbour's.
 - About 50 places a minute can be put into words.
 - Asking the iPhones for locations uses their battery.
