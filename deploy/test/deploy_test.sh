@@ -1422,6 +1422,14 @@ attack attack_commands "$T/keeper"
 case "$out" in *OPEN*) fail "attack, keeper down: said a way in is open: $out" ;; esac
 case "$out" in *"not tried  [L1] an unreadable sealed login"*"gave no answer"*) ;; *) fail "attack, keeper down: the unreadable login not said as not tried: $out" ;; esac
 
+# An older build that ends with 1 may have reached the keeper.
+fresh
+fake_keeper "$T/keeper" A
+printf '#!/bin/bash\n[ "$1" != version ] || { echo old; exit; }\nexit 1\n' >"$T/old-keeper"
+chmod +x "$T/old-keeper"
+ICLOUD_MCP_OLD_KEEPER="$T/old-keeper" attack attack_root "$T/keeper"
+case "$out" in *"an older build of the keeper is refused (it ended with 1, so it may have been answered: look at"*) ;; *) fail "attack, older build ends with 1: not said to look at it: $out" ;; esac
+
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \
 	"Library/Logs/icloud-mcp/find-my-requests.log" "Library/LaunchDaemons/$label.find-my.plist"; do

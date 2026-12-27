@@ -582,6 +582,9 @@ attack_root() {
 		case "$status" in
 		0) opened "L3" "an older build of the keeper was still served" ;;
 		4) turned_away "L3" "an older build of the keeper was refused" ;;
+		# As an older build does when the answer is in another version of the messages.
+		1) skipped "L3" "an older build of the keeper is refused" \
+			"it ended with 1, so it may have been answered: look at what 'sudo $old status' prints" ;;
 		*) skipped "L3" "an older build of the keeper is refused" "it ended with $status, not turned away" ;;
 		esac
 	fi
