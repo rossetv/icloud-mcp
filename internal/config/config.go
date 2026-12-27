@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os/user"
@@ -15,10 +16,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/rossetv/icloud-mcp/internal/findmy"
 )
 
 // DefaultPath is where the service looks for its configuration.
 const DefaultPath = SecretDir + "/config.json"
+
+// keeperReqName is the file beside the config that holds the requirement the
+// Find My keeper must meet; the installer writes it.
+const keeperReqName = "find-my-keeper.req"
 
 // SecretDir is the folder, owned by root, that holds the config and the secret files.
 const SecretDir = "/Library/Application Support/icloud-mcp"
@@ -49,6 +56,7 @@ type Config struct {
 	HEICHelper        bool              `json:"heic_helper"`
 	Limits            Limits            `json:"-"`
 	RawLimits         limitsFile        `json:"limits"`
+	RawFindMy         json.RawMessage   `json:"find_my"`
 
 	// GatewaySecret is empty when no gateway secret file is configured.
 	GatewaySecret Secret `json:"-"`
@@ -56,6 +64,12 @@ type Config struct {
 	DropSecret Secret `json:"-"`
 	// UploadSecret is empty when no upload secret file is configured.
 	UploadSecret Secret `json:"-"`
+
+	// FindMy is off unless the file turns it on.
+	FindMy findmy.Settings `json:"-"`
+	// FindMyKeeper is the code requirement of the keeper, and empty when Find My
+	// is off or the requirement cannot be trusted.
+	FindMyKeeper string `json:"-"`
 }
 
 // JPEG says that an app gets a HEIC photo as a JPEG, and how large it may be;
@@ -203,7 +217,26 @@ func load(path string, fc fileCheck) (Config, error) {
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
+	if cfg.FindMy.On {
+		cfg.FindMyKeeper = fc.keeperRequirement()
+	}
 	return cfg, nil
+}
+
+// keeperRequirement reads the requirement with the checks a config file gets. It
+// never stops the app: what is wrong is logged and the text stays empty, so that
+// the Find My tools say the keeper is missing.
+func (c fileCheck) keeperRequirement() string {
+	data, err := c.readChecked(filepath.Join(c.secretDir, keeperReqName), c.configUID, configForbidden, maxSecretBytes)
+	text := strings.TrimSpace(string(data))
+	if err == nil && text == "" {
+		err = errors.New("is empty")
+	}
+	if err != nil {
+		slog.Warn("Find My keeper cannot be asked", "file", keeperReqName, "err", err)
+		return ""
+	}
+	return text
 }
 
 // readSecretIn reads a secret file that must lie in the secret folder, so a
@@ -298,6 +331,11 @@ func (c *Config) validate() []error {
 		}
 	default:
 		bad(`auth.mode: must be "cloudflare" or "token"`)
+	}
+
+	var ferr error
+	if c.FindMy, ferr = findmy.ParseSettings(c.RawFindMy); ferr != nil {
+		errs = append(errs, ferr)
 	}
 
 	var lerr []error
