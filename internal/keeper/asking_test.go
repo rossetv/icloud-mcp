@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"testing"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 )
@@ -69,5 +70,19 @@ func TestAnAskRefusedAsALapseLeavesTheLogin(t *testing.T) {
 				t.Error("the login did not stay:", a.Fault)
 			}
 		})
+	}
+}
+
+// Apple may still be fetching the family's devices at any check.
+func TestAPartialListIsReadOnceMoreAlsoWhenNoPhoneIsAsked(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	before, asks := w.apple.count("list"), w.apple.count("ask:")
+	w.apple.set(func(a *fakeApple) { a.loading = 3 })
+	w.pass(5 * time.Minute)
+	w.check()
+	if n := w.apple.count("list") - before; n != 2 || w.apple.count("ask:") != asks {
+		t.Error(n, "lists,", w.apple.count("ask:")-asks, "asks")
 	}
 }

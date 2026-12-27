@@ -61,7 +61,7 @@ func (k *Keeper) Check(ctx context.Context) {
 	}
 	ask := due(asked, now, askEvery)
 	// Apple may still be fetching the family's iPhones.
-	if ask && list.Partial && k.o.Sleep(ctx, 2*time.Second) == nil {
+	if list.Partial && k.o.Sleep(ctx, 2*time.Second) == nil {
 		if again, f := k.fetch(ctx, forCheck); f == findmy.FaultNone {
 			list = again
 		}
