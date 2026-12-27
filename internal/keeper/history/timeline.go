@@ -224,7 +224,7 @@ func (b *builder) endChain() {
 }
 
 // finish gives the parts that cover from to to.
-func (b *builder) finish(from, to, since time.Time) []Part {
+func (b *builder) finish(from, to time.Time) []Part {
 	if b.wild != nil {
 		w := *b.wild
 		b.wild = nil
@@ -238,16 +238,14 @@ func (b *builder) finish(from, to, since time.Time) []Part {
 	}
 	b.endChain()
 	parts := b.parts
+	// The points loaded begin a day before from, so nothing says where the
+	// device was before the first of them.
 	if start := parts[0].From; start.After(from) {
-		if from.Before(since) || start.Sub(from) > gapMax || parts[0].Kind == "seen" {
-			parts = slices.Insert(parts, 0, Part{Kind: "noRecord", From: from, To: start})
-		} else {
-			parts[0].From = from
-		}
+		parts = slices.Insert(parts, 0, Part{Kind: "noRecord", From: from, To: start})
 	}
 	// A period that reaches past the newest point by less than gapMax is one
 	// that ends now: it ends there.
-	if end := b.chainEnd; to.Sub(end) >= gapMax {
+	if end := b.chainEnd; to.Sub(end) >= gapMax || end.Before(from) {
 		parts = append(parts, Part{Kind: "noRecord", From: end, To: to})
 	}
 	var cut []Part
@@ -300,7 +298,7 @@ func (s *Store) Timeline(ctx context.Context, ref string, from, to time.Time) (T
 		if err != nil {
 			return err
 		}
-		t.Parts = b.finish(from, to, a.Since)
+		t.Parts = b.finish(from, to)
 		return nil
 	})
 	if err != nil {

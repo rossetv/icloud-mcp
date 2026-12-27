@@ -121,3 +121,14 @@ func TestLastVisitEndsARunAtAGapAndAcrossDays(t *testing.T) {
 		t.Fatalf("%+v %v", v, err)
 	}
 }
+
+func TestAStayIsNotStretchedBackOverAStretchWithNoPoint(t *testing.T) {
+	s := track(t, fix(at(13, 0).AddDate(0, 0, -2), away, 20), fix(at(10, 0), home, 20), fix(at(10, 30), home, 20))
+	wantShape(t, timeline(t, s, at(9, 0), at(9, 30)), "noRecord 09:00-09:30")
+	wantShape(t, timeline(t, s, at(9, 0), at(10, 30)), "noRecord 09:00-10:00, stay 10:00-10:30")
+}
+
+func TestAPeriodAfterTheNewestPointIsNoRecord(t *testing.T) {
+	s := track(t, fix(at(8, 0), home, 20), fix(at(8, 30), home, 20))
+	wantShape(t, timeline(t, s, at(9, 0), at(9, 30)), "noRecord 09:00-09:30")
+}
