@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -101,5 +102,21 @@ func TestAWaitLongerThanAnyBackOffDoesNotStopTheChecks(t *testing.T) {
 	w.starts(5 * time.Minute)
 	if w.apple.count("list") == before {
 		t.Error("no check after the clock was set right")
+	}
+}
+
+func TestARoundWithRefusedPhonesIsLoggedOnceWithTheirNumber(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	if strings.Contains(w.log.String(), "refused") {
+		t.Error("logged though none refused:", w.log.String())
+	}
+	w.apple.set(func(a *fakeApple) { a.asks = map[string]outcome{"own": {status: 400}, "sam": {status: 400}} })
+	w.pass(30 * time.Minute)
+	w.check()
+	log := w.log.String()
+	if strings.Count(log, "refused") != 1 || !strings.Contains(log, "phones=2") || strings.Contains(log, "iPhone") {
+		t.Error("log:", log)
 	}
 }

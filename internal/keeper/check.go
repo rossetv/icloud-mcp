@@ -104,6 +104,7 @@ func (k *Keeper) askPhones(ctx context.Context, list apple.List) {
 		k.o.Log.Error("the state could not be written", "error", err)
 		return
 	}
+	refused := 0
 	for _, d := range list.Devices {
 		if d.Kind != "iPhone" {
 			continue
@@ -113,10 +114,15 @@ func (k *Keeper) askPhones(ctx context.Context, list apple.List) {
 			asked = c.Ask(ctx, d.ID)
 			return asked
 		})
-		// Anything but a refusal of this one device would meet the next too.
-		if f != findmy.FaultNone && !errors.Is(asked, apple.ErrDenied) {
-			return
+		if errors.Is(asked, apple.ErrDenied) {
+			refused++
+		} else if f != findmy.FaultNone {
+			// Anything but a refusal of this one device would meet the next too.
+			break
 		}
+	}
+	if refused > 0 {
+		k.o.Log.Warn("Apple refused to wake phones", "phones", refused)
 	}
 }
 
