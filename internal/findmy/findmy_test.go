@@ -1,0 +1,168 @@
+package findmy
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMessagesRoundTrip(t *testing.T) {
+	at := time.Date(2001, 2, 3, 4, 5, 6, 0, time.FixedZone("", 3600))
+	r := Request{Wire: Wire, Ask: AskHistory, Device: "0123456789ab", From: at, To: at.Add(time.Hour), Sealed: []byte{1, 2}}
+	b, err := EncodeRequest(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeRequest(b)
+	if err != nil || !got.From.Equal(r.From) || got.Device != r.Device || string(got.Sealed) != string(r.Sealed) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	a := Answer{Wire: Wire, Fault: FaultLimit, Devices: []Device{{ID: "a", Name: "Sam's iPhone", Fix: &Fix{Latitude: 10}}}}
+	b, err = EncodeAnswer(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := DecodeAnswer(b)
+	if err != nil || !reflect.DeepEqual(back.Devices, a.Devices) || back.Fault != a.Fault {
+		t.Fatalf("got %+v, %v", back, err)
+	}
+}
+
+func TestDecodeRefuses(t *testing.T) {
+	big := `{"wire":1,"ask":"` + strings.Repeat("a", MaxRequestBytes) + `"}`
+	cases := []struct {
+		name, in string
+		want     error
+	}{
+		{"unknown field", `{"wire":1,"ask":"devices","login":true}`, ErrMessage},
+		{"data after", `{"wire":1,"ask":"devices"}{}`, ErrMessage},
+		{"not json", `devices`, ErrMessage},
+		{"too large", big, ErrMessage},
+		{"another version", `{"wire":2,"ask":"devices","later":1}`, ErrWire},
+		{"no version", `{"ask":"devices"}`, ErrWire},
+	}
+	for _, tc := range cases {
+		if _, err := DecodeRequest([]byte(tc.in)); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestEncodeRefusesTooLarge(t *testing.T) {
+	if _, err := EncodeAnswer(Answer{Devices: []Device{{Name: strings.Repeat("a", MaxAnswerBytes)}}}); !errors.Is(err, ErrMessage) {
+		t.Errorf("answer: %v", err)
+	}
+	if _, err := EncodeRequest(Request{Sealed: make([]byte, MaxRequestBytes)}); !errors.Is(err, ErrMessage) {
+		t.Errorf("request: %v", err)
+	}
+}
+
+func TestParseSettings(t *testing.T) {
+	off := Settings{FamilyHistoryDays: 90}
+	cases := []struct {
+		name, in string
+		want     Settings
+		refused  string
+	}{
+		{"absent", ``, off, ""},
+		{"null", `null`, off, ""},
+		{"empty", `{}`, off, ""},
+		{"off", `{"on":false}`, off, ""},
+		{"on", `{"on":true,"family":true,"family_history_days":1,"send_freely_to":["sam@example.com","+44 (20) 7946-0000"]}`,
+			Settings{On: true, Family: true, FamilyHistoryDays: 1, SendFreelyTo: []string{"sam@example.com", "+44 (20) 7946-0000"}}, ""},
+		{"no family history", `{"family_history_days":0}`, Settings{}, ""},
+		{"longest", `{"family_history_days":36500}`, Settings{FamilyHistoryDays: 36500}, ""},
+		{"too long", `{"family_history_days":36501}`, Settings{}, "family_history_days"},
+		{"negative", `{"family_history_days":-1}`, Settings{}, "family_history_days"},
+		{"unknown field", `{"on":true,"familly":true}`, Settings{}, "nothing else"},
+		{"wrong type", `{"on":"yes"}`, Settings{}, "nothing else"},
+		{"not an object", `true`, Settings{}, "nothing else"},
+		{"number without +", `{"send_freely_to":["02079460000"]}`, Settings{}, "send_freely_to[0]"},
+		{"short number", `{"send_freely_to":["+1"]}`, Settings{}, "send_freely_to[0]"},
+		{"named address", `{"send_freely_to":["Sam <sam@example.com>"]}`, Settings{}, "send_freely_to[0]"},
+		{"two addresses", `{"send_freely_to":["sam@example.com,alex@example.com"]}`, Settings{}, "send_freely_to[0]"},
+	}
+	for _, tc := range cases {
+		got, err := ParseSettings(json.RawMessage(tc.in))
+		if tc.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.refused) || got.On {
+				t.Errorf("%s: got %+v, %v; want a refusal naming %q", tc.name, got, err, tc.refused)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestReadSettings(t *testing.T) {
+	me := uint32(os.Getuid())
+	write := func(t *testing.T, mode os.FileMode, body string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const on = `{"listen":"x","find_my":{"on":true}}`
+
+	if s, err := readSettings(write(t, 0o644, on), me); err != nil || !s.On {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	link := filepath.Join(t.TempDir(), "config.json")
+	if err := os.Symlink(write(t, 0o600, on), link); err != nil {
+		t.Fatal(err)
+	}
+	openDir := write(t, 0o600, on)
+	if err := os.Chmod(filepath.Dir(openDir), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		path  string
+		owner uint32
+	}{
+		"writable by the group":   {write(t, 0o620, on), me},
+		"writable by others":      {write(t, 0o602, on), me},
+		"a link":                  {link, me},
+		"another user's":          {write(t, 0o600, on), me + 1},
+		"in a folder open to all": {openDir, me},
+		"missing":                 {filepath.Join(t.TempDir(), "config.json"), me},
+		"too large":               {write(t, 0o600, on+strings.Repeat(" ", maxConfigBytes)), me},
+	} {
+		if s, err := readSettings(c.path, c.owner); err == nil || s.On {
+			t.Errorf("%s: got %+v, %v", name, s, err)
+		}
+	}
+	// ReadSettings itself wants root's file.
+	if me != 0 {
+		if _, err := ReadSettings(write(t, 0o600, on)); err == nil {
+			t.Error("read a file that is not root's")
+		}
+	}
+}
+
+func TestStatusLine(t *testing.T) {
+	s := Status{Wire: Wire, On: true, PublicKey: "key", Login: LoginGood, History: HistoryNone}
+	noisy := "Welcome\n" + StatusMark + `{"wire":1,"login":"none"}` + "\nsome lines\r\n" + strings.TrimSuffix(s.Line(), "\n") + "\r\nbye"
+	if got, err := FindStatus([]byte(noisy)); err != nil || got != s {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if got, err := FindStatus([]byte(StatusMark + `{"wire":2,"later":true}`)); err != nil || got.Wire != 2 {
+		t.Errorf("newer keeper: got %+v, %v", got, err)
+	}
+	for _, out := range []string{"", "status: fine", StatusMark + "{", StatusMark + "{}", s.Line() + StatusMark + "cut"} {
+		if _, err := FindStatus([]byte(out)); !errors.Is(err, ErrNoStatus) {
+			t.Errorf("%q: %v", out, err)
+		}
+	}
+}
