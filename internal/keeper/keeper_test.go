@@ -524,7 +524,7 @@ func TestLastVisitIsLimitedAndItsRadiusHeld(t *testing.T) {
 	}
 }
 
-func TestADeviceIsAskedOnceInTwoMinutesAndThirtyTimesADayInAll(t *testing.T) {
+func TestADeviceIsAskedOnceInTwoMinutesAndAHundredAndTwentyTimesADayInAll(t *testing.T) {
 	w := newWorld(t)
 	w.signIn()
 	own, sam := w.deviceID("My iPhone"), w.deviceID("Sam's iPhone")
