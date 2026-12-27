@@ -412,8 +412,13 @@ func (f *findMy) resolve(ctx context.Context, query string, recorded bool) (find
 		b.WriteString("more than one device matches: call again with one of these ids, or ask the owner which is meant.")
 		for _, d := range found[:min(len(found), maxPlacesShown)] {
 			fmt.Fprintf(&b, "\n- %s %s", d.ID, quoted(d.Name, maxNameShown))
+			if d.Model != "" {
+				b.WriteString(" (" + quoted(d.Model, maxNameShown) + ")")
+			}
 			if d.Family {
 				b.WriteString(" of " + quoted(d.Owner, maxNameShown))
+			} else {
+				b.WriteString(", the owner's own")
 			}
 		}
 		if n := len(found) - maxPlacesShown; n > 0 {
@@ -432,18 +437,27 @@ func (f *findMy) resolve(ctx context.Context, query string, recorded bool) (find
 
 // matching gives the devices a query means: by id, else by a whole name or
 // owner, else by a part of one, without regard to case or the kind of apostrophe.
-func matching[T any](all []T, query string, keys func(T) (id, name, owner string)) []T {
+func matching[T any](all []T, query string, keys func(T) (id, name, owner string, family bool)) []T {
 	fold := func(s string) string { return strings.ToLower(plainQuotes(s)) }
 	q := fold(query)
-	for _, means := range []func(id, name, owner string) bool{
-		func(id, _, _ string) bool { return id == q },
-		func(_, name, owner string) bool { return name == q || owner == q },
-		func(_, name, owner string) bool { return strings.Contains(name, q) || strings.Contains(owner, q) },
+	// A family member's device named just "iPhone" must not hide the owner's "Sam's iPhone".
+	var theirs, ours bool
+	for _, d := range all {
+		_, name, owner, family := keys(d)
+		theirs = theirs || family && fold(name) == q
+		ours = ours || !family && (fold(name) == q || fold(owner) == q)
+	}
+	for _, means := range []func(id, name, owner string, family bool) bool{
+		func(id, _, _ string, _ bool) bool { return id == q },
+		func(_, name, owner string, family bool) bool {
+			return name == q || owner == q || theirs && !ours && !family && strings.Contains(name, q)
+		},
+		func(_, name, owner string, _ bool) bool { return strings.Contains(name, q) || strings.Contains(owner, q) },
 	} {
 		var found []T
 		for _, d := range all {
-			id, name, owner := keys(d)
-			if means(id, fold(name), fold(owner)) {
+			id, name, owner, family := keys(d)
+			if means(id, fold(name), fold(owner), family) {
 				found = append(found, d)
 			}
 		}
@@ -454,8 +468,12 @@ func matching[T any](all []T, query string, keys func(T) (id, name, owner string
 	return nil
 }
 
-func deviceKeys(d findmy.Device) (string, string, string)     { return d.ID, d.Name, d.Owner }
-func recordedKeys(d findmy.Recorded) (string, string, string) { return d.ID, d.Name, d.Owner }
+func deviceKeys(d findmy.Device) (string, string, string, bool) {
+	return d.ID, d.Name, d.Owner, d.Family
+}
+func recordedKeys(d findmy.Recorded) (string, string, string, bool) {
+	return d.ID, d.Name, d.Owner, d.Family
+}
 
 func who(id, name, model, owner string, family bool) findMyWho {
 	w := findMyWho{ID: id, Name: name, Model: model, Yours: !family}

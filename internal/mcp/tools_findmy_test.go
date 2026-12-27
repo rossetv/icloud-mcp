@@ -152,6 +152,29 @@ func TestFindDeviceMatching(t *testing.T) {
 	}
 }
 
+func TestFindDeviceByNameDoesNotHideOnesOwn(t *testing.T) {
+	a := findmy.Answer{Health: healthy(), Devices: []findmy.Device{
+		{ID: samID, Name: "iPhone", Model: "iPhone 1", Owner: "Sam", Family: true},
+		{ID: alexID, Name: "Alex's iPhone", Model: "iPhone 2"},
+	}}
+	k := &fakeKeeper{answers: map[string]findmy.Answer{findmy.AskDevices: a}}
+	call := findHandler(t, k, noPlaces, knownSpots())
+
+	r := call(findLocateTool, map[string]any{"device": "iphone"})
+	for _, line := range []string{
+		"- " + samID + " ‘iPhone’ (‘iPhone 1’) of ‘Sam’",
+		"- " + alexID + " ‘Alex's iPhone’ (‘iPhone 2’), the owner's own",
+	} {
+		if !r.IsError || !strings.Contains(r.text(), line) {
+			t.Errorf("want %q in %q", line, r.text())
+		}
+	}
+	// An owner's name still means that person's devices only.
+	if got := matching(a.Devices, "Sam", deviceKeys); len(got) != 1 || got[0].ID != samID {
+		t.Errorf("by owner: %+v", got)
+	}
+}
+
 func TestFindLocate(t *testing.T) {
 	a := devicesAnswer()
 	stale := findmy.Answer{Health: healthy(), Devices: a.Devices[1:2]}
