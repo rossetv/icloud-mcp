@@ -247,7 +247,8 @@ func (k *Keeper) status() findmy.Answer {
 }
 
 // removeLogin forgets the login, also one in a state that cannot be read, a
-// newer version's included. Nothing sealed before now can bring one back. The
+// newer version's included. Nothing sealed up to now can bring one back, short
+// of a laptop whose clock runs ahead with a handover held back. The
 // limits stay counted where the state could be read. A fault means it was not
 // removed.
 func (k *Keeper) removeLogin() findmy.Answer {
@@ -263,8 +264,13 @@ func (k *Keeper) removeLogin() findmy.Answer {
 		}
 	}
 	err := k.store.Update(func(s *state.State) error {
-		// Past the clock of a laptop that runs ahead of this one.
-		*s = state.State{ID: rand.Text(), Sealed: k.now().Add(handoverAhead), LastAsk: s.LastAsk, Used: s.Used}
+		// Not past now: the next sign-in may follow at once. The login just
+		// removed may be sealed later, by a laptop that runs ahead.
+		sealed := k.now()
+		if s.Sealed.After(sealed) {
+			sealed = s.Sealed
+		}
+		*s = state.State{ID: rand.Text(), Sealed: sealed, LastAsk: s.LastAsk, Used: s.Used}
 		return nil
 	})
 	if err != nil {

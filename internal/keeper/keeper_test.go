@@ -173,6 +173,33 @@ func TestSavingALoginTakesOnlyAFreshNewerOne(t *testing.T) {
 	}
 }
 
+// The guide says to remove the login and sign in, one after the other.
+func TestSigningInSoonAfterRemovingTheLoginIsTaken(t *testing.T) {
+	for _, after := range []time.Duration{5 * time.Second, 30 * time.Second, 61 * time.Second} {
+		t.Run(after.String(), func(t *testing.T) {
+			w := newWorld(t)
+			w.signIn()
+			w.command(findmy.Request{Ask: findmy.AskRemoveLogin})
+			w.pass(after)
+			if a := w.save(w.sealed()); a.Fault != "" {
+				t.Error("refused:", a.Fault)
+			}
+		})
+	}
+}
+
+func TestARemovedLoginFromALaptopThatRunsAheadStaysRemoved(t *testing.T) {
+	w := newWorld(t)
+	ahead := w.sealedAt(w.now().Add(30 * time.Second))
+	if a := w.save(ahead); a.Fault != "" {
+		t.Fatal(a.Fault)
+	}
+	w.command(findmy.Request{Ask: findmy.AskRemoveLogin})
+	if a := w.save(ahead); a.Fault != findmy.FaultOldLogin {
+		t.Error("brought back:", a.Fault)
+	}
+}
+
 func TestARefusedLoginLeavesTheOldOneAndAnUnreachableAppleSaves(t *testing.T) {
 	w := newWorld(t)
 	w.signIn()
@@ -373,6 +400,23 @@ func TestLocateGivesTheLastLocationWhenNoneComes(t *testing.T) {
 	}
 	if w.now().Sub(asked) > 45*time.Second {
 		t.Error("waited", w.now().Sub(asked))
+	}
+}
+
+func TestLocateKeepsTheLastLocationWhenALaterListHasNone(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	old := start.Add(-time.Hour)
+	w.apple.set(func(a *fakeApple) { a.fixAt = old })
+	id := w.deviceID("My iPhone")
+	w.apple.set(func(a *fakeApple) {
+		for i := range a.devices {
+			a.devices[i].located = false
+		}
+	})
+	got := w.app(findmy.Request{Ask: findmy.AskLocate, Device: id})
+	if got.Fresh || len(got.Devices) != 1 || got.Devices[0].Fix == nil || !got.Devices[0].Fix.At.Equal(old) {
+		t.Error("got", got.Fresh, got.Fault, got.Devices)
 	}
 }
 
