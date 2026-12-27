@@ -6,6 +6,7 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -145,7 +146,7 @@ func (s *Store) ensure(ctx context.Context) error {
 		for _, sql := range []string{
 			"CREATE TABLE meta(name TEXT PRIMARY KEY, value BLOB)",
 			"CREATE TABLE device(id INTEGER PRIMARY KEY AUTOINCREMENT, about BLOB)",
-			"CREATE TABLE alias(tag BLOB PRIMARY KEY, device INTEGER)",
+			"CREATE TABLE alias(tag BLOB PRIMARY KEY, device INTEGER, sealed BLOB)",
 			"CREATE TABLE point(id INTEGER PRIMARY KEY, device INTEGER, day INTEGER, sealed BLOB)",
 			"CREATE INDEX point_day ON point(device, day)",
 			"PRAGMA user_version=1",
@@ -318,6 +319,16 @@ func (s *Store) openAbout(id int64, blob []byte) (about, error) {
 	return a, nil
 }
 
+// checkAlias refuses a tag that was not recorded for this device, which would
+// give one device's locations under another's name.
+func (s *Store) checkAlias(tag []byte, id int64, sealed []byte) error {
+	plain, err := s.box.open(sealed, "alias", id, 0)
+	if err == nil && !bytes.Equal(plain, tag) {
+		return ErrDamaged
+	}
+	return err
+}
+
 func (s *Store) sealAbout(id int64, a about) []byte {
 	plain, _ := json.Marshal(a) // strings, a bool and a time of this century
 	return s.box.seal(plain, "about", id, 0)
@@ -347,14 +358,17 @@ func (s *Store) Record(ctx context.Context, now time.Time, seen []Sighting) (add
 		}
 		tags := map[string]int64{}
 		err = each(ctx, db, func(r *sqlite.Rows) error {
-			var tag []byte
+			var tag, sealed []byte
 			var id int64
-			if err := r.Scan(&tag, &id); err != nil {
+			if err := r.Scan(&tag, &id, &sealed); err != nil {
+				return err
+			}
+			if err := s.checkAlias(tag, id, sealed); err != nil {
 				return err
 			}
 			tags[string(tag)] = id
 			return nil
-		}, "SELECT tag, device FROM alias")
+		}, "SELECT tag, device, sealed FROM alias")
 		if err != nil {
 			return err
 		}
@@ -377,7 +391,7 @@ func (s *Store) Record(ctx context.Context, now time.Time, seen []Sighting) (add
 				tags[string(tag)], known[id], last[id] = id, a, time.Time{}
 				plan = append(plan,
 					stmt{"INSERT INTO device(id, about) VALUES (?, ?)", []any{id, s.sealAbout(id, a)}},
-					stmt{"INSERT INTO alias(tag, device) VALUES (?, ?)", []any{tag, id}})
+					stmt{"INSERT INTO alias(tag, device, sealed) VALUES (?, ?, ?)", []any{tag, id, s.box.seal(tag, "alias", id, 0)}})
 			} else {
 				old, found := known[id]
 				if !found {
@@ -463,8 +477,11 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 			return err
 		}
 		for _, id := range ids {
-			var tag []byte
-			if err := one(ctx, db, []any{&tag}, "SELECT tag FROM alias WHERE device = ? ORDER BY rowid DESC LIMIT 1", id); err != nil {
+			var tag, sealed []byte
+			if err := one(ctx, db, []any{&tag, &sealed}, "SELECT tag, sealed FROM alias WHERE device = ? ORDER BY rowid DESC LIMIT 1", id); err != nil {
+				return err
+			}
+			if err := s.checkAlias(tag, id, sealed); err != nil {
 				return err
 			}
 			a := all[id]
@@ -481,17 +498,20 @@ func (s *Store) find(ctx context.Context, db *sqlite.DB, ref string) (id int64, 
 	if err != nil || len(prefix) != refBytes {
 		return 0, a, ErrNoDevice
 	}
-	var blob []byte
+	var blob, tag, sealed []byte
 	found := false
 	err = each(ctx, db, func(r *sqlite.Rows) error {
 		found = true
-		return r.Scan(&id, &blob)
-	}, "SELECT d.id, d.about FROM alias a JOIN device d ON d.id = a.device WHERE substr(a.tag, 1, 6) = ? LIMIT 1", prefix)
+		return r.Scan(&id, &blob, &tag, &sealed)
+	}, "SELECT d.id, d.about, a.tag, a.sealed FROM alias a JOIN device d ON d.id = a.device WHERE substr(a.tag, 1, 6) = ? LIMIT 1", prefix)
 	if err != nil {
 		return 0, a, err
 	}
 	if !found {
 		return 0, a, ErrNoDevice
+	}
+	if err := s.checkAlias(tag, id, sealed); err != nil {
+		return 0, a, err
 	}
 	a, err = s.openAbout(id, blob)
 	return id, a, err

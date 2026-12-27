@@ -306,7 +306,8 @@ func TestAChangedOrMovedRowIsRefused(t *testing.T) {
 
 func TestTwoAliasesOfADeviceGiveOneHistory(t *testing.T) {
 	s := track(t, fix(at(10, 0), 10, 20))
-	change(t, s.path, "INSERT INTO alias(tag, device) VALUES (?, 1)", s.box.tag("apple-sam-again"))
+	tag := s.box.tag("apple-sam-again")
+	change(t, s.path, "INSERT INTO alias(tag, device, sealed) VALUES (?, 1, ?)", tag, s.box.seal(tag, "alias", 1, 0))
 	again := sam(fix(at(10, 15), 10, 20))
 	again.AppleID = "apple-sam-again"
 	record(t, s, at(10, 15), again)
@@ -435,6 +436,20 @@ func TestAYearOfPointsIsAnsweredInUnderASecond(t *testing.T) {
 	// Two answers, each over the whole year.
 	if took := time.Since(began); took > 2*time.Second {
 		t.Fatal("took", took)
+	}
+}
+
+func TestSwappedAliasesAreRefused(t *testing.T) {
+	s := newAt(t)
+	record(t, s, at(8, 0), sam(nil), alex(nil))
+	change(t, s.path, "UPDATE alias SET device = 3 - device")
+	_, devicesErr := s.Devices(ctx)
+	_, timelineErr := s.Timeline(ctx, samRef, at(9, 0), at(11, 0))
+	_, recordErr := s.Record(ctx, at(10, 0), []Sighting{sam(fix(at(10, 0), 10, 20))})
+	for i, got := range []error{devicesErr, timelineErr, recordErr} {
+		if !errors.Is(got, ErrDamaged) {
+			t.Errorf("call %d: %v", i, got)
+		}
 	}
 }
 
