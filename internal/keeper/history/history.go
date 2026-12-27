@@ -432,63 +432,6 @@ func (s *Store) Record(ctx context.Context, now time.Time, seen []Sighting) (add
 	return added, nil
 }
 
-// Prune removes the points of family devices from before the day of
-// familyBefore, and a family device first seen before it that has none left.
-// One's own devices are never touched.
-func (s *Store) Prune(ctx context.Context, familyBefore time.Time) (removed int, err error) {
-	writing.Lock()
-	defer writing.Unlock()
-	if has, err := s.check(ctx); err != nil || !has {
-		return 0, err
-	}
-	day := dayOf(familyBefore)
-	var points, gone []int64 // device ids
-	err = s.read(ctx, func(db *sqlite.DB) error {
-		points, gone, removed = nil, nil, 0
-		ids, all, err := s.devices(ctx, db)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if !all[id].Family {
-				continue
-			}
-			var old, total int64
-			if err := one(ctx, db, []any{&old, &total}, "SELECT count(CASE WHEN day < ? THEN 1 END), count(*) FROM point WHERE device = ?", day, id); err != nil {
-				return err
-			}
-			if old > 0 {
-				points = append(points, id)
-				removed += int(old)
-			}
-			if old == total && all[id].Since.Before(familyBefore) {
-				gone = append(gone, id)
-			}
-		}
-		return nil
-	})
-	if err != nil || len(points)+len(gone) == 0 {
-		return 0, err
-	}
-	err = s.write(ctx, func(exec sqlitewrite.Exec) error {
-		for _, id := range points {
-			if err := exec(ctx, "DELETE FROM point WHERE device = ? AND day < ?", id, day); err != nil {
-				return err
-			}
-		}
-		for _, id := range gone {
-			if err := remove(ctx, exec, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return removed, nil
-}
-
 func remove(ctx context.Context, exec sqlitewrite.Exec, id int64) error {
 	for _, sql := range []string{
 		"DELETE FROM point WHERE device = ?",

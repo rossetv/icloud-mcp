@@ -268,8 +268,7 @@ func TestAFileThatMayNotBeUsedIsRefusedAndLeftAsItIs(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, recordErr := held.Record(ctx, noon, []Sighting{sam(fix(at(11, 0), 10, 20))})
-			_, pruneErr := held.Prune(ctx, noon)
-			for i, got := range []error{openErr, Inspect(s.path, c.key), recordErr, pruneErr, held.Delete(ctx, samRef), held.DeleteAll(ctx)} {
+			for i, got := range []error{openErr, Inspect(s.path, c.key), recordErr, held.Delete(ctx, samRef), held.DeleteAll(ctx)} {
 				if !errors.Is(got, c.want) {
 					t.Errorf("call %d: %v, want %v", i, got, c.want)
 				}
@@ -318,35 +317,6 @@ func TestTwoAliasesOfADeviceGiveOneHistory(t *testing.T) {
 	}
 	if d, err := s.Devices(ctx); err != nil || len(d) != 1 || d[0].Ref != Ref(key, "apple-sam-again") {
 		t.Fatal(d, err)
-	}
-}
-
-func TestPruneRemovesOldFamilyHistoryOnly(t *testing.T) {
-	s := newAt(t)
-	record(t, s, noon.AddDate(0, 0, -10), sam(nil), alex(nil))
-	for _, back := range []int{-9, -1} {
-		day := noon.AddDate(0, 0, back)
-		record(t, s, day, sam(fix(day, 10, 20)), alex(fix(day, 11, 21)))
-	}
-	if n, err := s.Prune(ctx, noon.AddDate(0, 0, -5)); err != nil || n != 1 {
-		t.Fatal(n, err)
-	}
-	if n := number(t, s.path, "SELECT count(*) FROM point"); n != 3 {
-		t.Fatal(n)
-	}
-	before := raw(t, s.path)
-	if n, err := s.Prune(ctx, noon.AddDate(0, 0, -5)); err != nil || n != 0 || !bytes.Equal(before, raw(t, s.path)) {
-		t.Fatal("a second prune wrote", n, err)
-	}
-	if n, err := s.Prune(ctx, noon.AddDate(0, 0, 1)); err != nil || n != 1 {
-		t.Fatal(n, err)
-	}
-	d, err := s.Devices(ctx)
-	if err != nil || len(d) != 1 || d[0].Ref != samRef {
-		t.Fatal(d, err)
-	}
-	if n := number(t, s.path, "SELECT count(*) FROM point"); n != 2 {
-		t.Fatal("own history was pruned:", n)
 	}
 }
 
