@@ -338,18 +338,28 @@ func (s *Store) LastVisit(ctx context.Context, ref string, lat, lon, radius floa
 		v = Visit{Since: a.Since}
 		var mid middle
 		points, elsewhere := 0, false
+		// One vague point with no other in its run does not make a visit: it is
+		// forgotten, and the search goes on.
+		lone := func() bool { return points == 1 && mid.best > vague }
+		forget := func() { v, mid, points = Visit{Since: a.Since}, middle{}, 0 }
 		err = s.days(ctx, db, id, 0, math.MaxInt32, true, func(day []Point) bool {
 			for _, p := range slices.Backward(day) {
 				if p.Accuracy > useless {
 					continue
 				}
 				if v.Found && v.From.Sub(p.At) > GapMax {
-					return false
+					if !lone() {
+						return false
+					}
+					forget()
 				}
 				if metres(lat, lon, p.Latitude, p.Longitude) > radius+min(p.Accuracy, accuracyBonus) {
 					// A vague point amid the visit may be a wild one.
 					if v.Found && p.Accuracy <= vague {
-						return false
+						if !lone() {
+							return false
+						}
+						forget()
 					}
 					elsewhere = elsewhere || !v.Found
 					continue
@@ -365,6 +375,9 @@ func (s *Store) LastVisit(ctx context.Context, ref string, lat, lon, radius floa
 		})
 		if err != nil {
 			return err
+		}
+		if lone() {
+			forget()
 		}
 		if v.Found {
 			v.Seen = points == 1
