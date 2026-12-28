@@ -42,6 +42,16 @@ d='DIR'
 for last; do :; done
 verb=${last##* }
 printf '%s\n' "$*" >>"$d/args"
+printf '%s\n' "${AS_APP-no}" >>"$d/env"
+case "$*" in
+*BatchMode=yes*)
+	if [ -e "$d/asks" ]; then
+		[ "$(cat "$d/asks")" = once ] && rm "$d/asks"
+		echo 'Permission denied (publickey,password).' >&2
+		exit 255
+	fi
+	;;
+esac
 n=1
 if [ "$verb" = save-login ]; then
 	n=$(($(cat "$d/tries" 2>/dev/null) + 1))

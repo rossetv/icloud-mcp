@@ -81,12 +81,11 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 	if a.keepKey(host, key, replaced...) != nil {
 		return fmt.Errorf("the app is installed, but the key could not be kept in %s: run the setup again", a.keyFile())
 	}
-	// ssh is free to ask: its first time it asks about the host's key, which the
-	// app cannot answer.
-	a.quiet = false
-	switch _, err := a.ask(ctx, host, key, true); {
+	switch err := a.tryServer(ctx, host, key); {
 	case errors.Is(err, errStopped):
 		return err
+	case errors.Is(err, errSSHAsks):
+		a.say("The server answered, but only after ssh asked you something, which the app cannot answer. The app needs an ssh key that gets in without a question: see \"An ssh key for the app\" in the guide, then run the setup again.")
 	case err != nil:
 		a.say("The server could not be used yet: %v.", err)
 	default:
@@ -96,6 +95,28 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 		return fmt.Errorf("the app could not be opened: open %s yourself", path)
 	}
 	return nil
+}
+
+// tryServer asks the server as the app will: with no question, by the app's ssh
+// and in its environment. Only where that gets no further for want of an answer
+// is ssh left free to ask, such as about a host's key met for the first time,
+// and then it is tried as the app once more: errSSHAsks says that still failed.
+func (a *app) tryServer(ctx context.Context, host, key string) error {
+	asApp := *a
+	asApp.quiet, asApp.sshPath = true, a.appSSH
+	var err error
+	if asApp.sshEnv, err = a.appEnv(); err != nil {
+		return err
+	}
+	if _, err = asApp.ask(ctx, host, key, true); !errors.Is(err, errSSHAsks) {
+		return err
+	}
+	a.quiet = false
+	if _, err = a.ask(ctx, host, key, true); err != nil {
+		return err
+	}
+	_, err = asApp.ask(ctx, host, key, true)
+	return err
 }
 
 // otherKeyFor gives the name under which another key is kept for the server that

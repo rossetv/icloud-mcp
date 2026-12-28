@@ -68,6 +68,11 @@ func findSSH(elsewhere []string) string {
 	if path, err := exec.LookPath("ssh"); err == nil && path != systemSSH {
 		return path
 	}
+	return installedSSH(elsewhere)
+}
+
+// installedSSH is the ssh that findSSH gives the app, whose PATH has only Apple's.
+func installedSSH(elsewhere []string) string {
 	for _, path := range elsewhere {
 		if _, err := exec.LookPath(path); err == nil {
 			return path
@@ -110,7 +115,7 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 		if _, err := os.Stat(a.keeperPath); errors.Is(err, fs.ErrNotExist) {
 			return nil, shellNotFound, nil
 		}
-		return execute(ctx, a.keeperPath, []string{verb}, stdin, cleaned{a.stderr})
+		return execute(ctx, nil, a.keeperPath, []string{verb}, stdin, cleaned{a.stderr})
 	}
 	args := []string{"-T", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"}
 	var said limited // ssh's own words, only to tell a question from a server not there
@@ -120,7 +125,7 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 		stderr = &said
 	}
 	args = append(args, "--", host, a.keeperPath+" "+verb)
-	run := func(ctx context.Context) { out, code, err = execute(ctx, a.sshPath, args, stdin, stderr) }
+	run := func(ctx context.Context) { out, code, err = execute(ctx, a.sshEnv, a.sshPath, args, stdin, stderr) }
 	if a.around != nil {
 		err = errStopped // until run has said otherwise: what never ran did not work
 		a.around(ctx, run)
@@ -135,9 +140,11 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 	return out, code, err
 }
 
-// execute runs a program to its end.
-func execute(ctx context.Context, name string, args []string, stdin []byte, stderr io.Writer) ([]byte, int, error) {
+// execute runs a program to its end, in env or, when that is nil, in this
+// program's own environment.
+func execute(ctx context.Context, env []string, name string, args []string, stdin []byte, stderr io.Writer) ([]byte, int, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

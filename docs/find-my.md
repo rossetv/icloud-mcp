@@ -57,6 +57,29 @@ sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --sign-in-he
 It works there for the user the server runs as. Updates renew that app. An app you put there yourself is left alone,
 and the option asks you to move it to the Trash first.
 
+## An ssh key for the app
+
+The app gets into the server with an ssh key, one that asks nothing. If you have none, make one on your laptop and put
+it on the server, with your user and the server's name:
+
+```
+ssh-keygen -t ed25519                                 # keep the place it offers; choose a passphrase
+/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519
+ssh-copy-id sam@server.example.com                    # asks for your password on the server, this once
+```
+
+So that the passphrase is still known after a restart, add these lines to `~/.ssh/config`:
+
+```
+Host *
+  IgnoreUnknown UseKeychain
+  UseKeychain yes
+  AddKeysToAgent yes
+```
+
+The app uses Homebrew's ssh where you have it, which cannot read the Keychain: run the `ssh-add` line again after a
+restart.
+
 ## Set up the app on your laptop
 
 Paste this line into Terminal:
@@ -141,7 +164,7 @@ step 2 printed, copied whole. Never copy the app or the program from the server 
 | Can't tell | run step 2 again, and read the keeper's log |
 | Login can't be read | sign in again; that replaces it |
 | The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN. At home, allow Find My Sign-In under System Settings, Privacy & Security, Local Network, then try again |
-| ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it asks every time, sign in [in Terminal](#in-terminal) |
+| ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it comes back every time, give the app [an ssh key](#an-ssh-key-for-the-app), or sign in [in Terminal](#in-terminal) |
 | This server's key is not the one you set up | [Another key](#another-key) |
 | It did not work | run the program [in Terminal](#in-terminal) with `--status`; if that looks right, sign in there, and it says why |
 | This Mac is not set up yet | [set up the app](#set-up-the-app-on-your-laptop); on the server's Mac, [run step 2 with `--sign-in-here`](#sign-in) |

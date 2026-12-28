@@ -106,7 +106,8 @@ type app struct {
 	takeLogin           func(context.Context) (login.Login, error)
 	after               func(time.Duration) <-chan time.Time // the app's clock
 
-	quiet bool // ssh may ask nothing and says nothing
+	quiet  bool     // ssh may ask nothing and says nothing
+	sshEnv []string // nil for this program's own
 	// around, where set, stands around each ssh command: it has to call run, once,
 	// and may end it through the context.
 	around func(ctx context.Context, run func(context.Context))
@@ -118,6 +119,8 @@ type app struct {
 	program             string // this program's own path
 	sharedApps, ownApps string // the two Applications folders
 	uid                 int
+	appSSH              string                   // the ssh the app runs
+	appEnv              func() ([]string, error) // and the environment it runs it in
 	tty                 func() (io.ReadWriteCloser, error)
 	ditto               func(ctx context.Context, from, to string) error
 	launch              func(ctx context.Context, path string) error
@@ -139,6 +142,7 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 	a := &app{
 		stdout: stdout, stderr: stderr,
 		sshPath: findSSH(sshElsewhere), keeperPath: keeperPath, keeperTop: "/",
+		appSSH: installedSSH(sshElsewhere), appEnv: appsEnvironment,
 		program: program, sharedApps: "/Applications", ownApps: filepath.Join(home, "Applications"),
 		uid: os.Getuid(), tty: openTTY, ditto: ditto, launch: launch,
 		support:      filepath.Join(config, "icloud-mcp-find-my"),

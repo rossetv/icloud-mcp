@@ -38,6 +38,8 @@ func newLaptop(t *testing.T) *laptop {
 	}
 	l.installed = filepath.Join(l.sharedApps, appName, "Contents/MacOS/find-my-sign-in")
 	l.uid = os.Getuid()
+	l.appSSH = l.sshPath
+	l.appEnv = func() ([]string, error) { return []string{"PATH=/usr/bin:/bin", "AS_APP=yes"}, nil }
 	l.tty = func() (io.ReadWriteCloser, error) { return nil, errors.New("no terminal") }
 	l.ditto = func(ctx context.Context, from, to string) error {
 		return exec.CommandContext(ctx, "cp", "-R", from, to).Run()
@@ -95,8 +97,8 @@ func TestSetUpPutsTheAppInPlaceKeepsTheKeyAndOpensIt(t *testing.T) {
 		if !strings.Contains(l.kept(), l.public) || len(l.launched) != 1 || l.launched[0] != filepath.Join(l.sharedApps, appName) {
 			t.Error("kept", l.kept(), "opened", l.launched)
 		}
-		if args := l.read("args"); strings.Contains(args, "BatchMode") || !strings.HasSuffix(args, " status\n") || strings.Count(args, "\n") != 1 {
-			t.Error("ssh was to ask freely, once:", args)
+		if args := l.read("args"); !strings.Contains(args, "BatchMode=yes") || !strings.HasSuffix(args, " status\n") || strings.Count(args, "\n") != 1 {
+			t.Error("ssh was to be run once, asking nothing:", args)
 		}
 	}
 	if l.signIns != 0 {
@@ -287,6 +289,43 @@ func TestAYesLeavesNoReplacedKeyUnderAnotherSpelling(t *testing.T) {
 			}
 			if got, err := l.keys(); err != nil || !maps.Equal(got, want) {
 				t.Error("kept", got, err)
+			}
+		})
+	}
+}
+
+func TestSetUpSaysWhereTheAppWillNotGetInWithoutAQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		name, asks string // "" never, "once" as for a host not met before, "always"
+		ssh        int
+		warned     bool
+	}{
+		{"a key that works", "", 1, false},
+		{"a host not met before", "once", 3, false},
+		{"a password", "always", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			if tc.asks != "" {
+				l.file("asks", tc.asks)
+			}
+			if err := l.setUpRun(l.public); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(l.read("args"), "\n"); got != tc.ssh {
+				t.Errorf("ssh ran %d times, want %d: %s", got, tc.ssh, l.read("args"))
+			}
+			if got := strings.Contains(l.stdout.String(), "without a question"); got != tc.warned {
+				t.Error("warned:", got, l.stdout.String())
+			}
+			// Asked as the app asks, and in its environment; only the question in between is Terminal's.
+			want := map[int]string{1: "yes\n", 3: "yes\nno\nyes\n"}[tc.ssh]
+			if l.read("env") != want {
+				t.Errorf("environments %q, want %q", l.read("env"), want)
+			}
+			if !strings.Contains(l.kept(), l.public) || len(l.launched) != 1 {
+				t.Error("kept", l.kept(), "opened", l.launched)
 			}
 		})
 	}
