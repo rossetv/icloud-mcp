@@ -53,6 +53,9 @@ token cannot have it. Connect Claude first, then:
 The two tags must differ, and the email Cloudflare lets in must be one of `allowed_emails`. Versions from before the
 page do not start with `page_audience`, so take it out before you go back to one.
 
+If the page shows "[email protected]" in place of your address, turn off Email Address Obfuscation for that host in
+Cloudflare.
+
 A tunnel needs nothing more. A proxy of your own must pass `/` as well as `/mcp`, with the same `Host` and secret, and
 should not pass cookies on: in Caddy, add `header_up -Cookie` inside `reverse_proxy`.
 

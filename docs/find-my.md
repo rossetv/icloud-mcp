@@ -118,6 +118,10 @@ Open **Find My Sign-In** from Applications, or press the button on the page. It 
 in**, or **Remove login**. Type your Apple password only in the Chrome window on www.icloud.com. Tick "Keep me signed
 in" and choose Trust if the page offers them; Chrome closes by itself.
 
+The temporary Chrome profile of a sign-in may hold your whole iCloud session. If it cannot be deleted, it stays in your
+temporary folder, `$TMPDIR`, as `icloud-mcp-find-my-…`, and the next sign-in tries again. If it is still there then,
+delete it by hand.
+
 The page at your server's address shows whether Find My works. It is optional: the app works without it, and
 [Connect Claude](connect.md#the-find-my-page) says how to turn it on.
 
@@ -163,6 +167,7 @@ step 2 printed, copied whole. Never copy the app or the program from the server 
 | Turned off | [turn it on](#set-it-up). If you did, `config.json` cannot be read, or this macOS cannot confine the keeper: the keeper's log, below, says which |
 | Can't tell | run step 2 again, and read the keeper's log |
 | Login can't be read | sign in again; that replaces it |
+| Paused, or Apple is not answering (`--status` and Claude say so too) | it goes on by itself. See that the server's Mac is online; if it lasts, sign in again |
 | The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN. At home, allow Find My Sign-In under System Settings, Privacy & Security, Local Network, then try again |
 | ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it comes back every time, give the app [an ssh key](#an-ssh-key-for-the-app), or sign in [in Terminal](#in-terminal) |
 | This server's key is not the one you set up | [Another key](#another-key) |
