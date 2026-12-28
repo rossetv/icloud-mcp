@@ -332,7 +332,11 @@ func TestEachEndingIsToldApart(t *testing.T) {
 		{"ssh does not know the host", "status", unknown, "", true, nil, errSSHAsks},
 		{"ssh offers more keys than are taken", "status", tooMany, "", true, nil, errSSHAsks},
 		{"no server", "status", "ssh: connect to host: timed out\n", "", true, nil, errUnreachable},
-		{"in Terminal ssh has said it itself", "status", denied, "", false, nil, errUnreachable},
+		{"refused in Terminal", "status", denied, "", false, nil, errRefused},
+		{"refused at removal in Terminal", "remove-login", denied, "remove-login", false, nil, errRefused},
+		{"too many keys in Terminal", "status", tooMany, "", false, nil, errRefused},
+		{"the system allows no connection", "status", "ssh: connect to host: Permission denied\n", "", false, nil, errUnreachable},
+		{"refused at the hand-over in Terminal", "save-login", denied, "", false, nil, errUnreachable},
 		{"asked at the hand-over", "save-login", denied, "", true, nil, errSSHAsks},
 		{"gone at the hand-over", "save-login", "", "", true, nil, errUnreachable},
 		{"gone at status", "status", "", "status", true, nil, errUnreachable},
@@ -359,6 +363,12 @@ func TestEachEndingIsToldApart(t *testing.T) {
 			}
 			if tc.quiet && r.stderr.String() != "" {
 				t.Error("ssh's words were shown:", r.stderr.String())
+			}
+			if !tc.quiet && tc.said != "" && !strings.Contains(r.stderr.String(), tc.said) {
+				t.Error("ssh's words were kept from the terminal:", r.stderr.String())
+			}
+			if tc.verb == "save-login" && !tc.quiet && r.read("tries") != "3\n" {
+				t.Error("tries:", r.read("tries"))
 			}
 		})
 	}

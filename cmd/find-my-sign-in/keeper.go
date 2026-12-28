@@ -45,6 +45,7 @@ var (
 	errNotInstalled = errors.New("the Find My keeper is not set up there, or does not answer: run the installer's --find-my step on that Mac")
 	errUnreachable  = errors.New("cannot reach that host over ssh")
 	errSSHAsks      = errors.New("ssh needs an answer from you first: connect to the server once with ssh in Terminal and answer what it asks")
+	errRefused      = errors.New("the server answered, but did not let your ssh key in: see \"An ssh key for the app\" in the guide")
 	errOtherKey     = errors.New("the server's key is not the one kept for it: if you set Find My up anew there, run the setup again from the guide with the code the installer prints; if you did not, treat the server as broken into")
 )
 
@@ -118,8 +119,8 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 		return execute(ctx, nil, a.keeperPath, []string{verb}, stdin, cleaned{a.stderr})
 	}
 	args := []string{"-T", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"}
-	var said limited // ssh's own words, only to tell a question from a server not there
-	var stderr io.Writer = cleaned{a.stderr}
+	var said limited // ssh's own words, only to tell how it failed
+	stderr := io.MultiWriter(cleaned{a.stderr}, &said)
 	if a.quiet {
 		args = append(args, "-o", "BatchMode=yes")
 		stderr = &said
@@ -133,9 +134,15 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 		run(ctx)
 	}
 	if err == nil && code == sshFailed {
-		if words := said.b.String(); strings.Contains(words, "Permission denied") || strings.Contains(words, "Too many authentication failures") ||
-			strings.Contains(words, "Host key verification failed") {
+		words := said.b.String()
+		tooMany := strings.Contains(words, "Too many authentication failures")
+		switch {
+		case a.quiet && (tooMany || strings.Contains(words, "Permission denied") || strings.Contains(words, "Host key verification failed")):
 			return nil, code, errSSHAsks
+		// Not at save-login: an error from here ends its tries. The bracket tells
+		// ssh's refusal from a connection that the system did not allow.
+		case !a.quiet && verb != "save-login" && (tooMany || strings.Contains(words, "Permission denied (")):
+			return nil, code, errRefused
 		}
 	}
 	return out, code, err
