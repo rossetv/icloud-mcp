@@ -34,7 +34,7 @@ func (f *front) servePage(rec *recorder, req *http.Request) {
 		return
 	// An unknown length, -1, is a body too.
 	case req.ContentLength != 0:
-		rec.refuse(http.StatusBadRequest, "bad_body")
+		rec.refuse(http.StatusBadRequest, "page_body")
 		return
 	}
 	if f.authenticate(rec, req, f.opts.PageAccess) && f.spend(rec, &f.pageRate) {

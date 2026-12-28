@@ -248,3 +248,41 @@ func TestThePageLogsNoEmail(t *testing.T) {
 		t.Fatalf("log:\n%s", logs)
 	}
 }
+
+func TestRefusalsBeforeAnySignInCannotFillTheLog(t *testing.T) {
+	tests := map[string]struct {
+		outcome string
+		r       func(*http.Request) *http.Request
+	}{
+		"a query":         {"path", func(r *http.Request) *http.Request { r.URL.RawQuery = "a=1"; return r }},
+		"another host":    {"host", func(r *http.Request) *http.Request { r.Host = "server.example.com"; return r }},
+		"no proxy secret": {"gateway", func(r *http.Request) *http.Request { r.Header.Del(gatewayHeader); return r }},
+		"POST":            {"method", func(r *http.Request) *http.Request { r.Method = "POST"; return r }},
+		"a body":          {"page_body", func(r *http.Request) *http.Request { r.ContentLength = 4; return r }},
+		"a web page at the tools": {"browser", func(r *http.Request) *http.Request {
+			r.URL.Path = mcpPath
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			return r
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			p := newPageEnv(t, func(o *Options) {
+				o.GatewaySecret, o.failDelay = []byte(secret), time.Nanosecond
+			})
+			const sent = 50
+			for range sent {
+				p.do(tc.r(pageReq(func(r *http.Request) {
+					r.Header.Del(accessHeader)
+					r.Header.Set(gatewayHeader, secret)
+				})))
+			}
+			if got := strings.Count(p.logs.String(), "outcome="+tc.outcome+" "); got == 0 || got > refusedLogsPerSecond {
+				t.Errorf("%d refused requests wrote %d lines of %q:\n%s", sent, got, tc.outcome, p.logs)
+			}
+			if p.page.asked != 0 || p.tools.asked != 0 {
+				t.Error("a sign-in was looked at")
+			}
+		})
+	}
+}

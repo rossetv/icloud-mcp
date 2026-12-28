@@ -499,7 +499,7 @@ func (f *front) release(weight int64) {
 
 // quietKinds are refusals that need no secret of the caller's own; only a
 // few of them a second are logged, so they cannot fill the log.
-var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "browser": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "upload_spent": true, "method": true, "content_type": true}
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "browser": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "upload_spent": true, "method": true, "content_type": true, "page_body": true}
 
 const refusedLogsPerSecond = 5
 
