@@ -18,7 +18,9 @@ and a file they hand over can go by email or iMessage after a question in the ch
 reply or into iCloud Drive: [files between apps](docs/tools.md#files-between-apps). With one more setting, Claude can
 [upload a file from the chat](docs/connect.md#files-claude-uploads), such as a picture, to use it the same way.
 
-Find My is off until you turn it on, and your family's devices are a second setting: [Find My](docs/find-my.md).
+Find My is off until you turn it on, and your family's devices are a second setting. You sign in to it with a small Mac
+app, and, if you sign in through Cloudflare, a page on your server can show whether it works:
+[Find My](docs/find-my.md).
 
 ## Install
 
@@ -56,7 +58,7 @@ Then, at the Mac:
 |---|---|
 | [Connect Claude](docs/connect.md) | Cloudflare, your own proxy, or a token; every setting |
 | [Tools](docs/tools.md) | what each one is called, refuses and can undo |
-| [Find My](docs/find-my.md) | where your devices are and were: set up, delete, turn off |
+| [Find My](docs/find-my.md) | where your devices are and were: set up, sign in, delete, turn off |
 | [Keep it running](docs/running.md) | update, roll back, logs, uninstall |
 | [Security](SECURITY.md) | what is checked, and what is not |
 | [Contributing](CONTRIBUTING.md) | build, test, release |
