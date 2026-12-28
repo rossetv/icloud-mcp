@@ -35,12 +35,19 @@ func standing(st state.State, now time.Time, purpose string) findmy.Fault {
 		return findmy.FaultEnded
 	case len(st.Login) == 0:
 		return findmy.FaultNotSignedIn
+	case !readable(st.Login):
+		return findmy.FaultDamaged
 	case !pausedUntil(st, now).IsZero():
 		return findmy.FaultPaused
 	case st.Waiting && purpose == forLookup:
 		return findmy.FaultTrouble
 	}
 	return findmy.FaultNone
+}
+
+func readable(kept []byte) bool {
+	_, err := login.Parse(kept)
+	return err == nil
 }
 
 // exchange makes one call to Find My with the kept login, and whatever its
