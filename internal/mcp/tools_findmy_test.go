@@ -468,6 +468,29 @@ func TestEveryFindToolSaysHowFindMyStands(t *testing.T) {
 	}
 }
 
+// A link or an address in these words would be one a mail could ask Claude to replace.
+func TestSigningInIsSaidByTheAppsNameAlone(t *testing.T) {
+	ended := healthy()
+	ended.Ended = findNow
+	for name, k := range map[string]*fakeKeeper{
+		"ended":    everyAnswer(ended, findmy.FaultEnded),
+		"no login": everyAnswer(findmy.Health{}, findmy.FaultNotSignedIn),
+	} {
+		call := findHandler(t, k, noPlaces, knownSpots())
+		for tool, args := range findCalls {
+			words := said(t, call(tool, args))
+			if !strings.Contains(words, "Find My Sign-In") {
+				t.Errorf("%s, %s: does not name the app: %q", name, tool, words)
+			}
+			for _, not := range []string{":/", "find-my-sign-in", "http", "www.", ".com", "sudo "} {
+				if strings.Contains(words, not) {
+					t.Errorf("%s, %s: holds %q: %q", name, tool, not, words)
+				}
+			}
+		}
+	}
+}
+
 func TestAnEndedLoginStillNamesWhatIsRecorded(t *testing.T) {
 	ended := healthy()
 	ended.Ended = findNow
