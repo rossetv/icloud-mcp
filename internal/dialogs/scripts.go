@@ -59,7 +59,7 @@ var messages = [...]dialog{
 	SSHAsks: note(120, "", "ssh needs an answer from you first.\n\n"+
 		"Connect to the server once with ssh in Terminal and answer what it asks. Then try again."),
 	TooSlow: note(120, "", "The sign-in was not finished in time.\n\n"+
-		"Nothing was changed. Try again when you are ready."),
+		"Try again when you are ready."),
 	OtherKey: note(600, "stop", "Stopped: this server's key is not the one you set up.\n\n"+
 		"Your login was not sent.\n\n"+
 		"If you did not set the server up again yourself, someone may have broken into it. "+

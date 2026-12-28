@@ -120,7 +120,7 @@ func TestEveryWindowIsAsDesigned(t *testing.T) {
 		"ssh asks": {say(SSHAsks),
 			"ssh needs an answer from you first.\n\nConnect to the server once with ssh in Terminal and answer what it asks. Then try again.", ok("120"), nil},
 		"too slow": {say(TooSlow),
-			"The sign-in was not finished in time.\n\nNothing was changed. Try again when you are ready.", ok("120"), nil},
+			"The sign-in was not finished in time.\n\nTry again when you are ready.", ok("120"), nil},
 		"other key": {say(OtherKey),
 			"Stopped: this server's key is not the one you set up.\n\nYour login was not sent.\n\nIf you did not set the server up again yourself, someone may have broken into it. The project's docs/find-my.md says what to do.",
 			`buttons {"OK"} default button "OK" with icon stop giving up after 600`, nil},
