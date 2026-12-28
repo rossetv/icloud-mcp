@@ -128,6 +128,16 @@ jobs:
 
       - run: bash deploy/test/set_up_test.sh
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # A release is otherwise the first to run it.
+      - name: Build the sign-in app
+        env:
+          VERSION: 0.0.0
+        run: packaging/sign-in-app.sh "$RUNNER_TEMP/out"
+
   secret-scan:
     name: Secret scan (gitleaks)
     if: github.event_name == 'pull_request'
