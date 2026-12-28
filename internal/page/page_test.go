@@ -172,7 +172,7 @@ func TestEveryStateOnlyShowsAndOpensTheApp(t *testing.T) {
 			if got := w.Header().Get("Content-Security-Policy"); got != want {
 				t.Errorf("%s: policy %q, want %q", c.name, got, want)
 			}
-			if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			if got := w.Header().Get("Cache-Control"); got != "no-store, no-transform" {
 				t.Errorf("%s: Cache-Control %q", c.name, got)
 			}
 			if got := w.Header().Get("X-Frame-Options"); got != "DENY" {
