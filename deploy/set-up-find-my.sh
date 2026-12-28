@@ -36,7 +36,9 @@ cleanup() {
 	[ -z "$work" ] || rm -rf "$work"
 }
 
+# Cleans up before the exit: a signal that lands as the exit's own cleanup starts would skip it.
 stop() {
+	cleanup
 	echo "Stopped: $1. Nothing was installed or opened." >&2
 	exit 1
 }
@@ -109,7 +111,7 @@ main() {
 	[ "$inside" = "$version" ] || stop "the app is of another version than the code says"
 
 	flush
-	trap 'echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
+	trap 'cleanup; echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
 	"$program" "$server" --key "$key" --set-up || {
 		echo "Stopped: the app did not finish the setup. What it says above tells why, and what it had done." >&2
 		exit 1
