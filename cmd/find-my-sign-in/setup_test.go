@@ -352,3 +352,67 @@ func TestSetUpUnderANewNameTakesThePlaceOfTheNamesWithThatKey(t *testing.T) {
 		t.Error("not said:", l.stdout.String())
 	}
 }
+
+func TestAServerWithANewNameAndKeyIsOnlyAddedAfterATypedYes(t *testing.T) {
+	kept := strings.Repeat("A", 43)
+	for _, tc := range []struct {
+		name, typed string
+		taken       bool
+	}{
+		{"Enter", "\n", false}, {"y", "y\n", false}, {"no terminal", "", false}, {"yes", "yes\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			if err := l.keepKey("sam@other.example.net", kept); err != nil {
+				t.Fatal(err)
+			}
+			before := l.kept()
+			if tc.name != "no terminal" {
+				l.tty = func() (io.ReadWriteCloser, error) { return terminal{strings.NewReader(tc.typed), io.Discard}, nil }
+			}
+			err := l.setUpRun(l.public)
+			if said := l.stdout.String(); !strings.Contains(said, server) || !strings.Contains(said, "sam@other.example.net") {
+				t.Error("names not both said:", said)
+			}
+			if tc.taken {
+				want := map[string]string{"sam@other.example.net": kept, server: l.public}
+				if got, kerr := l.keys(); err != nil || kerr != nil || !maps.Equal(got, want) || len(l.launched) != 1 {
+					t.Error(err, got, l.launched)
+				}
+				return
+			}
+			if !errors.Is(err, errOtherKey) || l.kept() != before || names(l.sharedApps) != "" || len(l.launched) != 0 || l.read("args") != "" {
+				t.Error("changed:", err, l.kept(), names(l.sharedApps), l.launched)
+			}
+		})
+	}
+}
+
+func TestAKnownNameOrKeyOrAFirstSetUpAddsNothingToAskAbout(t *testing.T) {
+	for _, tc := range []struct {
+		name, keptName string // nothing kept where empty
+		sameKey        bool
+	}{
+		{"the first set-up", "", false},
+		{"a known name", "sam@" + server, true},
+		{"a known key", "sam@other.example.net", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			if tc.keptName != "" {
+				if err := l.keepKey(tc.keptName, l.public); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l.tty = func() (io.ReadWriteCloser, error) {
+				t.Error("asked")
+				return nil, errors.New("no terminal")
+			}
+			if err := l.setUpRun(l.public); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}

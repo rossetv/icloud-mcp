@@ -100,6 +100,8 @@ downloads for the occasion), puts it in Applications and opens it. ssh may first
 - For a newer version, use the same line with the new code, or with the old code and the new version in front.
 - If it says that another key is kept for the server, press Return unless you set Find My up again yourself:
   [Another key](#another-key).
+- If it says that this adds a new server, type yes only if you meant to have one more. If you only wanted to renew the
+  app, press Return and look at your server: it may have been [broken into](#after-a-break-in).
 
 To check the app by hand instead, with cosign 3 (`brew install cosign`), where `V` is the server's version and `HOST`
 and `KEY` are the last two parts of the code. Look at the code before you type any of it into a command: it holds only

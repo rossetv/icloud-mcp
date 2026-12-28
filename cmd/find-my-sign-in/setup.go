@@ -72,6 +72,10 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 				replaced = append(replaced, name)
 			}
 		}
+	} else if added(keys, host, key) {
+		if err := a.confirmNewServer(ctx, host, slices.Sorted(maps.Keys(keys))); err != nil {
+			return err
+		}
 	}
 	// A key is one server's, so its other names are this server's too.
 	var renamed []string
@@ -156,16 +160,40 @@ func sameServer(x, y string) bool {
 	return strings.EqualFold(server(x), server(y))
 }
 
-// confirmNewKey asks on the terminal, and only a typed yes takes the new key.
+// added says whether neither the server's name nor its key is known, though
+// other servers are kept.
+func added(keys map[string]string, host, key string) bool {
+	for name, kept := range keys {
+		if kept == key || sameServer(name, host) {
+			return false
+		}
+	}
+	return len(keys) > 0
+}
+
+// confirmNewKey and confirmNewServer ask about what a code from a broken-into
+// server could bring: a login sent to a false one cannot be taken back.
 func (a *app) confirmNewKey(ctx context.Context, kept string) error {
-	refused := saidAs{errOtherKey, "the key kept for this server stays, and nothing was changed"}
 	a.say("The key you gave is not the one kept for this server, as %s. If you did not set the server up again yourself, someone may have broken into it.", kept)
+	return a.typedYes(ctx, "Type yes to take the new key, or press Enter to keep the old one: ",
+		"the key kept for this server stays, and nothing was changed")
+}
+
+func (a *app) confirmNewServer(ctx context.Context, host string, kept []string) error {
+	a.say("This adds a new server, %s, beside what is kept already: %s. If you only wanted to renew the app, press Return and look at your server: someone may have broken into it.", host, strings.Join(kept, ", "))
+	return a.typedYes(ctx, "Type yes to add the new server, or press Enter to keep things as they are: ",
+		"the new server was not added, and nothing was changed")
+}
+
+// typedYes asks on the terminal, and only a typed yes goes on.
+func (a *app) typedYes(ctx context.Context, question, no string) error {
+	refused := saidAs{errOtherKey, no}
 	tty, err := a.tty()
 	if err != nil {
 		return refused
 	}
 	defer func() { _ = tty.Close() }()
-	if _, err := io.WriteString(tty, "Type yes to take the new key, or press Enter to keep the old one: "); err != nil {
+	if _, err := io.WriteString(tty, question); err != nil {
 		return refused
 	}
 	// Read aside, so that Ctrl-C still ends the program.
