@@ -1,7 +1,9 @@
 // Package server is the HTTP front: it refuses everything that is not a
 // well-formed, authenticated request to /mcp before the MCP handler sees it,
-// a file handed to /drop by an app that knows the drop secret, or one Claude
-// uploads to /upload through a proxy that knows the upload secret.
+// a plain read of the page at / by a person signed in for the page, a file
+// handed to /drop by an app that knows the drop secret, or one Claude uploads to
+// /upload through a proxy that knows the upload secret. No web page can reach
+// /mcp, the page at / included.
 package server
 
 import (
@@ -18,6 +20,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +70,11 @@ type Options struct {
 	// there is no such path.
 	UploadSecret []byte
 	Drop         *waiting.Store
+	// Page answers GET / for a sign-in PageAccess accepts, which is one for
+	// another application than Access checks. Set both or neither, and only
+	// with Access; without them there is no such path.
+	Page       http.Handler
+	PageAccess AccessChecker
 
 	MaxRequestBytes  int64
 	MaxResponseBytes int64
@@ -116,7 +124,7 @@ type front struct {
 	bound    int64
 	wake     chan struct{} // closed and replaced each time weight is released
 
-	rate, dropRate, uploadRate bucket
+	rate, dropRate, uploadRate, pageRate bucket
 	// Holds one entry for each file being taken in, at /upload and /drop together.
 	uploads chan struct{}
 }
@@ -148,6 +156,8 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		return nil, fmt.Errorf("server: the drop secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
 	case opts.UploadSecret != nil && (opts.Drop == nil || len(opts.UploadSecret) < minTokenBytes || equal(opts.UploadSecret, opts.GatewaySecret) || equal(opts.UploadSecret, opts.Token) || equal(opts.UploadSecret, opts.DropSecret)):
 		return nil, fmt.Errorf("server: the upload secret needs a place for the files, at least %d bytes and its own value", minTokenBytes)
+	case (opts.Page == nil) != (opts.PageAccess == nil) || opts.Page != nil && opts.Access == nil:
+		return nil, errors.New("server: the page needs its handler, its own sign-in check and the Cloudflare sign-in")
 	case opts.MaxRequestBytes > math.MaxInt64/(2*bodyCost):
 		return nil, errors.New("server: request limit too large")
 	}
@@ -173,6 +183,7 @@ func New(opts Options, mcp http.Handler) (http.Handler, error) {
 		rate:       newBucket(opts.RequestsPerMinute, opts.now()),
 		dropRate:   newBucket(dropsPerMinute, opts.now()),
 		uploadRate: newBucket(uploadsPerMinute, opts.now()),
+		pageRate:   newBucket(pagesPerMinute, opts.now()),
 		uploads:    make(chan struct{}, uploadsAtOnce),
 		fails:      make(chan struct{}, failSlots),
 		wake:       make(chan struct{}),
@@ -345,6 +356,10 @@ func (f *front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		f.serveUpload(rec, req)
 		return
 	}
+	if f.opts.Page != nil && req.URL.Path == pagePath {
+		f.servePage(rec, req)
+		return
+	}
 	if !f.check(rec, req) {
 		return
 	}
@@ -484,7 +499,7 @@ func (f *front) release(weight int64) {
 
 // quietKinds are refusals that need no secret of the caller's own; only a
 // few of them a second are logged, so they cannot fill the log.
-var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "upload_spent": true, "method": true, "content_type": true}
+var quietKinds = map[string]bool{"path": true, "host": true, "origin": true, "browser": true, "gateway": true, "drop_secret": true, "upload_secret": true, "upload_no_link": true, "upload_spent": true, "method": true, "content_type": true}
 
 const refusedLogsPerSecond = 5
 
@@ -521,7 +536,7 @@ func (f *front) flushRefused() {
 	f.rollRefused()
 }
 
-// check runs every refusal in order and reports whether the request may proceed.
+// check runs every refusal of /mcp in order and reports whether the request may proceed.
 func (f *front) check(rec *recorder, req *http.Request) bool {
 	switch {
 	case req.URL.Path != mcpPath:
@@ -533,14 +548,15 @@ func (f *front) check(rec *recorder, req *http.Request) bool {
 	case len(req.Header.Values("Origin")) > 0:
 		rec.refuse(http.StatusForbidden, "origin")
 		return false
+	// A browser says "none" only for what a person starts, never for a request a
+	// web page makes, so a value nobody knows yet is refused too. A client that
+	// is no browser sends nothing.
+	case slices.ContainsFunc(req.Header.Values("Sec-Fetch-Site"), func(v string) bool { return v != "none" }):
+		rec.refuse(http.StatusForbidden, "browser")
+		return false
 	}
-	if f.opts.GatewaySecret != nil {
-		if !equal([]byte(req.Header.Get(gatewayHeader)), f.opts.GatewaySecret) {
-			f.slow(req.Context())
-			rec.refuse(http.StatusForbidden, "gateway")
-			return false
-		}
-		req.Header.Del(gatewayHeader)
+	if !f.fromProxy(rec, req) {
+		return false
 	}
 	if req.Method != http.MethodPost {
 		rec.Header().Set("Allow", http.MethodPost)
@@ -551,20 +567,38 @@ func (f *front) check(rec *recorder, req *http.Request) bool {
 		rec.refuse(http.StatusUnsupportedMediaType, "content_type")
 		return false
 	}
-	if !f.authenticate(rec, req) {
+	return f.authenticate(rec, req, f.opts.Access) && f.spend(rec, &f.rate)
+}
+
+// fromProxy checks the proxy's secret, where one is set, and takes it off the request.
+func (f *front) fromProxy(rec *recorder, req *http.Request) bool {
+	if f.opts.GatewaySecret == nil {
+		return true
+	}
+	if !equal([]byte(req.Header.Get(gatewayHeader)), f.opts.GatewaySecret) {
+		f.slow(req.Context())
+		rec.refuse(http.StatusForbidden, "gateway")
 		return false
 	}
-	if wait, ok := f.rate.take(f.opts.now()); !ok {
-		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		rec.refuse(http.StatusTooManyRequests, "rate_limit")
-		return false
-	}
+	req.Header.Del(gatewayHeader)
 	return true
 }
 
-func (f *front) authenticate(rec *recorder, req *http.Request) bool {
-	if f.opts.Access != nil {
-		email, err := f.opts.Access.Check(req.Context(), req.Header.Get(accessHeader))
+// spend takes one request from the rate of b, or refuses it.
+func (f *front) spend(rec *recorder, b *bucket) bool {
+	wait, ok := b.take(f.opts.now())
+	if !ok {
+		rec.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		rec.refuse(http.StatusTooManyRequests, "rate_limit")
+	}
+	return ok
+}
+
+// authenticate checks the sign-in against access, or against the token where
+// access is nil, and puts the email it names into the request's context.
+func (f *front) authenticate(rec *recorder, req *http.Request, access AccessChecker) bool {
+	if access != nil {
+		email, err := access.Check(req.Context(), req.Header.Get(accessHeader))
 		if err != nil || email == "" {
 			f.slow(req.Context())
 			rec.refuse(http.StatusForbidden, "access")
