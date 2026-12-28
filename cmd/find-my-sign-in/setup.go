@@ -89,6 +89,9 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 		return err
 	}
 	a.say("The app is in %s.", filepath.Dir(path))
+	if older := filepath.Join(a.ownApps, appName); otherFile(older, path) {
+		a.say("An older copy of the app is at %s: move it to the Trash, so that only the new one opens.", older)
+	}
 	if a.keepKey(host, key, slices.Concat(replaced, renamed)...) != nil {
 		return fmt.Errorf("the app is installed, but the key could not be kept in %s: run the setup again", a.keyFile())
 	}
@@ -211,6 +214,14 @@ func (a *app) typedYes(ctx context.Context, question, no string) error {
 		}
 		return nil
 	}
+}
+
+// otherFile says whether something is at x that is not what is at y, so that a
+// linked folder never has the person throw the new app away.
+func otherFile(x, y string) bool {
+	xi, xerr := os.Stat(x)
+	yi, yerr := os.Stat(y)
+	return xerr == nil && yerr == nil && !os.SameFile(xi, yi)
 }
 
 // install copies the app beside its place and swaps it in, so that the old one
