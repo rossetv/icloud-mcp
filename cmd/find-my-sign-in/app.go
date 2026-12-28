@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"os/user"
 	"slices"
 	"strings"
 	"syscall"
@@ -35,17 +36,27 @@ type windows interface {
 // start takes one of the program's two ways in. Where macOS started the app,
 // which anything that links to it can make it do, the windows come before any
 // argument is looked at, and none ever is.
-func start(a *app, ppid int, w windows, terminal func() int) int {
-	if a == nil {
-		return terminal()
-	}
-	if _, inApp := appOf(a.program); !inApp || ppid != 1 {
+func start(program string, ppid int, w windows, build func() (*app, error), terminal func() int) int {
+	if _, inApp := appOf(program); !inApp || ppid != 1 {
 		return terminal()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	a, err := build()
+	if err != nil {
+		w.Say(ctx, dialogs.Failed)
+		return exitFailed
+	}
 	a.openApp(ctx, w)
 	return exitDone
+}
+
+// buildApp is the program as the app runs it, in an environment of its own.
+func buildApp(record func() (*user.User, error)) (*app, error) {
+	if err := ownEnvironment(record); err != nil {
+		return nil, err
+	}
+	return newApp(io.Discard, io.Discard)
 }
 
 // target is a server the app can sign in to: an empty host is this Mac.

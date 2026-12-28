@@ -90,10 +90,12 @@ func (r *rig) verbs() string {
 	return strings.Join(verbs, " ")
 }
 
+func (r *rig) build() (*app, error) { return r.app, nil }
+
 // press starts the program as macOS does.
 func (r *rig) press(s *screen) {
 	r.t.Helper()
-	start(r.app, 1, s, func() int {
+	start(r.program, 1, s, r.build, func() int {
 		r.t.Error("went Terminal's way")
 		return 0
 	})
@@ -323,7 +325,7 @@ func TestTheAppTakesNoArgument(t *testing.T) {
 			r.launch = func(context.Context, string) error { t.Error("opened"); return nil }
 			before := r.kept()
 			s := &screen{}
-			start(r.app, 1, s, func() int {
+			start(r.program, 1, s, r.build, func() int {
 				c, err := parseArgs(strings.Fields(args))
 				if err == nil {
 					err = r.run(c)
@@ -346,7 +348,7 @@ func TestOnlyTheAppThatMacOSStartedShowsWindows(t *testing.T) {
 		ppid    int
 	}{{bundle, 500}, {"/usr/local/bin/find-my-sign-in", 1}} {
 		s := &screen{}
-		if got := start(&app{program: tc.program}, tc.ppid, s, func() int { return 7 }); got != 7 || s.shown != nil {
+		if got := start(tc.program, tc.ppid, s, nil, func() int { return 7 }); got != 7 || s.shown != nil {
 			t.Error(tc, got, s.shown)
 		}
 	}

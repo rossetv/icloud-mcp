@@ -132,10 +132,7 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 	if err != nil {
 		return nil, errors.New("there is no home folder")
 	}
-	program, err := os.Executable()
-	if err == nil {
-		program, err = filepath.EvalSymlinks(program)
-	}
+	program, err := self()
 	if err != nil {
 		return nil, errors.New("this program cannot find itself")
 	}
@@ -156,6 +153,15 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 	}
 	a.takeLogin = a.signIn
 	return a, nil
+}
+
+// self is this program's own path, with no link in it.
+func self() (string, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(program)
 }
 
 func (a *app) say(format string, args ...any) {
@@ -369,6 +375,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	a, _ := newApp(os.Stdout, os.Stderr) // where this fails, run says why
-	os.Exit(start(a, os.Getppid(), dialogs.Windows{}, func() int { return run(os.Args[1:], os.Stdout, os.Stderr) }))
+	program, _ := self() // where this fails, run says why
+	os.Exit(start(program, os.Getppid(), dialogs.Windows{},
+		func() (*app, error) { return buildApp(userRecord) },
+		func() int { return run(os.Args[1:], os.Stdout, os.Stderr) }))
 }
