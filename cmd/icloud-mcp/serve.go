@@ -29,6 +29,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/native/osa"
 	"github.com/rossetv/icloud-mcp/internal/native/places"
 	"github.com/rossetv/icloud-mcp/internal/notes"
+	"github.com/rossetv/icloud-mcp/internal/page"
 	"github.com/rossetv/icloud-mcp/internal/server"
 	"github.com/rossetv/icloud-mcp/internal/transcribe"
 	"github.com/rossetv/icloud-mcp/internal/upload"
@@ -65,6 +66,8 @@ type starter struct {
 	// code requirement, and the words for a location.
 	keeper func(requirement string) findmy.Caller
 	words  func(ctx context.Context, latitude, longitude float64) (places.Spot, error)
+	// Only asked for with the Cloudflare sign-in.
+	access func(teamDomain, audience string, allowedEmails []string, opts ...access.Option) (*access.Checker, error)
 }
 
 func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) error {
@@ -227,9 +230,14 @@ func serve(ctx context.Context, st starter, p permissions, log *slog.Logger) err
 		opts.Token = []byte(cfg.Auth.Token.Reveal())
 	case config.ModeCloudflare:
 		cf := cfg.Auth.Cloudflare
-		opts.Access, err = access.New(cf.TeamDomain, cf.Audience, cf.AllowedEmails)
+		checker, err := st.access(cf.TeamDomain, cf.Audience, cf.AllowedEmails)
 		if err != nil {
 			return err
+		}
+		opts.Access = checker
+		if cf.PageAudience != "" {
+			opts.Page = page.New(keeper, cfg.PublicHost, server.EmailFrom)
+			opts.PageAccess = checker.For(cf.PageAudience)
 		}
 	}
 	opts.Drop = handed
