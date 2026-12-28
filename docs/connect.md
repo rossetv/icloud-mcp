@@ -1,6 +1,6 @@
 # Connect Claude
 
-![Four values, the hostname, your team domain, the audience tag and your email, go into config.json, and then Claude reaches Cloudflare, which signs you in and carries the call to iCloud MCP on your Mac. For the status page there is a fifth: the audience tag of a second Access application on the bare hostname goes into page_audience. The bare address then opens the page, and /mcp the tools.](images/connect.svg)
+![The hostname, your team domain, the audience tag and your email go into config.json; then Claude reaches Cloudflare at mcp.example.com/mcp, which signs you in and carries the call to iCloud MCP on your Mac. For the Find My page, a second Access application's audience tag goes into page_audience, and mcp.example.com opens the page with a sign-in of its own.](images/connect.svg)
 
 ## With Cloudflare
 
