@@ -127,6 +127,10 @@ delete it by hand.
 The page at your server's address shows whether Find My works. It is optional: the app works without it, and
 [Connect Claude](connect.md#the-find-my-page) says how to turn it on.
 
+The page does not check the history, so it can say Working while the history cannot be read, which `--status`
+[shows](#history-and-keys). After one failed try to reach Apple, Claude and `--status` may already say that Apple did
+not answer while the page still says Working, for up to an hour.
+
 - The app cannot answer ssh's questions. With a password, a key whose passphrase is not in the ssh agent, or a security
   key with a PIN, sign in [in Terminal](#in-terminal) instead.
 - Escape does nothing in the app's questions; Enter and Cancel cancel.
