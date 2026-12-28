@@ -224,7 +224,7 @@ For your laptop, [one line from the guide](docs/find-my.md#set-up-the-app-on-you
 - this repository's `main` branch on GitHub, for the script;
 - the release workflow's signature, for the app: the script checks it before it unpacks a byte, with a cosign of yours
   or one whose SHA-256 the script holds;
-- the server, for its own name and key alone. The script checks the form of the code and runs nothing from it.
+- the server, for its own name and key, and which release of the app. The script checks the form of the code and runs nothing from it.
 
 ## What it does not protect you from
 
