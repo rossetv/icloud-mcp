@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="784" viewBox="0 0 830 784" role="img" aria-label="The browser reaches a read-only status page through its own Cloudflare sign-in; the app on the laptop checks the server’s key, opens Chrome on www.icloud.com and sends the sealed login over ssh straight to the keeper."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:9s linear infinite}
+@keyframes k0{0%,5.58%{opacity:0}7.81%,11.16%{opacity:1}13.39%,100%{opacity:0}}@keyframes k1{0%,10.04%{opacity:0;stroke-dashoffset:44}10.26%{opacity:1;stroke-dashoffset:44}12.82%,16.17%{opacity:1;stroke-dashoffset:0}19.51%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,10.04%{transform:translate(240px,160px);opacity:0}10.38%{transform:translate(240px,160px);opacity:1}12.82%{transform:translate(240px,204px);opacity:1}15.05%,100%{transform:translate(240px,204px);opacity:0}}@keyframes k3{0%,12.82%{opacity:0}15.05%,18.4%{opacity:1}20.63%,100%{opacity:0}}@keyframes k4{0%,17.28%{opacity:0;stroke-dashoffset:64}17.5%{opacity:1;stroke-dashoffset:64}20.3%,23.65%{opacity:1;stroke-dashoffset:0}27%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,17.28%{transform:translate(240px,286px);opacity:0}17.62%{transform:translate(240px,286px);opacity:1}20.3%{transform:translate(240px,350px);opacity:1}22.54%,100%{transform:translate(240px,350px);opacity:0}}@keyframes k6{0%,20.3%{opacity:0}22.54%,25.88%{opacity:1}28.11%,100%{opacity:0}}@keyframes k7{0%,24.77%{opacity:0;stroke-dashoffset:54}24.99%{opacity:1;stroke-dashoffset:54}27.67%,31.02%{opacity:1;stroke-dashoffset:0}34.36%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,24.77%{transform:translate(240px,434px);opacity:0}25.1%{transform:translate(240px,434px);opacity:1}27.67%{transform:translate(240px,488px);opacity:1}29.9%,100%{transform:translate(240px,488px);opacity:0}}@keyframes k9{0%,27.67%{opacity:0}29.9%,33.25%{opacity:1}35.48%,100%{opacity:0}}@keyframes k10{0%,36.59%{opacity:0;stroke-dashoffset:170}36.82%{opacity:1;stroke-dashoffset:170}40.5%,43.85%{opacity:1;stroke-dashoffset:0}47.19%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,36.59%{transform:translate(344px,392px);opacity:0}36.93%{transform:translate(344px,392px);opacity:1}40.5%{transform:translate(514px,392px);opacity:1}42.73%,100%{transform:translate(514px,392px);opacity:0}}@keyframes k12{0%,40.5%{opacity:0}42.73%,46.63%{opacity:1}48.87%,100%{opacity:0}}@keyframes k13{0%,45.52%{opacity:0;stroke-dashoffset:60}45.74%{opacity:1;stroke-dashoffset:60}48.5%,51.84%{opacity:1;stroke-dashoffset:0}55.19%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,45.52%{transform:translate(676px,572px);opacity:0}45.85%{transform:translate(676px,572px);opacity:1}48.5%{transform:translate(676px,632px);opacity:1}50.73%,100%{transform:translate(676px,632px);opacity:0}}@keyframes k15{0%,48.5%{opacity:0}50.73%,54.08%{opacity:1}56.31%,100%{opacity:0}}@keyframes k16{0%,52.96%{opacity:0;stroke-dashoffset:60}53.18%{opacity:1;stroke-dashoffset:60}55.93%,59.27%{opacity:1;stroke-dashoffset:0}62.62%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k17{0%,52.96%{transform:translate(538px,632px);opacity:0}53.29%{transform:translate(538px,632px);opacity:1}55.93%{transform:translate(538px,572px);opacity:1}58.16%,100%{transform:translate(538px,572px);opacity:0}}@keyframes k18{0%,55.93%{opacity:0;stroke-dashoffset:170}56.15%{opacity:1;stroke-dashoffset:170}60.95%,64.3%{opacity:1;stroke-dashoffset:0}67.64%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k19{0%,55.93%{transform:translate(514px,530px);opacity:0}56.26%{transform:translate(514px,530px);opacity:1}60.95%{transform:translate(344px,530px);opacity:1}63.18%,100%{transform:translate(344px,530px);opacity:0}}@keyframes k20{0%,60.95%{opacity:0}63.18%,66.53%{opacity:1}68.76%,100%{opacity:0}}@keyframes k21{0%,69.87%{opacity:0}72.1%,76.57%{opacity:1}78.8%,100%{opacity:0}}@keyframes k22{0%,75.45%{opacity:0}77.68%,83.26%{opacity:1}85.49%,100%{opacity:0}}@keyframes k23{0%,82.15%{opacity:0}84.38%,92.19%{opacity:1}94.42%,100%{opacity:0}}@keyframes k24{0%,5.58%{opacity:0}7.81%,33.25%{opacity:1}35.48%,100%{opacity:0}}@keyframes k25{0%,36.59%{opacity:0}38.82%,66.53%{opacity:1}68.76%,100%{opacity:0}}@keyframes k26{0%,69.87%{opacity:0}72.1%,92.19%{opacity:1}94.42%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="783" rx="14" class="page"/>
+<text x="24" y="40" textLength="397.2" class="f-title c-ink">The page only shows. The app signs in.</text>
+<text x="24" y="63" textLength="615.4" class="f-sub c-quiet">Your login goes straight from your laptop to the keeper, never through the page or Cloudflare.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k24">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="116.3" class="f-label c-grey">Looking at the page</text>
+<circle cx="190.3" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k25">
+<circle cx="190.3" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="204.3" y="90" textLength="58.3" class="f-label c-blue">Signing in</text>
+<circle cx="293.6" cy="85.8" r="4" class="solid-red"/>
+<g class="play" style="animation-name:k26">
+<circle cx="293.6" cy="85.8" r="7.5" class="ring l-red"/>
+</g>
+<text x="307.6" y="90" textLength="358" class="f-label c-red">The server shows another key: it stops before Chrome opens</text>
+<g transform="translate(0 28)">
+<rect x="24" y="326" width="334" height="386" rx="14" class="tint-grey"/>
+<rect x="500" y="326" width="306" height="386" rx="14" class="tint-grey"/>
+<rect x="38" y="97.5" width="306" height="64" rx="10" class="shade"/>
+<rect x="38" y="96" width="306" height="64" rx="10" class="card"/>
+<rect x="50" y="113" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(55.4 118.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="90" y="116" textLength="176.8" class="f-bold c-ink">Your browser, on any device</text>
+<text x="90" y="132.5" textLength="132.5" class="f-small c-quiet">Opens the page at your</text>
+<text x="90" y="149" textLength="97.3" class="f-small c-quiet">server’s address.</text>
+<rect x="38" y="205.5" width="306" height="82" rx="10" class="shade"/>
+<rect x="38" y="204" width="306" height="82" rx="10" class="tint-blue marked"/>
+<rect x="50" y="230" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(55.4 235.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="90" y="233" textLength="193.5" class="f-bold c-ink">Cloudflare sign-in for the page</text>
+<text x="90" y="249.5" textLength="215.1" class="f-small c-quiet">Lets in only this one person. It is apart</text>
+<text x="90" y="266" textLength="150.8" class="f-small c-quiet">from Claude’s own sign-in.</text>
+<rect x="38" y="351.5" width="306" height="84" rx="10" class="shade"/>
+<rect x="38" y="350" width="306" height="84" rx="10" class="tint-blue marked"/>
+<rect x="50" y="377" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(55.4 382.4) scale(0.8)" class="icon s-white"><path d="M4.6 18a8.8 8.8 0 1 1 14.8 0M12 14l4-5"/><circle cx="12" cy="14" r="1.4"/></g>
+<text x="90" y="380" textLength="101.7" class="f-bold c-ink">The status page</text>
+<text x="90" y="396.5" textLength="213.9" class="f-small c-quiet">Can only be read: no location on it, no</text>
+<text x="90" y="413" textLength="107.3" class="f-small c-quiet">form and no script.</text>
+<rect x="38" y="489.5" width="306" height="84" rx="10" class="shade"/>
+<rect x="38" y="488" width="306" height="84" rx="10" class="card"/>
+<rect x="50" y="515" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(55.4 520.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="90" y="509.8" textLength="70.8" class="f-bold c-ink">The keeper</text>
+<text x="90" y="526.3" textLength="195.6" class="f-small c-quiet">Holds the login under its own user.</text>
+<text x="90" y="542.8" textLength="180.3" class="f-small c-quiet">Tells the page only how Find My</text>
+<text x="90" y="559.3" textLength="47.9" class="f-small c-quiet">is doing.</text>
+<rect x="38" y="625.5" width="306" height="72" rx="10" class="shade"/>
+<rect x="38" y="624" width="306" height="72" rx="10" class="card marked"/>
+<rect x="50" y="645" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(55.4 650.4) scale(0.8)" class="icon s-white"><path d="M12.6 8.8L4 17.4 6.6 20l8.6-8.6M10.4 6.6l3.2-3 6.8 6.8-3 3.2z"/></g>
+<text x="90" y="648" textLength="140.3" class="f-bold c-ink">Claude’s tools at /mcp</text>
+<text x="90" y="664.5" textLength="216.6" class="f-small c-quiet">Now refuse requests that come from a</text>
+<text x="90" y="681" textLength="58.3" class="f-small c-quiet">web page.</text>
+<rect x="514" y="97.5" width="278" height="150" rx="10" class="shade"/>
+<rect x="514" y="96" width="278" height="150" rx="10" class="tint-blue marked"/>
+<rect x="526" y="156" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(531.4 161.4) scale(0.8)" class="icon s-white"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2.2"/><path d="M7 9.4l3 2.8-3 2.8M12.6 15h4.4"/></g>
+<text x="566" y="126" textLength="101.4" class="f-bold c-ink">First-time setup</text>
+<text x="566" y="142.5" textLength="185.4" class="f-small c-quiet">You paste one fixed line from the</text>
+<text x="566" y="159" textLength="190.5" class="f-small c-quiet">project’s guide, then a short code</text>
+<text x="566" y="175.5" textLength="189.1" class="f-small c-quiet">from the installer. The app comes</text>
+<text x="566" y="192" textLength="189.4" class="f-small c-quiet">from the project’s signed release;</text>
+<text x="566" y="208.5" textLength="173.5" class="f-small c-quiet">its signature is checked before</text>
+<text x="566" y="225" textLength="110.7" class="f-small c-quiet">anything is opened.</text>
+<rect x="514" y="351.5" width="278" height="222" rx="10" class="shade"/>
+<rect x="514" y="350" width="278" height="222" rx="10" class="tint-blue marked"/>
+<rect x="526" y="364" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(531.4 369.4) scale(0.8)" class="icon s-white"><path d="M20.6 3.4L3.4 10.2l6.8 3.6 3.6 6.8zM10.2 13.8l4.4-4.4"/></g>
+<text x="566" y="376" textLength="98.9" class="f-bold c-ink">Find My Sign-In</text>
+<text x="566" y="392.5" textLength="171.1" class="f-small c-quiet">a small app around the sign-in</text>
+<text x="566" y="409" textLength="176.6" class="f-small c-quiet">program that was already there</text>
+<text x="528" y="435" textLength="5.9" class="f-label c-blue">1</text>
+<text x="542" y="435" textLength="167.6" class="f-small c-ink">Asks first. Takes nothing from</text>
+<text x="542" y="451.5" textLength="44.7" class="f-small c-ink">the link.</text>
+<text x="528" y="471" textLength="7.6" class="f-label c-blue">2</text>
+<text x="542" y="471" textLength="201.1" class="f-small c-ink">Checks the server’s key against the</text>
+<text x="542" y="487.5" textLength="102.1" class="f-small c-ink">one kept at setup.</text>
+<text x="528" y="507" textLength="7.9" class="f-label c-blue">3</text>
+<text x="542" y="507" textLength="148.9" class="f-small c-ink">Seals the login to that key.</text>
+<rect x="526" y="527.5" width="254" height="34" rx="8" class="shade"/>
+<rect x="526" y="526" width="254" height="34" rx="8" class="card"/>
+<g transform="translate(534 535) scale(0.667)" class="icon s-red"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="556" y="547.2" textLength="156" class="f-label c-red">Another key: it stops here.</text>
+<rect x="514" y="633.5" width="278" height="64" rx="10" class="shade"/>
+<rect x="514" y="632" width="278" height="64" rx="10" class="card"/>
+<rect x="526" y="649" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(531.4 654.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="566" y="652" textLength="177" class="f-bold c-ink">Chrome on www.icloud.com</text>
+<text x="566" y="668.5" textLength="163" class="f-small c-quiet">The only place you type your</text>
+<text x="566" y="685" textLength="93.7" class="f-small c-quiet">Apple password.</text>
+<path d="M240 160L240 204" class="line"/>
+<path d="M236.4 199.2L240 204L243.6 199.2" class="line"/>
+<text x="228" y="186" text-anchor="end" textLength="81.4" class="f-small c-quiet">open the page</text>
+<path d="M240 286L240 350" class="line"/>
+<path d="M236.4 345.2L240 350L243.6 345.2" class="line"/>
+<path d="M240 434L240 488" class="line"/>
+<path d="M236.4 483.2L240 488L243.6 483.2" class="line"/>
+<text x="228" y="465" text-anchor="end" textLength="87.8" class="f-small c-quiet">how is it doing?</text>
+<path d="M344 392L514 392" class="line"/>
+<path d="M509.2 388.4L514 392L509.2 395.6" class="line"/>
+<path d="M514 530L344 530" class="line"/>
+<path d="M348.8 526.4L344 530L348.8 533.6" class="line"/>
+<path d="M680 246L680 350" class="line"/>
+<path d="M676.4 345.2L680 350L683.6 345.2" class="line"/>
+<path d="M676 572L676 632" class="line"/>
+<path d="M672.4 627.2L676 632L679.6 627.2" class="line"/>
+<path d="M538 632L538 572" class="line"/>
+<path d="M534.4 576.8L538 572L541.6 576.8" class="line"/>
+<text x="550" y="606" textLength="49.1" class="f-small c-quiet">the login</text>
+<text x="429" y="368" text-anchor="middle" textLength="55.3" class="f-small c-quiet">a link that</text>
+<text x="429" y="384" text-anchor="middle" textLength="84.9" class="f-small c-quiet">carries nothing</text>
+<text x="429" y="505" text-anchor="middle" textLength="96.6" class="f-small c-quiet">the login, sealed,</text>
+<text x="429" y="521" text-anchor="middle" textLength="85.8" class="f-small c-quiet">over ssh, never</text>
+<text x="429" y="549" text-anchor="middle" textLength="97.4" class="f-small c-quiet">through the page</text>
+<text x="429" y="565" text-anchor="middle" textLength="73.4" class="f-small c-quiet">or Cloudflare</text>
+<text x="668" y="278" text-anchor="end" textLength="140.5" class="f-small c-quiet">installs, with the server’s</text>
+<text x="668" y="294" text-anchor="end" textLength="78.1" class="f-small c-quiet">name and key</text>
+<text x="688" y="596" textLength="68.2" class="f-small c-quiet">opens, after</text>
+<text x="688" y="612" textLength="96.4" class="f-small c-quiet">you press Sign in</text>
+<text x="24" y="738" textLength="271.5" class="f-small c-quiet">Blue is new or changed. Grey was already there.</text>
+<g class="play" style="animation-name:k0">
+<rect x="37" y="95" width="308" height="66" rx="11" class="ring l-grey"/>
+</g>
+<path d="M240 160L240 204" stroke-dasharray="44" class="play hot l-grey" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="37" y="203" width="308" height="84" rx="11" class="ring l-blue"/>
+</g>
+<path d="M240 286L240 350" stroke-dasharray="64" class="play hot l-blue" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="37" y="349" width="308" height="86" rx="11" class="ring l-blue"/>
+</g>
+<path d="M240 434L240 488" stroke-dasharray="54" class="play hot l-grey" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k9">
+<rect x="37" y="487" width="308" height="86" rx="11" class="ring l-grey"/>
+</g>
+<path d="M344 392L514 392" stroke-dasharray="170" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k12">
+<rect x="513" y="349" width="280" height="224" rx="11" class="ring l-blue"/>
+</g>
+<path d="M676 572L676 632" stroke-dasharray="60" class="play hot l-blue" style="animation-name:k13"/>
+<g class="play" style="animation-name:k14"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k15">
+<rect x="513" y="631" width="280" height="66" rx="11" class="ring l-grey"/>
+</g>
+<path d="M538 632L538 572" stroke-dasharray="60" class="play hot l-blue" style="animation-name:k16"/>
+<g class="play" style="animation-name:k17"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M514 530L344 530" stroke-dasharray="170" class="play hot l-blue" style="animation-name:k18"/>
+<g class="play" style="animation-name:k19"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k20">
+<rect x="37" y="487" width="308" height="86" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k21">
+<rect x="37" y="487" width="308" height="86" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k22">
+<rect x="513" y="349" width="280" height="224" rx="11" class="ring l-blue"/>
+</g>
+<g class="play" style="animation-name:k23">
+<rect x="525" y="525" width="256" height="36" rx="9" class="ring l-red"/>
+</g>
+<rect x="40" y="315" width="152.4" height="22" rx="11" class="on-page"/>
+<text x="50" y="330.2" textLength="118.3" class="f-label c-grey">On the server’s Mac</text>
+<rect x="516" y="315" width="117.5" height="22" rx="11" class="on-page"/>
+<text x="526" y="330.2" textLength="87" class="f-label c-grey">On your laptop</text>
+<rect x="282.9" y="193" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="292.9" y="208.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="282.9" y="339" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="292.9" y="354.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="252.9" y="613" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="262.9" y="628.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="730.9" y="85" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="740.9" y="100.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="730.9" y="339" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="740.9" y="354.2" textLength="24.2" class="f-label c-blue">new</text>
+</g>
+</svg>
