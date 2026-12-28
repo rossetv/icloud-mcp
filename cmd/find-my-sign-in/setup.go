@@ -43,7 +43,7 @@ func launch(ctx context.Context, path string) error {
 func (a *app) setUp(ctx context.Context, host, key string) error {
 	// Everything that can refuse comes before anything is changed.
 	if _, err := seal.To(key, nil, time.Time{}); err != nil || len(key) != 43 {
-		return errors.New("that is not a Find My public key: copy the whole command that the installer printed")
+		return errors.New("that is not a Find My public key: run the setup again from the guide with the code the installer prints; typed by hand, the key is the code's middle part")
 	}
 	bundle, ok := appOf(a.program)
 	if !ok {

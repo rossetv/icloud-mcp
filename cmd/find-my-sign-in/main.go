@@ -229,7 +229,7 @@ func (a *app) signInTo(ctx context.Context, c command) (s findmy.Status, err err
 			return s, err
 		}
 		if key = keys[c.host]; key == "" {
-			return s, errors.New("no key is kept for this server: run the command with --key that the installer's --find-my step printed on the server's Mac")
+			return s, errors.New("no key is kept for this server: run the setup again from the guide with the code that the installer's --find-my step prints on the server's Mac")
 		}
 	}
 	s, err = a.ask(ctx, c.host, key, given)
@@ -313,7 +313,7 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) (s findmy.S
 	case s.PublicKey == key || host == "" && !given:
 		return s, nil
 	case given:
-		return s, saidAs{errOtherKey, "the server's key is not the one you gave: copy the whole command that the installer printed, and if it still differs, treat the server as broken into"}
+		return s, saidAs{errOtherKey, "the server's key is not the one you gave: run the setup again from the guide with the code the installer prints, or, typing the key by hand, copy the code's middle part; if it still differs, treat the server as broken into"}
 	}
 	return s, errOtherKey
 }

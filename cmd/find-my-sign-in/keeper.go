@@ -45,7 +45,7 @@ var (
 	errNotInstalled = errors.New("the Find My keeper is not set up there, or does not answer: run the installer's --find-my step on that Mac")
 	errUnreachable  = errors.New("cannot reach that host over ssh")
 	errSSHAsks      = errors.New("ssh needs an answer from you first: connect to the server once with ssh in Terminal and answer what it asks")
-	errOtherKey     = errors.New("the server's key is not the one kept for it: if you set Find My up anew there, run the command with --key that the installer printed; if you did not, treat the server as broken into")
+	errOtherKey     = errors.New("the server's key is not the one kept for it: if you set Find My up anew there, run the setup again from the guide with the code the installer prints; if you did not, treat the server as broken into")
 )
 
 // saidAs is an ending with a sentence of its own, which errors.Is finds as kind.

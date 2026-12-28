@@ -125,7 +125,7 @@ func TestNobodySignsInWhenTheOtherEndCannotTakeTheLogin(t *testing.T) {
 		key   func(*rig) string // the one given
 		want  string
 	}{
-		{"no key", nil, func(*rig) string { return "" }, "--key"},
+		{"no key", nil, func(*rig) string { return "" }, "no key is kept"},
 		{"no Chrome", func(r *rig) { r.chromeBinary = "/nowhere/chrome" }, nil, "needs Google Chrome"},
 		{"ssh fails", func(r *rig) { r.file("status.exit", "255") }, nil, "cannot reach"},
 		{"not installed", func(r *rig) { r.file("status.exit", "127") }, nil, "not set up"},
