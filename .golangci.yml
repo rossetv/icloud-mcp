@@ -8,6 +8,9 @@ linters:
   settings:
     misspell:
       locale: UK
+      # The name of the package that shows the windows.
+      ignore-rules:
+        - dialogs
   exclusions:
     paths:
       # A copy of a third-party package, kept close to upstream; see its README.

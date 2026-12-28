@@ -377,9 +377,10 @@ func TestShow(t *testing.T) {
 			}
 		default:
 			d, args := messages[said[name]], []string(nil)
-			if name == "a" {
+			switch name {
+			case "a":
 				d, args = question, []string{server}
-			} else if name == "b" {
+			case "b":
 				d, args = removal, []string{server}
 			}
 			d.seconds = 4
