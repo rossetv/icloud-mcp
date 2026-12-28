@@ -187,12 +187,11 @@ link says nothing but which app to open.
 
 ## Known limits
 
-Two risks remain when you sign in, and one rule covers both.
-
-- A malicious program already on the Mac you sign in on could imitate Find My Sign-In and ask for your Apple password.
 - Whoever took over the server's Mac could show a false page at your server's address.
-
-**Type your Apple password only in the Chrome window showing www.icloud.com.** The page and the app both say so.
+  **Type your Apple password only in the Chrome window showing www.icloud.com.** The page and the app both say so.
+- A malicious program already on the Mac you sign in on is not stopped by that rule. It could imitate Find My Sign-In, or
+  change where the login goes, so that a genuine Apple window hands it to someone else. Close a sign-in window you did
+  not start. Nothing the app does can protect a Mac that is already taken over.
 
 ## What the program can touch
 
