@@ -167,7 +167,8 @@ step 2 printed, copied whole. Never copy the app or the program from the server 
 | Turned off | [turn it on](#set-it-up). If you did, `config.json` cannot be read, or this macOS cannot confine the keeper: the keeper's log, below, says which |
 | Can't tell | run step 2 again, and read the keeper's log |
 | Login can't be read | sign in again; that replaces it |
-| Paused, or Apple is not answering (`--status` and Claude say so too) | it goes on by itself. See that the server's Mac is online; if it lasts, sign in again |
+| Paused (`--status` and Claude say so too) | nothing to do: it goes on by itself at the time named |
+| Apple is not answering (`--status` and Claude say so too) | it goes on by itself. See that the server's Mac is online; if it lasts, sign in again |
 | The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN. At home, allow Find My Sign-In under System Settings, Privacy & Security, Local Network, then try again |
 | ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it comes back every time, give the app [an ssh key](#an-ssh-key-for-the-app), or sign in [in Terminal](#in-terminal) |
 | This server's key is not the one you set up | [Another key](#another-key) |

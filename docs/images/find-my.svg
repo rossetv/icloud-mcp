@@ -72,12 +72,12 @@
 <text x="354" y="311.5" textLength="98.9" class="f-bold c-ink">Find My Sign-In</text>
 <text x="312" y="346" textLength="118.4" class="f-small c-ink">Sign in to Find My on</text>
 <text x="312" y="362.5" textLength="118.9" class="f-small c-ink">server.example.com?</text>
-<rect x="303" y="396" width="58" height="28" rx="7" class="tint-grey"/>
-<text x="332" y="414.3" text-anchor="middle" textLength="40.5" class="f-label c-ink">Cancel</text>
+<rect x="303" y="396" width="58" height="28" rx="7" class="solid-blue"/>
+<text x="332" y="414.3" text-anchor="middle" textLength="40.5" class="f-label c-white">Cancel</text>
 <rect x="367" y="396" width="98" height="28" rx="7" class="tint-grey"/>
 <text x="416" y="414.3" text-anchor="middle" textLength="80" class="f-label c-ink">Remove login</text>
-<rect x="471" y="396" width="56" height="28" rx="7" class="solid-blue"/>
-<text x="499" y="414.3" text-anchor="middle" textLength="40" class="f-label c-white">Sign in</text>
+<rect x="471" y="396" width="56" height="28" rx="7" class="tint-grey"/>
+<text x="499" y="414.3" text-anchor="middle" textLength="40" class="f-label c-ink">Sign in</text>
 <rect x="568" y="279.5" width="222" height="164" rx="10" class="shade"/>
 <rect x="568" y="278" width="222" height="164" rx="10" class="card"/>
 <path d="M568 304h222" class="line" style="stroke:var(--edge)"/>
