@@ -10,7 +10,7 @@
 #   sudo deploy/install.sh --make-identity --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db
 #   sudo deploy/install.sh --rotate-audit --user someone
-#   sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user someone
+#   sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user someone [--sign-in-here]
 set -euo pipefail
 
 # Every system path starts with this; empty except under deploy/test.
@@ -46,15 +46,21 @@ keeper_requests="$log_dir/find-my-requests.log"
 # The version of what the keeper and its callers say to each other: findmy.Wire.
 keeper_wire=1
 
+# The sign-in app: its archive is kept from the release, and put on this Mac only when asked.
+sign_in_name="Find My Sign-In.app"
+sign_in_app="$prefix/Applications/$sign_in_name"
+sign_in_archive="$config_dir/find-my-sign-in.tar.gz"
+
 usage() {
 	cat >&2 <<'EOF'
 usage: install.sh --version X.Y.Z --sha256 HEX --identity NAME --keychain PATH --user USER
                   [--label LABEL] [--repo OWNER/REPO] [--keychain-password-file PATH]
        install.sh --make-identity --identity NAME --keychain PATH
        install.sh --rotate-audit --user USER [--label LABEL]
-       install.sh --find-my --user USER [--label LABEL]
+       install.sh --find-my --user USER [--label LABEL] [--sign-in-here]
 
 --find-my: sets Find My up, or turns it off, as find_my.on in config.json says.
+--sign-in-here: you sign in to Find My on this Mac: puts the sign-in app in /Applications.
 
 --keychain-password-file: a regular file owned by root, mode 0600 or stricter, in a folder only
 root can write; its one line is the keychain's password. The keychain name must hold no spaces.
@@ -110,6 +116,7 @@ rotate_label="" rotate_plist=""
 mode=install_release version="" sha256="" identity="" keychain="" user="" pw_file=""
 label="io.github.rossetv.icloud-mcp"
 repo="rossetv/icloud-mcp"
+sign_in_here=0
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -136,9 +143,14 @@ while [ $# -gt 0 ]; do
 		esac
 		shift
 		;;
+	--sign-in-here)
+		sign_in_here=1
+		shift
+		;;
 	*) usage ;;
 	esac
 done
+[ "$sign_in_here" = 0 ] || [ "$mode" = apply_find_my ] || usage
 
 check_identity_args() {
 	local identity_re='^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
@@ -352,6 +364,50 @@ check_installed_app() {
 		codesign --verify --strict --deep -R="$app_requirement" "$app" &&
 		[ "$(stat -f %u "$app")" = 0 ] ||
 		die "$app is not the app this installer put there: install again, then run this again"
+}
+
+sign_in_app_is_roots() {
+	[ -d "$sign_in_app" ] && [ ! -L "$sign_in_app" ] && [ "$(stat -f %u "$sign_in_app")" = 0 ]
+}
+
+# Only the archive that nobody but root can change is unpacked, and nothing of it is run.
+put_sign_in_app() {
+	local box="$work/sign-in" old="$work/sign-in.old"
+	root_only_dir "$config_dir"
+	root_only_file "$sign_in_archive"
+	mkdir "$box"
+	tar -xzf "$sign_in_archive" -C "$box"
+	[ "$(ls -A "$box")" = "$sign_in_name" ] && [ -d "$box/$sign_in_name" ] && [ ! -L "$box/$sign_in_name" ] ||
+		die "$sign_in_archive does not hold $sign_in_name alone"
+	chown -R root:wheel "$box/$sign_in_name"
+	chmod -R go-w "$box/$sign_in_name"
+	if [ -e "$sign_in_app" ] || [ -L "$sign_in_app" ]; then
+		sign_in_app_is_roots || die "$sign_in_app is not this installer's"
+		mv -h "$sign_in_app" "$old"
+	fi
+	mv -h "$box/$sign_in_name" "$sign_in_app" || {
+		[ ! -e "$old" ] || mv -h "$old" "$sign_in_app"
+		die "$sign_in_app could not be written"
+	}
+	sign_in_app_is_roots || die "$sign_in_app was changed during the install"
+}
+
+# A failure here changes neither the exit status nor what runs. It has a shell of its own, which
+# ends at the first failed command: so never call this as part of a condition.
+try_sign_in_app() { # what to say when it fails, what to say when it worked
+	local status
+	set +e
+	(
+		set -e
+		put_sign_in_app
+	)
+	status=$?
+	set -e
+	if [ "$status" = 0 ]; then
+		echo "$2"
+	else
+		echo "install.sh: $1" >&2
+	fi
 }
 
 # One value of a record in this Mac's directory, or nothing.
@@ -857,7 +913,7 @@ install_release() {
 	check_cosign
 	no_link "$app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
 		"$config_dir/install.sh" "$rotate_plist" "$aside" "$(dirname "$keeper")" "$keeper" \
-		"$keeper_plist" "$keeper_req" "$keeper_data" "$keeper_log" "$keeper_requests"
+		"$keeper_plist" "$keeper_req" "$keeper_data" "$keeper_log" "$keeper_requests" "$sign_in_archive"
 
 	local arch=amd64
 	if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -899,6 +955,9 @@ install_release() {
 	local new_keeper="$src/find-my-keeper"
 	[ -f "$new_keeper" ] && [ ! -L "$new_keeper" ] && [ -x "$new_keeper" ] ||
 		die "the release is missing the Find My keeper"
+	local new_archive="$src/find-my-sign-in.tar.gz"
+	[ -f "$new_archive" ] && [ ! -L "$new_archive" ] ||
+		die "the release is missing the Find My sign-in app"
 
 	# 3. Re-sign with this checkout's entitlements, the helper first since the app's signature
 	# seals it; the keychain is unlocked only for this step.
@@ -1073,10 +1132,22 @@ install_release() {
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
+	keep_sign_in_app "$new_archive"
 	# Turned on in config.json and never signed in: the update made the keeper, and this is the next step.
 	if find_my_on && [ "$keeper_login" = none ]; then
 		print_sign_in
 	fi
+}
+
+# Kept for --find-my, which has no release beside it. An app this installer put on this Mac is renewed.
+keep_sign_in_app() { # the release's archive
+	if ! { rm -f "$sign_in_archive" && install -m 0644 -o root -g wheel "$1" "$sign_in_archive"; }; then
+		echo "install.sh: the Find My sign-in app could not be kept: run the install again" >&2
+		return 0
+	fi
+	sign_in_app_is_roots || return 0
+	try_sign_in_app "$sign_in_app could not be renewed: run the Find My step with --sign-in-here" \
+		"renewed $sign_in_app"
 }
 
 # How to sign in, with the key the keeper's status gave.
@@ -1096,7 +1167,7 @@ apply_find_my() {
 	[ -z "$version$sha256$identity$keychain$pw_file" ] || usage
 	check_label
 	resolve_user
-	need_root codesign launchctl plutil dscl shasum sudo chflags chown tmutil perl
+	need_root codesign launchctl plutil dscl shasum sudo chflags chown tmutil perl tar
 	no_link "$app" "$config_dir" "$config" "$log_dir" "$keeper" "$keeper_plist" "$keeper_req" \
 		"$keeper_data" "$keeper_log" "$keeper_requests"
 	[ -d "$app" ] && [ -f "$keeper" ] || die "the app and its Find My keeper are not installed: update first"
@@ -1108,6 +1179,11 @@ apply_find_my() {
 		launchctl print "gui/$uid/$label" >/dev/null 2>&1 ||
 		die "no service $label for $user: pass the --label you installed with"
 	check_config
+	if [ "$sign_in_here" = 1 ]; then
+		find_my_on || die "--sign-in-here: Find My is off: put \"find_my\": { \"on\": true } in $config first"
+		[ ! -e "$sign_in_app" ] && [ ! -L "$sign_in_app" ] || sign_in_app_is_roots ||
+			die "$sign_in_app was not put there by this installer: move it to the Trash, then run this again"
+	fi
 	local had=0
 	[ ! -f "$keeper_plist" ] || had=1
 	find_my_on || [ "$had" = 1 ] ||
@@ -1138,6 +1214,10 @@ apply_find_my() {
 	if ! find_my_on; then
 		echo "Find My is off: nothing is recorded and Apple is not asked. Status, --remove-login and delete-history still work."
 		return 0
+	fi
+	if [ "$sign_in_here" = 1 ]; then
+		try_sign_in_app "Find My is set up, but its sign-in app could not be put on this Mac: install again, then run this again" \
+			"The sign-in app is in $sign_in_app."
 	fi
 	print_sign_in
 }

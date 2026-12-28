@@ -188,6 +188,8 @@ stub sleep <<'EOF'
 [ "$1" != 30 ] || exec /bin/sleep 8
 EOF
 stub tmutil </dev/null
+# Nothing may start an app: a call is recorded and nothing opens.
+stub open </dev/null
 # rm-fails: the app cannot be removed.
 stub rm <<'EOF2'
 if [ -e "$T/ctl/rm-fails" ]; then
@@ -308,7 +310,18 @@ esac
 EOF
 	chmod +x "$1"
 }
-make_release() { # name, entitlements, the helper's (none: no helper), the keeper (build, none or link)
+# The sign-in app's archive: its program records that it ran, and is left open to the group's writing.
+sign_in_name="Find My Sign-In.app"
+make_archive() { # output, build, more entries of the archive
+	local d="$tmp/fx/archive-$2" out="$1"
+	mkdir -p "$d/$sign_in_name/Contents/MacOS"
+	# shellcheck disable=SC2016 # the stand-in expands its own arguments
+	printf '#!/bin/sh\necho "sign-in-app ran" >>"$T/calls"\n# build %s\n' "$2" >"$d/$sign_in_name/Contents/MacOS/find-my-sign-in"
+	chmod 0775 "$d/$sign_in_name/Contents/MacOS/find-my-sign-in" "$d/$sign_in_name/Contents"
+	shift 2
+	tar -czf "$out" -C "$d" "$sign_in_name" "$@"
+}
+make_release() { # name, entitlements, the helper's (none: no helper), the keeper (build, none or link), the archive (none or link)
 	local d="$tmp/fx/$1/icloud-mcp-1.2.3-darwin-arm64"
 	mkdir -p "$d/iCloud MCP.app/Contents/MacOS"
 	cp "$repo/packaging/Info.plist" "$d/iCloud MCP.app/Contents/Info.plist"
@@ -327,6 +340,13 @@ make_release() { # name, entitlements, the helper's (none: no helper), the keepe
 	link) ln -s /usr/bin/true "$d/find-my-keeper" ;;
 	*) fake_keeper "$d/find-my-keeper" "${4:-A}" ;;
 	esac
+	local build=A
+	[ "${4:-}" != B ] || build=B
+	case "${5:-}" in
+	none) ;;
+	link) ln -s /etc/hosts "$d/find-my-sign-in.tar.gz" ;;
+	*) make_archive "$d/find-my-sign-in.tar.gz" "$build" ;;
+	esac
 	tar -czf "$tmp/fx/$1.tar.gz" -C "$tmp/fx/$1" "icloud-mcp-1.2.3-darwin-arm64"
 	shasum -a 256 "$tmp/fx/$1.tar.gz" | awk '{print $1}'
 }
@@ -337,6 +357,8 @@ alone_sha="$(make_release no-helper "$ents")"
 next_sha="$(make_release next "$ents" "$helper_ents" B)"
 no_keeper_sha="$(make_release no-keeper "$ents" "$helper_ents" none)"
 link_keeper_sha="$(make_release link-keeper "$ents" "$helper_ents" link)"
+no_archive_sha="$(make_release no-archive "$ents" "$helper_ents" A none)"
+link_archive_sha="$(make_release link-archive "$ents" "$helper_ents" A link)"
 
 # --- each test gets a fresh Mac in its own folder.
 n=0
@@ -1579,6 +1601,178 @@ for spoiled in "UserShell /bin/zsh" "NFSHomeDirectory /Users/someone"; do
 	run uninstall.sh --user testowner --purge
 	[ "$status" = 1 ] && [ -d "$T/ds/Users/_icloudmcp" ] || fail "purge, foreign user ($spoiled): removed: $status $out"
 	called '^dscl \. -delete ' && fail "purge, foreign user ($spoiled): deleted something"
+done
+
+# --- the sign-in app: its archive is kept, and the app comes to this Mac only when asked.
+kept() { echo "$config_dir/find-my-sign-in.tar.gz"; }
+here_app() { echo "$mac/Applications/$sign_in_name"; }
+build_here() { sed -n 's/^# build //p' "$(here_app)/Contents/MacOS/find-my-sign-in" 2>/dev/null; }
+enable_here() {
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "${1:-$config_dir/install.sh}" --find-my --user testowner --sign-in-here 2>&1)"
+	status=$?
+}
+never_started() { # test name
+	called '^(sign-in-app|open)( |$)' && fail "$1: something under /Applications was started"
+}
+installed
+cmp -s "$(kept)" "$tmp/fx/good/icloud-mcp-1.2.3-darwin-arm64/find-my-sign-in.tar.gz" || fail "first install: the archive is not kept"
+[ "$(stat -f %Lp "$(kept)")" = 644 ] || fail "first install: the archive is not mode 0644"
+[ ! -e "$(here_app)" ] || fail "first install: the app was put on this Mac"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] && [ ! -e "$(here_app)" ] || fail "update, no app here: one was put there: $status $out"
+set_find_my true
+: >"$T/calls"
+enable
+[ "$status" = 0 ] && [ ! -e "$(here_app)" ] || fail "--find-my without the option: put the app there: $status $out"
+case "$out" in *"$sign_in_name"*) fail "--find-my without the option: speaks of the app: $out" ;; esac
+grep -c '^sudo ' "$T/calls" >"$T/sudo.without"
+: >"$T/calls"
+# Root's tar keeps the archive's modes; this user's keeps them only with an open umask.
+was="$(umask)"
+umask 002
+enable_here
+umask "$was"
+[ "$status" = 0 ] && [ "$(build_here)" = A ] || fail "--sign-in-here: no app: $status $out"
+[ "$(stat -f %Lp "$(here_app)/Contents")" = 755 ] && [ "$(stat -f %Lp "$(here_app)/Contents/MacOS/find-my-sign-in")" = 755 ] ||
+	fail "--sign-in-here: the app is left open to the group's writing"
+called "^chown -R root:wheel .*/sign-in/$sign_in_name\$" || fail "--sign-in-here: the app is not made root's before the move"
+grep -E '^(ditto|chown|chmod) ' "$T/calls" | grep -qF "$mac/Applications" && fail "--sign-in-here: changed something under /Applications before the move"
+[ "$(grep -c '^sudo ' "$T/calls")" = "$(cat "$T/sudo.without")" ] || fail "--sign-in-here: runs something more as the user"
+never_started "--sign-in-here"
+[ -z "$(ls -A "$T/home/Library/Application Support" 2>/dev/null)" ] || fail "--sign-in-here: wrote in the home folder"
+# An update renews the app that is there, without the option.
+: >"$T/calls"
+echo "$tmp/fx/next.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]/$sha/$next_sha}"
+[ "$status" = 0 ] && [ "$(build_here)" = B ] || fail "update: the app here is not renewed: $status $out"
+never_started "update with the app here"
+# A new app that cannot take the old one's place leaves the old one.
+echo '^mv -h .*/sign-in/Find My Sign-In\.app ' >"$T/ctl/fail-at"
+echo "$tmp/fx/good.tar.gz" >"$T/ctl/release"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] && [ "$(build_here)" = B ] || fail "renewal fails at the move: exit $status, or the old app is gone: $out"
+case "$out" in *"could not be renewed"*--sign-in-here*) ;; *) fail "renewal fails: not said what to do: $out" ;; esac
+
+# --- the option is only for the Find My step, and only with Find My on.
+for args in "${install_args[*]}" "--rotate-audit --user testowner" "--make-identity"; do
+	fresh
+	# shellcheck disable=SC2086 # the words are the arguments
+	run install.sh $args --sign-in-here
+	[ "$status" = 2 ] || fail "--sign-in-here with $args: exit $status, not 2: $out"
+done
+for before in never once; do
+	installed
+	if [ "$before" = once ]; then
+		set_find_my true
+		enable
+		set_find_my false
+	fi
+	: >"$T/calls"
+	enable_here
+	[ "$status" = 1 ] && [ ! -e "$(here_app)" ] || fail "--sign-in-here, Find My off ($before on): exit $status: $out"
+	case "$out" in *"Find My is off"*) ;; *) fail "--sign-in-here, Find My off: not said: $out" ;; esac
+	called '^(launchctl (bootout|kickstart|bootstrap)|install|chown|chflags) ' && fail "--sign-in-here, Find My off: changed something"
+done
+
+# --- an app that a person put there, or a link, is never replaced.
+for theirs in app link; do
+	installed
+	set_find_my true
+	if [ "$theirs" = app ]; then
+		mkdir -p "$(here_app)/Contents"
+		echo mine >"$(here_app)/Contents/marker"
+		here_app >"$T/ctl/real-owner"
+	else
+		mkdir -p "$T/target"
+		echo mine >"$T/target/marker"
+		ln -s "$T/target" "$(here_app)"
+	fi
+	run install.sh "${install_args[@]}"
+	[ "$status" = 0 ] || fail "update beside a person's $theirs: exit $status: $out"
+	: >"$T/calls"
+	enable_here
+	[ "$status" = 1 ] || fail "--sign-in-here over a person's $theirs: exit $status, not 1: $out"
+	case "$out" in *Trash*) ;; *) fail "--sign-in-here over a person's $theirs: not said: $out" ;; esac
+	called '^(launchctl (bootout|kickstart|bootstrap)|install|chown|chflags) ' && fail "--sign-in-here over a person's $theirs: changed something"
+	if [ "$theirs" = app ]; then
+		[ "$(cat "$(here_app)/Contents/marker")" = mine ] && [ "$(ls "$(here_app)/Contents")" = marker ] || fail "a person's app was changed"
+	else
+		[ -L "$(here_app)" ] && [ "$(ls "$T/target")" = marker ] || fail "a link at the app's place was followed or replaced"
+	fi
+done
+
+# --- an archive that anyone but root could have changed, or that holds more than the app, is not used.
+spoil_archive_owner() { kept >"$T/ctl/real-owner"; }
+spoil_archive_mode() { chmod 0664 "$(kept)"; }
+spoil_archive_link() { mv "$(kept)" "$T/elsewhere.tar.gz" && ln -s "$T/elsewhere.tar.gz" "$(kept)"; }
+# The installed copy refuses such a folder before it starts, so the checkout's script is run.
+spoil_archive_folder() { chmod 0775 "$config_dir"; }
+spoil_archive_second() {
+	mkdir -p "$tmp/fx/archive-C"
+	: >"$tmp/fx/archive-C/extra"
+	make_archive "$(kept)" C extra
+}
+spoil_archive_app_link() {
+	mkdir -p "$tmp/fx/archive-L"
+	ln -sfn "$T/target" "$tmp/fx/archive-L/$sign_in_name"
+	tar -czf "$(kept)" -C "$tmp/fx/archive-L" "$sign_in_name"
+}
+for spoil in owner mode link folder second app_link; do
+	installed
+	set_find_my true
+	mkdir -p "$T/target"
+	"spoil_archive_$spoil"
+	if [ "$spoil" = folder ]; then
+		enable_here "$deploy/install.sh"
+	else
+		enable_here
+	fi
+	[ "$status" = 0 ] || fail "archive spoilt by $spoil: exit $status, not 0: $out"
+	[ ! -e "$(here_app)" ] && [ ! -L "$(here_app)" ] || fail "archive spoilt by $spoil: used"
+	case "$out" in *"could not be put on this Mac"*"Find My is set up"*) ;; *) fail "archive spoilt by $spoil: not said, or Find My not set up: $out" ;; esac
+	[ -e "$T/keeper-loaded" ] || fail "archive spoilt by $spoil: the keeper is not running"
+done
+
+# --- an archive that cannot be kept leaves no older one behind, and the install done.
+installed
+echo '^install -m 0644 .*/find-my-sign-in\.tar\.gz$' >"$T/ctl/fail-at"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] && [ ! -e "$(kept)" ] || fail "archive cannot be kept: exit $status, or an old one stays: $out"
+case "$out" in *"could not be kept"*) ;; *) fail "archive cannot be kept: not said: $out" ;; esac
+
+# --- a release without the archive, or with a link for it, is refused; so is a link where it is kept.
+for bad in "no-archive $no_archive_sha" "link-archive $link_archive_sha"; do
+	fresh
+	echo "$tmp/fx/${bad% *}.tar.gz" >"$T/ctl/release"
+	run install.sh "${install_args[@]/$sha/${bad#* }}"
+	expect_refused "release ${bad% *}"
+	case "$out" in *"missing the Find My sign-in app"*) ;; *) fail "release ${bad% *}: no plain message: $out" ;; esac
+	expect_untouched "release ${bad% *}"
+done
+fresh
+mkdir -p "$config_dir"
+echo keep >"$T/target"
+ln -s "$T/target" "$(kept)"
+run install.sh "${install_args[@]}"
+expect_refused "link where the archive is kept"
+[ ! -e "$app" ] && [ "$(cat "$T/target")" = keep ] || fail "link where the archive is kept: something was written"
+
+# --- uninstall takes the kept archive and the app the installer put there, and no other.
+for theirs in no yes link; do
+	installed
+	set_find_my true
+	enable_here
+	case "$theirs" in
+	yes) here_app >"$T/ctl/real-owner" ;;
+	link) mv "$(here_app)" "$T/target" && ln -s "$T/target" "$(here_app)" ;;
+	esac
+	run uninstall.sh --user testowner
+	[ "$status" = 0 ] && [ ! -e "$(kept)" ] || fail "uninstall ($theirs): exit $status, or the archive is left: $out"
+	case "$theirs" in
+	no) [ ! -e "$(here_app)" ] || fail "uninstall: the app is left" ;;
+	yes) [ -d "$(here_app)" ] || fail "uninstall: took a person's app" ;;
+	link) [ -L "$(here_app)" ] && [ -d "$T/target/Contents" ] || fail "uninstall: followed or took a link" ;;
+	esac
 done
 
 # --- the shipped examples parse.
