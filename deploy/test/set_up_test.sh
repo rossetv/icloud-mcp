@@ -349,14 +349,16 @@ for char in 032 034 004; do
 		beside type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
 	done
 done
-# Ctrl-C and Ctrl-Y make the terminal drop what it holds, which must not pass for the paste's end.
-for char in 003 031; do
-	byte="$(printf %b "\\0$char")"
-	for code in nonsense "$good"; do
-		fresh
-		beside type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
-	done
+# Ctrl-C and Ctrl-Y make the terminal drop or hold back what it has, which must not pass for the
+# paste's end. Ctrl-Y does so only where it keeps coming.
+byte="$(printf '\003')"
+keys="$(for _ in {1..10}; do printf '\031%200s\r' ''; done)"
+for code in nonsense "$good"; do
+	fresh
+	beside type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
 done
+fresh
+beside type_into "${keys}touch PWNED"$'\r' "" nonsense
 # One line longer than the terminal's line limit.
 fresh
 beside type_into "$(printf '%3000s' '')"$'\r'"${blank}touch PWNED"$'\r' ""
