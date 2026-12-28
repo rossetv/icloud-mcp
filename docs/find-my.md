@@ -101,6 +101,8 @@ The page at your server's address shows whether Find My works. It is optional: t
   key with a PIN, sign in [in Terminal](#in-terminal) instead.
 - Escape does nothing in the app's questions; Enter and Cancel cancel.
 - With several servers, the list may need a click before it takes keys.
+- On macOS 15 and later, macOS may ask to let the app find devices on your local network: allow it, or the app cannot
+  reach a server at home.
 - If your ssh keys are in Documents, macOS may ask to let the app read them, and may ask again after a newer app.
 
 ## In Terminal
@@ -137,7 +139,7 @@ step 2 printed, copied whole. Never copy the app or the program from the server 
 | Turned off | [turn it on](#set-it-up). If you did, `config.json` cannot be read, or this macOS cannot confine the keeper: the keeper's log, below, says which |
 | Can't tell | run step 2 again, and read the keeper's log |
 | Login can't be read | sign in again; that replaces it |
-| The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN |
+| The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN. At home, allow Find My Sign-In under System Settings, Privacy & Security, Local Network, then try again |
 | ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it asks every time, sign in [in Terminal](#in-terminal) |
 | This server's key is not the one you set up | [Another key](#another-key) |
 | It did not work | run the program [in Terminal](#in-terminal) with `--status`; if that looks right, sign in there, and it says why |

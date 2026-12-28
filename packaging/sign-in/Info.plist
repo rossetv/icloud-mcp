@@ -33,6 +33,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find My Sign-In connects to your own server to hand over your sign-in.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>ssh reads your keys. Allow this only if you keep them in Documents.</string>
 </dict>
