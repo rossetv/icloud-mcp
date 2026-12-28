@@ -137,6 +137,8 @@ func TestNobodySignsInWhenTheOtherEndCannotTakeTheLogin(t *testing.T) {
 		want  string
 	}{
 		{"no key", nil, func(*rig) string { return "" }, "no key is kept"},
+		{"a key with a letter lost", nil, func(r *rig) string { return r.public[1:] }, "not a Find My public key"},
+		{"the whole setup code for a key", nil, func(r *rig) string { return "1.2.3/" + r.public + "/" + server }, "not a Find My public key"},
 		{"no Chrome", func(r *rig) { r.chromeBinary = "/nowhere/chrome" }, nil, "needs Google Chrome"},
 		{"ssh fails", func(r *rig) { r.file("status.exit", "255") }, nil, "cannot reach"},
 		{"not installed", func(r *rig) { r.file("status.exit", "127") }, nil, "not set up"},

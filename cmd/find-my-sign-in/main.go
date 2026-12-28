@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,12 @@ const (
 // hostRe keeps a HOST from being taken by ssh for an option or a command. A
 // colon may come first, as in an IPv6 address.
 var hostRe = regexp.MustCompile(`^([A-Za-z0-9_:][A-Za-z0-9_.:-]*@)?[A-Za-z0-9_:][A-Za-z0-9_.:-]*$`)
+
+// isKey says whether key has the form of a keeper's public key.
+func isKey(key string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
+	return err == nil && len(key) == 43 && len(b) == 32
+}
 
 // properName is the rule for a server's name, typed or kept.
 func properName(host string) bool { return len(host) <= 255 && hostRe.MatchString(host) }
@@ -221,6 +228,10 @@ func (a *app) removeLogin(ctx context.Context, host string) error {
 // signInTo does everything that can fail for want of the other end before the
 // person signs in. It gives the status from before the sign-in.
 func (a *app) signInTo(ctx context.Context, c command) (s findmy.Status, err error) {
+	// A slip of the hand is not to read as a server that was broken into.
+	if c.key != "" && !isKey(c.key) {
+		return s, errors.New("that is not a Find My public key: a key is 43 letters, digits, - and _, such as the middle part of the setup code, between its two slashes")
+	}
 	if _, err := os.Stat(a.chromeBinary); err != nil {
 		return s, errNoChrome
 	}
