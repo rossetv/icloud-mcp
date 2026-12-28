@@ -48,6 +48,8 @@ if [ "$verb" = save-login ]; then
 	echo "$n" >"$d/tries"
 	cat >"$d/stdin.$n"
 fi
+i=0
+while [ -e "$d/hold" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
 cat "$d/$verb.out" 2>/dev/null
 cat "$d/$verb.err" >&2 2>/dev/null
 code=$(sed -n "${n}p" "$d/$verb.exit" 2>/dev/null)

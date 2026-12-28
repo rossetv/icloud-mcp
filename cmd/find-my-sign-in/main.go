@@ -9,6 +9,8 @@
 //	                                       Applications and keeps the server
 //	find-my-sign-in version                prints the version
 //
+// Started by macOS from inside the app, it asks in windows instead.
+//
 // The login is sealed to the keeper's public key before it leaves this program,
 // and goes to it on standard input, never as an argument or a file.
 package main
@@ -28,6 +30,7 @@ import (
 	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/chrome"
+	"github.com/rossetv/icloud-mcp/internal/dialogs"
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 	"github.com/rossetv/icloud-mcp/internal/findmy/login"
 	"github.com/rossetv/icloud-mcp/internal/findmy/seal"
@@ -101,6 +104,7 @@ type app struct {
 	startPage           string
 	limit, pause        time.Duration // of the sign-in, and between two tries of the hand-over
 	takeLogin           func(context.Context) (login.Login, error)
+	after               func(time.Duration) <-chan time.Time // the app's clock
 
 	quiet bool // ssh may ask nothing and says nothing
 	// around, where set, stands around each ssh command: it has to call run, once,
@@ -148,6 +152,7 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 		startPage: startPage,
 		limit:     15 * time.Minute,
 		pause:     3 * time.Second,
+		after:     time.After,
 	}
 	a.takeLogin = a.signIn
 	return a, nil
@@ -170,7 +175,8 @@ func (a *app) run(c command) error {
 	case "set-up":
 		return a.setUp(ctx, c.host, c.key)
 	}
-	return a.signInTo(ctx, c)
+	_, err := a.signInTo(ctx, c)
+	return err
 }
 
 func (a *app) status(ctx context.Context, host string) error {
@@ -203,10 +209,10 @@ func (a *app) removeLogin(ctx context.Context, host string) error {
 }
 
 // signInTo does everything that can fail for want of the other end before the
-// person signs in.
-func (a *app) signInTo(ctx context.Context, c command) error {
+// person signs in. It gives the status from before the sign-in.
+func (a *app) signInTo(ctx context.Context, c command) (s findmy.Status, err error) {
 	if _, err := os.Stat(a.chromeBinary); err != nil {
-		return errNoChrome
+		return s, errNoChrome
 	}
 	// The key is the one the person gave, or else the one kept: never the one
 	// the other end names.
@@ -214,15 +220,15 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 	if !given && c.host != "" {
 		keys, err := a.keys()
 		if err != nil {
-			return err
+			return s, err
 		}
 		if key = keys[c.host]; key == "" {
-			return errors.New("no key is kept for this server: run the command with --key that the installer's --find-my step printed on the server's Mac")
+			return s, errors.New("no key is kept for this server: run the command with --key that the installer's --find-my step printed on the server's Mac")
 		}
 	}
-	s, err := a.ask(ctx, c.host, key, given)
+	s, err = a.ask(ctx, c.host, key, given)
 	if err != nil {
-		return err
+		return s, err
 	}
 	if c.host == "" {
 		key = s.PublicKey // this Mac's own keeper, or the same as the one given
@@ -233,39 +239,43 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 		a.say("The keeper cannot read the login it keeps, so it is removed before you sign in.")
 		_, code, err := a.keeper(ctx, c.host, "remove-login", nil)
 		if err != nil {
-			return err
+			return s, err
 		}
 		if code != 0 {
-			return failure(c.host, code)
+			return s, failure(c.host, code)
 		}
+	}
+	// Ended while ssh was finishing: Chrome is not to open after that.
+	if ctx.Err() != nil {
+		return s, errStopped
 	}
 	l, err := a.takeLogin(ctx)
 	if err != nil {
-		return err
+		return s, err
 	}
 	b, err := l.Trim().JSON()
 	if err == nil {
 		_, err = login.Parse(b) // what the keeper would refuse is not sent
 	}
 	if err != nil {
-		return errors.New("the login from Apple's page is not one that Find My can use: run the command again and sign in once more")
+		return s, errors.New("the login from Apple's page is not one that Find My can use: run the command again and sign in once more")
 	}
 	sealed, err := seal.To(key, b, time.Now())
 	if err != nil {
-		return errors.New("that is not a Find My public key")
+		return s, errors.New("that is not a Find My public key")
 	}
 	if err := a.send(ctx, c.host, sealed); err != nil {
-		return err
+		return s, err
 	}
 	a.say("%s", signOut)
 	// Only a key that the person gave is written, and none for this Mac.
 	if !given || c.host == "" {
-		return nil
+		return s, nil
 	}
 	if a.keepKey(c.host, key) != nil {
-		return fmt.Errorf("the login is saved, but the key could not be kept in %s: give --key again next time", a.keyFile())
+		return s, fmt.Errorf("the login is saved, but the key could not be kept in %s: give --key again next time", a.keyFile())
 	}
-	return nil
+	return s, nil
 }
 
 // ask sees that the other end can take a login sealed to key, and gives its
@@ -358,4 +368,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitDone
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	a, _ := newApp(os.Stdout, os.Stderr) // where this fails, run says why
+	os.Exit(start(a, os.Getppid(), dialogs.Windows{}, func() int { return run(os.Args[1:], os.Stdout, os.Stderr) }))
+}
