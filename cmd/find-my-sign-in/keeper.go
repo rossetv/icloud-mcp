@@ -133,7 +133,8 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 		run(ctx)
 	}
 	if err == nil && code == sshFailed {
-		if words := said.b.String(); strings.Contains(words, "Permission denied") || strings.Contains(words, "Host key verification failed") {
+		if words := said.b.String(); strings.Contains(words, "Permission denied") || strings.Contains(words, "Too many authentication failures") ||
+			strings.Contains(words, "Host key verification failed") {
 			return nil, code, errSSHAsks
 		}
 	}

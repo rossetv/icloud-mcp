@@ -319,6 +319,7 @@ func TestWhatTheOtherEndSaysIsCutAtTheLimit(t *testing.T) {
 
 func TestEachEndingIsToldApart(t *testing.T) {
 	const denied, unknown = "sam@server.example.com: Permission denied (publickey).\n", "Host key verification failed.\n"
+	const tooMany = "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\n"
 	other := strings.Repeat("A", 43)
 	for _, tc := range []struct {
 		name, verb string // verb: the command that ends with 255 and says said
@@ -329,6 +330,7 @@ func TestEachEndingIsToldApart(t *testing.T) {
 	}{
 		{"ssh is refused", "status", denied, "", true, nil, errSSHAsks},
 		{"ssh does not know the host", "status", unknown, "", true, nil, errSSHAsks},
+		{"ssh offers more keys than are taken", "status", tooMany, "", true, nil, errSSHAsks},
 		{"no server", "status", "ssh: connect to host: timed out\n", "", true, nil, errUnreachable},
 		{"in Terminal ssh has said it itself", "status", denied, "", false, nil, errUnreachable},
 		{"asked at the hand-over", "save-login", denied, "", true, nil, errSSHAsks},
