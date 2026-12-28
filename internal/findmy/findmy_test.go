@@ -142,6 +142,46 @@ func TestReadSettings(t *testing.T) {
 	}
 }
 
+func TestPageOn(t *testing.T) {
+	me := uint32(os.Getuid())
+	write := func(mode os.FileMode, body string) string {
+		p := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const on = `{"auth":{"mode":"cloudflare","cloudflare":{"page_audience":"abc"}}}`
+
+	if !pageOn(write(0o644, on), me) {
+		t.Fatal("a page that is set is off")
+	}
+	for name, body := range map[string]string{
+		"token mode":     `{"auth":{"mode":"token","cloudflare":{"page_audience":"abc"}}}`,
+		"no mode":        `{"auth":{"cloudflare":{"page_audience":"abc"}}}`,
+		"blank":          `{"auth":{"mode":"cloudflare","cloudflare":{"page_audience":"  "}}}`,
+		"absent":         `{"auth":{"mode":"cloudflare","cloudflare":{}}}`,
+		"no cloudflare":  `{"auth":{"mode":"cloudflare"}}`,
+		"wrong type":     `{"auth":{"mode":"cloudflare","cloudflare":{"page_audience":true}}}`,
+		"not an object":  `[]`,
+		"cut off":        on[:len(on)-1],
+		"other settings": `{"find_my":{"on":true}}`,
+	} {
+		if pageOn(write(0o644, body), me) {
+			t.Errorf("%s: on", name)
+		}
+	}
+	if pageOn(write(0o666, on), me) {
+		t.Error("on from a file others can write")
+	}
+	if me != 0 && PageOn(write(0o644, on)) {
+		t.Error("on from a file that is not root's")
+	}
+}
+
 func TestStatusLine(t *testing.T) {
 	s := Status{Wire: Wire, On: true, PublicKey: "key", Login: LoginGood, History: HistoryNone}
 	noisy := "Welcome\n" + StatusMark + `{"wire":1,"login":"none"}` + "\nsome lines\r\n" + strings.TrimSuffix(s.Line(), "\n") + "\r\nbye"
@@ -150,6 +190,11 @@ func TestStatusLine(t *testing.T) {
 	}
 	if got, err := FindStatus([]byte(StatusMark + `{"wire":2,"later":true}`)); err != nil || got.Wire != 2 {
 		t.Errorf("newer keeper: got %+v, %v", got, err)
+	}
+	// An older keeper's line says nothing of the page, and the page is off then.
+	older := StatusMark + `{"wire":1,"on":true,"publicKey":"key","login":"good","history":"none"}`
+	if got, err := FindStatus([]byte(older)); err != nil || got != s {
+		t.Errorf("an older line: got %+v, %v", got, err)
 	}
 	for _, out := range []string{"", "status: fine", StatusMark + "{", StatusMark + "{}", s.Line() + StatusMark + "cut"} {
 		if _, err := FindStatus([]byte(out)); !errors.Is(err, ErrNoStatus) {

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -17,6 +18,8 @@ type Settings struct {
 }
 
 const maxConfigBytes = 1 << 20
+
+var errConfigJSON = errors.New("config file: is not a JSON object")
 
 // ParseSettings reads the find_my object; an absent one is off.
 func ParseSettings(raw json.RawMessage) (Settings, error) {
@@ -34,32 +37,60 @@ func ParseSettings(raw json.RawMessage) (Settings, error) {
 // folder, no link, and neither writable by others.
 func ReadSettings(path string) (Settings, error) { return readSettings(path, 0) }
 
-func readSettings(path string, owner uint32) (Settings, error) {
-	dir, err := os.Stat(filepath.Dir(path))
-	if err != nil || !dir.IsDir() || !rootsAlone(dir, owner) {
-		return Settings{}, errors.New("config file: its folder cannot be trusted")
-	}
-	f, err := os.OpenFile(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// PageOn reports whether the config.json at path turns the status page on, with
+// the same distrust of the file as ReadSettings; anything wrong is off.
+func PageOn(path string) bool { return pageOn(path, 0) }
+
+func pageOn(path string, owner uint32) bool {
+	b, err := readConfig(path, owner)
 	if err != nil {
-		return Settings{}, errors.New("config file: cannot be read")
+		return false
 	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || !rootsAlone(fi, owner) {
-		return Settings{}, errors.New("config file: cannot be trusted")
+	var cfg struct {
+		Auth struct {
+			Mode       string `json:"mode"`
+			Cloudflare struct {
+				PageAudience string `json:"page_audience"`
+			} `json:"cloudflare"`
+		} `json:"auth"`
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
-	if err != nil || len(b) > maxConfigBytes {
-		return Settings{}, errors.New("config file: cannot be read")
+	return json.Unmarshal(b, &cfg) == nil && cfg.Auth.Mode == "cloudflare" && strings.TrimSpace(cfg.Auth.Cloudflare.PageAudience) != ""
+}
+
+func readSettings(path string, owner uint32) (Settings, error) {
+	b, err := readConfig(path, owner)
+	if err != nil {
+		return Settings{}, err
 	}
 	// The rest of the file is the app's to check.
 	var cfg struct {
 		FindMy json.RawMessage `json:"find_my"`
 	}
 	if json.Unmarshal(b, &cfg) != nil {
-		return Settings{}, errors.New("config file: is not a JSON object")
+		return Settings{}, errConfigJSON
 	}
 	return ParseSettings(cfg.FindMy)
+}
+
+func readConfig(path string, owner uint32) ([]byte, error) {
+	dir, err := os.Stat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || !rootsAlone(dir, owner) {
+		return nil, errors.New("config file: its folder cannot be trusted")
+	}
+	f, err := os.OpenFile(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errors.New("config file: cannot be read")
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || !rootsAlone(fi, owner) {
+		return nil, errors.New("config file: cannot be trusted")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil || len(b) > maxConfigBytes {
+		return nil, errors.New("config file: cannot be read")
+	}
+	return b, nil
 }
 
 // rootsAlone reports whether only owner can change what fi describes.
