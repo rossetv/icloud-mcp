@@ -51,6 +51,14 @@ regexes = [
   '''(?i)^git@github\.com$''',
 ]
 
+# A Mac's own network name ends in .local, so the installer's tests need one in an address.
+[[rules.allowlists]]
+description = "the two made-up Macs of the tests"
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^(?:sam@server|testowner@test-mac)\.local$''']
+paths = ['''^cmd/find-my-sign-in/setup_test\.go$''', '''^deploy/test/deploy_test\.sh$''']
+
 [[rules]]
 id = "phone-number"
 description = "international phone number that is not an obvious test number"
