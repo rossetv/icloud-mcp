@@ -473,3 +473,27 @@ func TestLoadRefusesThisAppsOwnDropLinkAmongTheUploadLinks(t *testing.T) {
 		t.Errorf("another port: %v", err)
 	}
 }
+
+func TestThePageIsOffUntilItsAudienceIsSet(t *testing.T) {
+	e := newEnv(t)
+	auth := func(more string) map[string]string {
+		return map[string]string{"auth": `{"mode":"cloudflare","cloudflare":{"team_domain":"example.cloudflareaccess.com","audience":"aud123","allowed_emails":["a@example.com"]` + more + `}}`}
+	}
+	for more, want := range map[string]string{``: "", `,"page_audience":""`: "", `,"page_audience":"  "`: "", `,"page_audience":" page456 "`: "page456"} {
+		cfg, err := e.load(t, e.cf(auth(more)))
+		if err != nil || cfg.Auth.Cloudflare.PageAudience != want {
+			t.Errorf("%q: got %+v, %v, want %q", more, cfg.Auth.Cloudflare, err, want)
+		}
+	}
+	for _, same := range []string{"aud123", " aud123 "} {
+		_, err := e.load(t, e.cf(auth(`,"page_audience":"`+same+`"`)))
+		if err == nil || !strings.Contains(err.Error(), "auth.cloudflare.page_audience: must differ") {
+			t.Errorf("%q: got %v", same, err)
+		}
+	}
+	token := fmt.Sprintf(`{"mode":"token","token_file":%q,"cloudflare":{"page_audience":"page456"}}`, e.tokenFile)
+	_, err := e.load(t, e.cf(map[string]string{"auth": token}))
+	if err == nil || !strings.Contains(err.Error(), "auth.cloudflare.page_audience: the page needs the Cloudflare sign-in") {
+		t.Errorf("token mode: got %v", err)
+	}
+}

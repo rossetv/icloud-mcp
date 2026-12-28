@@ -113,6 +113,8 @@ type Cloudflare struct {
 	TeamDomain    string   `json:"team_domain"`
 	Audience      string   `json:"audience"`
 	AllowedEmails []string `json:"allowed_emails"`
+	// PageAudience is the audience tag of the application in front of the status page; empty, there is no page.
+	PageAudience string `json:"page_audience"`
 }
 
 // Limits bound what one request and one tool call may cost.
@@ -325,6 +327,9 @@ func (c *Config) validate() []error {
 	case ModeToken:
 		if a.Cloudflare != nil {
 			bad("auth.cloudflare: not allowed in token mode")
+			if strings.TrimSpace(a.Cloudflare.PageAudience) != "" {
+				bad("auth.cloudflare.page_audience: the page needs the Cloudflare sign-in")
+			}
 		}
 		if !filepath.IsAbs(a.TokenFile) {
 			bad("auth.token_file: must be an absolute path")
@@ -350,6 +355,10 @@ func (cf *Cloudflare) validate() []error {
 	}
 	if strings.TrimSpace(cf.Audience) == "" {
 		errs = append(errs, errors.New("auth.cloudflare.audience: required"))
+	}
+	cf.PageAudience = strings.TrimSpace(cf.PageAudience)
+	if cf.PageAudience != "" && cf.PageAudience == strings.TrimSpace(cf.Audience) {
+		errs = append(errs, errors.New("auth.cloudflare.page_audience: must differ from audience, or one sign-in would open both the page and the tools"))
 	}
 	if len(cf.AllowedEmails) == 0 {
 		errs = append(errs, errors.New("auth.cloudflare.allowed_emails: needs at least one address"))
