@@ -46,6 +46,7 @@ var (
 	errUnreachable  = errors.New("cannot reach that host over ssh")
 	errSSHAsks      = errors.New("ssh needs an answer from you first: connect to the server once with ssh in Terminal and answer what it asks")
 	errRefused      = errors.New("the server answered, but did not let your ssh key in: see \"An ssh key for the app\" in the guide")
+	errFindMyOff    = errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
 	errOtherKey     = errors.New("the server's key is not the one kept for it: if you set Find My up anew there, run the setup again from the guide with the code the installer prints; if you did not, treat the server as broken into")
 )
 

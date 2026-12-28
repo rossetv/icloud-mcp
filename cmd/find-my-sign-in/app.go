@@ -194,6 +194,10 @@ func windowFor(err error) dialogs.Message {
 		return dialogs.OtherKey
 	case errors.Is(err, errNoChrome):
 		return dialogs.NoChrome
+	case errors.Is(err, errFindMyOff):
+		return dialogs.FindMyOff
+	case errors.Is(err, errNotInstalled):
+		return dialogs.NoKeeper
 	}
 	return dialogs.Failed
 }

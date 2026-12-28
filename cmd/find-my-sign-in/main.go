@@ -310,7 +310,7 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) (s findmy.S
 	case s.Wire != findmy.Wire:
 		return s, errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
-		return s, errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
+		return s, errFindMyOff
 	// No key: the keeper opened nothing. Another's key is told as such, further down.
 	case s.PublicKey == "":
 		return s, errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
@@ -338,7 +338,7 @@ func (a *app) send(ctx context.Context, host string, sealed []byte) error {
 		case code == keeperNotTaken:
 			return errors.New("that login was not taken: sign in again, and if it is refused again, check that the clocks of this computer and of the server's Mac are right")
 		case code == keeperFindMyOff:
-			return errors.New("the login was not saved: Find My is off there")
+			return saidAs{errFindMyOff, "the login was not saved: Find My is off there"}
 		case code != keeperFailed && (code != sshFailed || host == ""):
 			return failure(host, code)
 		case try == 3:

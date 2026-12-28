@@ -132,6 +132,10 @@ func TestEveryWindowIsAsDesigned(t *testing.T) {
 			"It did not work.\n\nThe project's docs/find-my.md says what to do.", ok("120"), nil},
 		"may be done": {say(MayBeDone),
 			"Cancelled, but it may have gone through.\n\nLook at the page to see. Where the server has no page, look with --status; the project's docs/find-my.md says how.", ok("120"), nil},
+		"find my off": {say(FindMyOff),
+			"Find My is off on the server.\n\nTurn it on on the server's Mac; the project's docs/find-my.md says how. Then try again.", ok("120"), nil},
+		"no keeper": {say(NoKeeper),
+			"The Find My keeper does not answer.\n\nIt may be stopped or not set up. On the server's Mac, run the installer's --find-my step again.", ok("120"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -341,9 +345,9 @@ func TestShow(t *testing.T) {
 	servers := []string{server, "home.example.com"}
 	var w Windows
 	ctx := context.Background()
-	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j", "k"}
+	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j", "k", "l", "m"}
 	said := map[string]Message{"removed": Removed, "d": SignedIn, "d-page": SignedInPage, "e-server": NoServer,
-		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed, "k": MayBeDone}
+		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed, "k": MayBeDone, "l": FindMyOff, "m": NoKeeper}
 	if which != "1" {
 		start := time.Now()
 		switch m, ok := said[which]; {

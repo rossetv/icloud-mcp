@@ -52,6 +52,8 @@ const (
 	NoChrome
 	Failed
 	MayBeDone
+	FindMyOff
+	NoKeeper
 )
 
 // Which asks which of the servers is meant, with none chosen beforehand, and
