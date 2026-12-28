@@ -161,6 +161,11 @@ want="$(printf '%s\n' verify-blob --bundle X --certificate-identity \
 	--certificate-oidc-issuer https://token.actions.githubusercontent.com X)"
 [ "$(sed -e '3s/.*/X/' -e '8s/.*/X/' "$T/verify-args")" = "$want" ] || fail "cosign's arguments: $(cat "$T/verify-args")"
 
+# Spaces and tabs copied along with the code are dropped.
+fresh
+run $' \t '"$good"$' \t '
+[ "$status" = 0 ] || fail "blanks around the code: status $status: $out"
+
 # --- a code that is not one runs nothing, asks nothing of the network and is not shown.
 long="1.2.$(printf '1%.0s' {1..401})"
 long="${long:0:$((401 - ${#key} - 3))}/$key/h"
@@ -173,7 +178,6 @@ for code in \
 	"1.2.3/$key/\"PWNED\"" \
 	"1.2.3/$key/'PWNED'" \
 	"1.2.3/$key/sam@server PWNED" \
-	" 1.2.3/$key/PWNED" \
 	"1.2.3/$key/PWNED${esc}[31m" \
 	"1.2.3/$key/PWNED/x" \
 	"1.2.3/$key/../PWNED" \

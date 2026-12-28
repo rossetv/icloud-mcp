@@ -74,7 +74,7 @@ main() {
 
 	tty_was="$( (stty -g </dev/tty) 2>/dev/null)" || stop "this needs a Terminal to ask you for the code"
 	printf 'Paste the code the installer printed, then press Return: ' >/dev/tty
-	IFS= read -r code </dev/tty || stop "no code was given"
+	IFS=$' \t' read -r code </dev/tty || stop "no code was given"
 	flush
 
 	# X.Y.Z/KEY/[USER@]HOST and nothing else. The name is never taken by ssh for an option.
