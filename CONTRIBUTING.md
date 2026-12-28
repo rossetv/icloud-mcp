@@ -5,7 +5,8 @@ You need a Mac with Xcode's command line tools, Go as in `go.mod`, [golangci-lin
 
 ```
 make build                       # bin/icloud-mcp
-make bundle                      # bin/iCloud MCP.app for this Mac, signed ad hoc, and the two Find My programs
+make bundle                      # in bin/: the server app and Find My's keeper, signed ad hoc, and the sign-in app
+packaging/sign-in-app.sh bin     # the sign-in app alone, as bin/find-my-sign-in.tar.gz
 make check                       # secret scan, gofmt, go vet, golangci-lint, tests
 bash deploy/test/deploy_test.sh  # the install scripts, in a temporary folder, without root
 make hooks                       # run make check before every push
@@ -17,6 +18,13 @@ Find My has checks that CI does not run:
 ICLOUD_MCP_DOOR=1 go test ./internal/native/door ./cmd/find-my-keeper -v      # adds a throwaway launchd agent
 ICLOUD_MCP_MEASURE=1 go test ./cmd/icloud-mcp ./cmd/find-my-keeper -run Measure -v  # what it costs
 deploy/test/find-my-attack.sh                                                  # on an installed build; its header says more
+```
+
+To look at the page and the sign-in app's windows:
+
+```
+ICLOUD_MCP_PAGES=<an existing folder> go test ./internal/page -run TestWriteStates  # each state as an HTML file there
+ICLOUD_MCP_WINDOWS=1 go test ./internal/dialogs -run TestShow -v                    # every window, 4 seconds each
 ```
 
 CI runs the same checks on a pull request, and govulncheck. A release is started by hand from `main` with the Release

@@ -4,7 +4,11 @@
 
 ## What a request to /mcp must pass
 
-![Seven checks for a request to /mcp, in order: path, host, no Origin header, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop and /upload, when set, have their own checks: host, no Origin, a secret each, a one-time code, size and rate.](docs/images/checks.svg)
+![Seven checks for a request to /mcp, in order: path, host, no Origin header and no Sec-Fetch-Site of a web page, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop and /upload, when set, have their own checks: host, no Origin, a secret each, a one-time code, size and rate. The page at /, when on, has its own: host, proxy secret, a plain GET, a sign-in made for the page, rate.](docs/images/checks.svg)
+
+No web page can call the tools: a request with an `Origin` header is refused, and so is one whose `Sec-Fetch-Site`
+header is anything but `none`. Current browsers put that header on every request a page makes to an `https` address,
+and say `none` only for what a person starts themselves.
 
 The program does not trust the proxy to have signed you in. It checks the Cloudflare Access token itself: signature,
 issuer, expiry, audience and your email. A wrong sign-in or proxy secret waits a second for its answer, four at a time,
@@ -112,6 +116,9 @@ It says where anything is or was only to the very build of the app that was inst
 - **The history** is kept until you [delete it](docs/find-my.md#delete), your family's too, so whoever gets
   administrator rights could get years of it. Removing the login does not delete it, and the app can still ask it.
   [Turning Find My off](docs/find-my.md#turn-it-off) stops the app asking; the files stay.
+- **Find My Sign-In**, the app on your laptop, takes no server, key or address from the link that opens it, asks before
+  it opens Chrome, and has no field for a password. It seals the login to the key it kept for the server, and stops if
+  the server shows another.
 - **The log.** The keeper writes one line for each question: when, what kind, how it went and how many records it gave,
   which tells roughly how many devices there are. It holds no device or place, and without it no location is given.
 
@@ -158,6 +165,35 @@ keeper's user, the Time Machine exclusion and its listening sockets. The debugge
 permission dialog, and the search of the system log can take a few minutes. `--plant` leaves
 `~/.icloud-mcp-attack-canary`, which you can delete afterwards.
 
+## The Find My page
+
+With `page_audience` set, `GET /` on your `public_host` [shows how Find My is doing](docs/connect.md#the-find-my-page).
+It is off otherwise. Before it looks at anything of Find My, the program itself checks, in this order: the path is `/`
+with nothing after it; the host; the proxy secret, where you set one; a `GET` with no body; a Cloudflare sign-in made
+for the page's own application, by an allowed email; 30 loads a minute. A sign-in made for the page does not open
+`/mcp`, nor the other way round. Without a proxy secret, as behind a plain tunnel, the sign-in is what keeps others out.
+
+The page only shows. It has no script, form or field, its only links are the sign-in button and Refresh, a browser does
+not store it or show it inside another site, and it asks the keeper only how it is doing. Whoever opens it sees the
+state, when you last signed in, when Apple last replied, when a pause ends or the login ended, your email address and,
+on a phone, the server's address. It shows no device, no place and nothing of your Apple Account. The button's
+link says nothing but which app to open.
+
+- A script slipped into the page cannot call the tools: the browser marks its request with `Sec-Fetch-Site`, and the
+  program refuses it, whatever sign-in comes with it.
+- Someone who takes over the app on the server controls what the page shows, and could show a false one that asks for
+  your password. They cannot choose where Find My Sign-In sends the login.
+- Someone with administrator rights on the server's Mac has the keeper's key, so can read a login you send there.
+
+## Known limits
+
+Two risks remain when you sign in, and one rule covers both.
+
+- A malicious program already on your laptop could imitate Find My Sign-In and ask for your Apple password.
+- Whoever took over the server's Mac could show a false page at your server's address.
+
+**Type your Apple password only in the Chrome window showing www.icloud.com.** The page and the app both say so.
+
 ## What the program can touch
 
 | | |
@@ -177,8 +213,12 @@ The app, its settings and the keeper's program belong to root, so nothing runnin
 Releases are built from `main` by this repository's workflow and signed with cosign. Before it uses a byte, the
 installer checks the SHA-256 you give it and that signature. It then checks that the app and the photo helper inside it
 ask for exactly the entitlements your checkout names, and signs both again with your local identity. It signs Find My's
-keeper with that identity too, with no entitlements. The sign-in program is not installed by it: you
-[check that one yourself](docs/find-my.md#set-it-up).
+keeper with that identity too, with no entitlements.
+
+Find My Sign-In is built by the same workflow and released beside the server, and the server's download holds the same
+bytes. With `--sign-in-here`, the installer puts it from that checked download into `/Applications` on the server's Mac,
+root's and signed ad hoc as released, and never starts it. For your laptop you
+[check it yourself](docs/find-my.md#set-up-the-app-on-your-laptop).
 
 ## What it does not protect you from
 
