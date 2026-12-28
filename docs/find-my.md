@@ -171,13 +171,17 @@ step 2 printed, copied whole. Never copy the app or the program from the server 
 | The page or the app says | Do |
 |---|---|
 | Turned off | [turn it on](#set-it-up). If you did, `config.json` cannot be read, or this macOS cannot confine the keeper: the keeper's log, below, says which |
+| Find My is off on the server | [turn it on](#set-it-up) |
 | Can't tell | run step 2 again, and read the keeper's log |
 | Login can't be read | sign in again; that replaces it |
 | Paused (`--status` and Claude say so too) | nothing to do: it goes on by itself at the time named |
 | Apple is not answering (`--status` and Claude say so too) | it goes on by itself. See that the server's Mac is online; if it lasts, sign in again |
+| The Find My keeper does not answer | run step 2 again on the server's Mac |
 | The server can't be reached | see that the server's Mac is on, and that your Mac is at home or on your VPN. At home, allow Find My Sign-In under System Settings, Privacy & Security, Local Network, then try again |
-| ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If it comes back every time, give the app [an ssh key](#an-ssh-key-for-the-app), or sign in [in Terminal](#in-terminal) |
+| ssh needs an answer from you first | run `ssh sam@server.example.com` once and answer. If ssh warns that the host's key has changed, treat it as [another key](#another-key). If ssh says `Too many authentication failures`, name the one key for the server in `~/.ssh/config`: under `Host server.example.com`, `IdentityFile` with its path and `IdentitiesOnly yes`. If it comes back every time, give the app [an ssh key](#an-ssh-key-for-the-app), or sign in [in Terminal](#in-terminal) |
+| In Terminal: the server answered, but did not let your ssh key in | see [An ssh key for the app](#an-ssh-key-for-the-app); if ssh says `Too many authentication failures`, name the one key, as in the row above |
 | This server's key is not the one you set up | [Another key](#another-key) |
+| Cancelled, but it may have gone through | look at the page; where the server has none, run `--status` [in Terminal](#in-terminal) |
 | It did not work | run the program [in Terminal](#in-terminal) with `--status`; if that looks right, sign in there, and it says why |
 | This Mac is not set up yet | [set up the app](#set-up-the-app-on-your-laptop); on the server's Mac, [run step 2 with `--sign-in-here`](#sign-in) |
 
