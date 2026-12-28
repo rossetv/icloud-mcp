@@ -286,3 +286,35 @@ func TestRefusalsBeforeAnySignInCannotFillTheLog(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedSignInsOfCallersWhoHangUpCannotFillTheLog(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	slow := func(o *Options) { o.failDelay = time.Hour }
+	noSignIn := func(r *http.Request) { r.Header.Del(accessHeader) }
+	tests := map[string]struct {
+		outcome string
+		env     *env
+		r       *http.Request
+	}{
+		"the page":           {"access", newPageEnv(t, slow).env, pageReq(noSignIn)},
+		"the tools":          {"access", newPageEnv(t, slow).env, toolsReq(noSignIn)},
+		"the tools by token": {"auth", newEnv(t, slow), req(wrongToken)},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			const sent = 50
+			for range sent {
+				tc.env.do(tc.r.WithContext(gone))
+			}
+			if got := strings.Count(tc.env.logs.String(), "outcome="+tc.outcome+" "); got != refusedLogsPerSecond {
+				t.Errorf("%d refused requests wrote %d lines of %q", sent, got, tc.outcome)
+			}
+			tc.env.clk.t = tc.env.clk.t.Add(2 * time.Second)
+			tc.env.do(tc.r.WithContext(gone))
+			if !strings.Contains(tc.env.logs.String(), "suppressed=45") {
+				t.Errorf("no summary:\n%s", tc.env.logs)
+			}
+		})
+	}
+}
