@@ -61,6 +61,17 @@ func New(teamDomain, audience string, allowedEmails []string, opts ...Option) (*
 	return c, nil
 }
 
+// For gives a checker for another application of the same team and people, sharing the fetched keys. Asked for no
+// application, or for c's own, it lets nobody in: one sign-in must never open both.
+func (c *Checker) For(audience string) *Checker {
+	other := *c
+	if audience == c.audience {
+		audience = ""
+	}
+	other.audience = audience
+	return &other
+}
+
 type claims struct {
 	jwt.RegisteredClaims
 	Email string `json:"email"`

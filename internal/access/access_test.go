@@ -301,3 +301,36 @@ func TestNewNeedsATeamAnAudienceAndAnAllowedEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestASignInForOneApplicationNeverOpensTheOther(t *testing.T) {
+	t.Parallel()
+	c, cf, _ := start(t)
+	page := c.For("tag-page")
+	app := rs256(goodClaims())
+	forPage := rs256(with("aud", []string{"tag-page"}))
+
+	mustPass(t, c, app)
+	mustPass(t, page, forPage)
+	mustRefuse(t, page, app)
+	mustRefuse(t, c, forPage)
+	both := rs256(with("aud", []string{"tag-app", "tag-page"}))
+	mustRefuse(t, c, both)
+	mustRefuse(t, page, both)
+	stranger := with("email", "sam@example.com")
+	mustRefuse(t, c, rs256(stranger))
+	stranger["aud"] = []string{"tag-page"}
+	mustRefuse(t, page, rs256(stranger))
+	if n := cf.asked.Load(); n != 1 {
+		t.Errorf("%d requests for the two, want 1", n)
+	}
+}
+
+func TestACheckerForNoOtherApplicationLetsNobodyIn(t *testing.T) {
+	t.Parallel()
+	c, _, _ := start(t)
+	for _, audience := range []string{"", "tag-app"} {
+		other := c.For(audience)
+		mustRefuse(t, other, rs256(goodClaims()))
+		mustRefuse(t, other, rs256(with("aud", []string{audience})))
+	}
+}

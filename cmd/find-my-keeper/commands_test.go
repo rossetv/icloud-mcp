@@ -82,7 +82,36 @@ func (c *commander) sealedAt(at time.Time) string {
 }
 
 func newCommander(t *testing.T) *commander {
+	setPage(t, false)
 	return &commander{mac: newMac(t), uid: user}
+}
+
+func setPage(t *testing.T, on bool) {
+	before := pageOn
+	t.Cleanup(func() { pageOn = before })
+	pageOn = func() bool { return on }
+}
+
+func TestStatusSaysWhetherTheServerHasThePage(t *testing.T) {
+	c := newCommander(t)
+	for _, on := range []bool{false, true} {
+		setPage(t, on)
+		if s := c.status(); s.Page != on {
+			t.Errorf("page %v: %+v", on, s)
+		}
+	}
+}
+
+func TestAStatusLineSaysToSignInWithTheApp(t *testing.T) {
+	for name, fault := range map[string]findmy.Fault{"none": findmy.FaultNotSignedIn, "ended": findmy.FaultEnded, "unreadable": findmy.FaultDamaged} {
+		var out strings.Builder
+		printStatus(&out, findmy.Answer{PublicKey: "key", Fault: fault}, false, time.Now())
+		login := out.String()[strings.Index(out.String(), "Login:"):]
+		login, _, _ = strings.Cut(login, "\n")
+		if !strings.Contains(login, "Find My Sign-In") || strings.Contains(login, "remove-login") {
+			t.Errorf("%s: %q", name, login)
+		}
+	}
 }
 
 func TestStatusFollowsTheLoginAndTheHistory(t *testing.T) {

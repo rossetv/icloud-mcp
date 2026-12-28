@@ -35,11 +35,13 @@ type Status struct {
 	PublicKey string `json:"publicKey"`
 	Login     string `json:"login"`
 	History   string `json:"history"`
+	// Page: the server shows the status page. The keeper knows nothing of it.
+	Page bool `json:"page,omitempty"`
 }
 
 // Line gives StatusMark, the JSON and a newline.
 func (s Status) Line() string {
-	b, _ := json.Marshal(s) // strings, a bool and an int cannot fail
+	b, _ := json.Marshal(s) // strings, bools and an int cannot fail
 	return StatusMark + string(b) + "\n"
 }
 

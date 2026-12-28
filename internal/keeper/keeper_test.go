@@ -330,6 +330,29 @@ func TestAnUnreadableStateIsOnlyRemovedByRemoveLogin(t *testing.T) {
 	}
 }
 
+func TestALoginThatCannotBeReadIsSaidAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	if err := w.k.store.Update(func(s *state.State) error { s.Login = []byte(`{"other":1}`); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w.apple.set(func(a *fakeApple) { a.calls = nil })
+	for name, a := range map[string]findmy.Answer{
+		"health": w.ask(findmy.AskHealth),
+		"status": w.command(findmy.Request{Ask: findmy.AskStatus}),
+	} {
+		if a.Fault != findmy.FaultDamaged {
+			t.Errorf("%s: %q", name, a.Fault)
+		}
+	}
+	w.pass(time.Hour)
+	w.check()
+	if n := w.apple.total(); n != 0 {
+		t.Error("Apple was asked", n, "times")
+	}
+}
+
 func TestAStateTheDiskWillNotGiveIsNotRemoved(t *testing.T) {
 	w := newWorld(t)
 	w.signIn()

@@ -34,6 +34,9 @@ var (
 	errImpostor   = errors.New("another program answers under the keeper's name")
 )
 
+// pageOn is replaced by the tests, which must not read this Mac's config.json.
+var pageOn = func() bool { return findmy.PageOn(configPath) }
+
 // caller asks the running keeper through the commands' door.
 type caller struct {
 	requirement func() (string, error)
@@ -176,7 +179,7 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 
 	switch cmd.name {
 	case "status":
-		printStatus(stdout, a, time.Now())
+		printStatus(stdout, a, pageOn(), time.Now())
 		return exitDone
 	case "save-login":
 		switch a.Fault {
@@ -228,8 +231,8 @@ func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04 -07:0
 
 // printStatus says in lines for people how the keeper does, then in the marked
 // line for programs. Neither holds a device or a place.
-func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
-	s := findmy.Status{Wire: findmy.Wire, On: a.On, PublicKey: a.PublicKey, Login: findmy.LoginUnreadable, History: findmy.HistoryDamaged}
+func printStatus(w io.Writer, a findmy.Answer, page bool, now time.Time) {
+	s := findmy.Status{Wire: findmy.Wire, On: a.On, PublicKey: a.PublicKey, Login: findmy.LoginUnreadable, History: findmy.HistoryDamaged, Page: page}
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
 	if a.On {
 		line("Find My: on")
@@ -250,7 +253,7 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		line("Login: signed in on %s", stamp(h.SignedIn))
 	case findmy.FaultNotSignedIn:
 		s.Login = findmy.LoginNone
-		line("Login: none yet: run find-my-sign-in")
+		line("Login: none yet: sign in with Find My Sign-In")
 	case findmy.FaultTrouble, findmy.FaultNoNetwork:
 		s.Login = findmy.LoginTrouble
 		line("Login: signed in on %s, but the last try to ask Apple failed", stamp(h.SignedIn))
@@ -259,9 +262,9 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		line("Login: paused until %s, after too many renewals; it goes on by itself", stamp(a.Until))
 	case findmy.FaultEnded:
 		s.Login = findmy.LoginEnded
-		line("Login: ended on %s: run find-my-sign-in again", stamp(h.Ended))
+		line("Login: ended on %s: sign in again with Find My Sign-In", stamp(h.Ended))
 	default:
-		line("Login: cannot be read (damaged, or of another version): on the server's Mac, %s remove-login, then sign in again", keeperCommand)
+		line("Login: cannot be read (damaged, or of another version): sign in again with Find My Sign-In")
 	}
 	if !h.LastGood.IsZero() {
 		line("Apple last answered on %s", stamp(h.LastGood))

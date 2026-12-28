@@ -271,6 +271,9 @@ func (a toolAnswer) text() (s string) {
 	return s
 }
 
+// signRequest adds the tools' sign-in to what rpc sends.
+var signRequest = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+testToken) }
+
 // rpc asks the running app over HTTP, as Claude does.
 func rpc(t *testing.T, listen, method string, params any) json.RawMessage {
 	t.Helper()
@@ -283,7 +286,7 @@ func rpc(t *testing.T, listen, method string, params any) json.RawMessage {
 		t.Fatal(err)
 	}
 	req.Host = "mcp.example.com"
-	req.Header.Set("Authorization", "Bearer "+testToken)
+	signRequest(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := http.DefaultClient.Do(req)
@@ -564,10 +567,13 @@ func TestFindMyMemoryChild(t *testing.T) {
 	setMemoryLimit(os.LookupEnv)
 	auditLog := ownContainer(t)
 	st := starter{
-		load:      func() (config.Config, error) { return findConfig(t, listen, auditLog, mode == "on", "invented"), nil },
+		load: func() (config.Config, error) {
+			return pageConfig(t, listen, auditLog, mode != "off", mode == "page"), nil
+		},
 		openAudit: auditOpener,
 		keeper:    func(string) findmy.Caller { return canned{} },
 		words:     inventedWords,
+		access:    teamFromEnv(t).access,
 	}
 	if err := serve(t.Context(), st, granted(), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
@@ -605,11 +611,15 @@ func TestMeasureFindMyMemory(t *testing.T) {
 		pid          int
 	}
 	var children []child
+	team := newTeam(t)
+	own := signRequest
+	t.Cleanup(func() { signRequest = own })
+	signRequest = func(r *http.Request) { r.Header.Set(assertionHeader, team.token(t, toolsAudience, "sam@example.com")) }
 	for range 3 {
-		for _, mode := range []string{"off", "on"} {
+		for _, mode := range []string{"off", "on", "page"} {
 			listen := freeAddress(t)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestFindMyMemoryChild$")
-			cmd.Env = append(os.Environ(), "ICLOUD_MCP_CHILD_FINDMY="+mode, "ICLOUD_MCP_CHILD_LISTEN="+listen, "TMPDIR="+t.TempDir())
+			cmd.Env = append(os.Environ(), "ICLOUD_MCP_CHILD_FINDMY="+mode, "ICLOUD_MCP_CHILD_LISTEN="+listen, "TMPDIR="+t.TempDir(), "ICLOUD_MCP_CHILD_KEY="+team.pem())
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -632,6 +642,14 @@ func TestMeasureFindMyMemory(t *testing.T) {
 		for range 20 {
 			rpc(t, c.listen, "tools/list", map[string]any{})
 		}
+		for range 20 {
+			if c.mode != "page" {
+				break
+			}
+			if code, body := get(t, c.listen, team.token(t, pageAudience, "sam@example.com"), nil); code != http.StatusOK {
+				t.Fatal(code, body)
+			}
+		}
 		for i := range 20 {
 			if c.mode == "off" {
 				break
@@ -653,5 +671,6 @@ func TestMeasureFindMyMemory(t *testing.T) {
 	for _, c := range children {
 		got[c.mode] = append(got[c.mode], footprint(t, c.pid))
 	}
-	t.Logf("phys_footprint in MiB after 20 questions and two idle minutes: off %v, on %v", got["off"], got["on"])
+	t.Logf("phys_footprint in MiB after 20 questions and two idle minutes: off %v, on %v, on with the page %v",
+		got["off"], got["on"], got["page"])
 }

@@ -197,7 +197,8 @@ are not downloaded to this Mac.
 
 **Find My**: `findmy_devices` gives each location with its age, and names the place only for a device you name.
 `findmy_locate` makes one device find itself again. `findmy_history` and `findmy_last_visit` answer from what was
-recorded on your server, so they know nothing from before it was set up. Places are named by Apple Maps.
+recorded on your server, so they know nothing from before it was set up. Places are named by Apple Maps. When the login
+is missing or has ended, Claude says to open Find My Sign-In, and gives no link or address.
 [What it records and its limits](find-my.md).
 
 **Messages**: `messages_send_file` sends files up to 10 MB. Its temporary copy is removed 2 minutes after the send, or

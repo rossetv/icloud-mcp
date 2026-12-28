@@ -42,8 +42,8 @@ const (
 
 // The words for how things stand.
 const (
-	endedWords       = "the Find My login has ended and nothing is being recorded: the owner has to run find-my-sign-in on their computer again. History can still be asked."
-	notSignedInWords = "there is no Find My login yet, so nothing is being recorded: the owner has to run find-my-sign-in on their computer. History can still be asked."
+	endedWords       = "the Find My login has ended and nothing is being recorded: the owner has to open Find My Sign-In on their Mac and sign in there. History can still be asked."
+	notSignedInWords = "there is no Find My login yet, so nothing is being recorded: the owner has to open Find My Sign-In on their Mac and sign in there. History can still be asked."
 	noKeeperWords    = "Find My is switched on, but its keeper is not set up on this Mac: the owner has to run the installer's --find-my step (docs/find-my.md)"
 )
 

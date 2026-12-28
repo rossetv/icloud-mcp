@@ -1,200 +1,267 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="830" height="672" viewBox="0 0 830 672" role="img" aria-label="You sign in on Apple’s page in a temporary Chrome window on your laptop. The login is locked there with a key that only the keeper can open, and goes over ssh to the server’s Mac. The keeper, a small program under a user of its own, holds the login and the encrypted history. Every 5 minutes it asks Find My where the devices are, every 30 it asks the iPhones for a fresh location. Claude asks the server, the server asks the keeper, and gets places and times, never the login."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="986" viewBox="0 0 830 986" role="img" aria-label="Once, you get the app, Find My Sign-In: it comes from the project’s release on GitHub and is checked on your laptop, and the server gives only a short code with its name, key and version. Then the page shows how Find My is, and its button opens the app. The app asks first, then opens a temporary Chrome window on www.icloud.com, where you sign in to Apple. The login is locked on the laptop with a key that only the keeper can open, and goes over ssh to the server’s Mac. The page and Cloudflare never see your password or your login. The keeper, a small program under a user of its own, holds the login and the encrypted history. Every 5 minutes it asks Find My where the devices are, every 30 it asks the iPhones for a fresh location. Claude asks the server, the server asks the keeper, and gets places and times, never the login."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
 .f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
 .c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
 .tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
-.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8.3s linear infinite}
-@keyframes k0{0%,6.03%{opacity:0}8.44%,12.06%{opacity:1}14.47%,100%{opacity:0}}@keyframes k1{0%,10.85%{opacity:0;stroke-dashoffset:42}11.09%{opacity:1;stroke-dashoffset:42}13.83%,17.45%{opacity:1;stroke-dashoffset:0}21.06%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,10.85%{transform:translate(143px,330px);opacity:0}11.21%{transform:translate(143px,330px);opacity:1}13.83%{transform:translate(143px,372px);opacity:1}16.24%,100%{transform:translate(143px,372px);opacity:0}}@keyframes k3{0%,13.83%{opacity:0}16.24%,19.86%{opacity:1}22.27%,100%{opacity:0}}@keyframes k4{0%,18.65%{opacity:0;stroke-dashoffset:269.5}18.89%{opacity:1;stroke-dashoffset:269.5}24.76%,28.38%{opacity:1;stroke-dashoffset:0}32%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,18.65%{transform:translate(246px,408px);opacity:0}19.01%{transform:translate(246px,408px);opacity:1}19.88%{transform:translate(287px,408px);opacity:1}20.04%{transform:translate(293.8px,405.8px);opacity:1}20.19%{transform:translate(296px,399px);opacity:1}23.33%{transform:translate(296px,252px);opacity:1}23.49%{transform:translate(298.3px,245.3px);opacity:1}23.63%{transform:translate(305px,243px);opacity:1}24.76%{transform:translate(358px,243px);opacity:1}27.17%,100%{transform:translate(358px,243px);opacity:0}}@keyframes k6{0%,24.76%{opacity:0}27.17%,30.79%{opacity:1}33.2%,100%{opacity:0}}@keyframes k7{0%,34.41%{opacity:0;stroke-dashoffset:98}34.65%{opacity:1;stroke-dashoffset:98}38.13%,41.75%{opacity:1;stroke-dashoffset:0}45.37%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,34.41%{transform:translate(592px,244px);opacity:0}34.77%{transform:translate(592px,244px);opacity:1}38.13%{transform:translate(690px,244px);opacity:1}40.55%,100%{transform:translate(690px,244px);opacity:0}}@keyframes k9{0%,38.13%{opacity:0}40.55%,44.16%{opacity:1}46.57%,100%{opacity:0}}@keyframes k10{0%,42.96%{opacity:0;stroke-dashoffset:98}43.2%{opacity:1;stroke-dashoffset:98}46.57%,50.19%{opacity:1;stroke-dashoffset:0}53.81%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,42.96%{transform:translate(690px,244px);opacity:0}43.32%{transform:translate(690px,244px);opacity:1}46.57%{transform:translate(592px,244px);opacity:1}48.98%,100%{transform:translate(592px,244px);opacity:0}}@keyframes k12{0%,46.57%{opacity:0}48.98%,52.6%{opacity:1}55.01%,100%{opacity:0}}@keyframes k13{0%,56.22%{opacity:0}58.63%,62.25%{opacity:1}64.66%,100%{opacity:0}}@keyframes k14{0%,61.04%{opacity:0;stroke-dashoffset:54}61.28%{opacity:1;stroke-dashoffset:54}64.18%,67.79%{opacity:1;stroke-dashoffset:0}71.41%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,61.04%{transform:translate(440px,498px);opacity:0}61.4%{transform:translate(440px,498px);opacity:1}64.18%{transform:translate(440px,444px);opacity:1}66.59%,100%{transform:translate(440px,444px);opacity:0}}@keyframes k16{0%,64.18%{opacity:0}66.59%,69%{opacity:1}71.41%,100%{opacity:0}}@keyframes k17{0%,67.79%{opacity:0;stroke-dashoffset:50}68.03%{opacity:1;stroke-dashoffset:50}70.88%,74.5%{opacity:1;stroke-dashoffset:0}78.11%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,67.79%{transform:translate(440px,388px);opacity:0}68.15%{transform:translate(440px,388px);opacity:1}70.88%{transform:translate(440px,338px);opacity:1}73.29%,100%{transform:translate(440px,338px);opacity:0}}@keyframes k19{0%,70.88%{opacity:0}73.29%,75.7%{opacity:1}78.11%,100%{opacity:0}}@keyframes k20{0%,74.5%{opacity:0;stroke-dashoffset:50}74.74%{opacity:1;stroke-dashoffset:50}77.57%,81.19%{opacity:1;stroke-dashoffset:0}84.8%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,74.5%{transform:translate(470px,338px);opacity:0}74.86%{transform:translate(470px,338px);opacity:1}77.57%{transform:translate(470px,388px);opacity:1}79.98%,100%{transform:translate(470px,388px);opacity:0}}@keyframes k22{0%,77.57%{opacity:0;stroke-dashoffset:54}77.81%{opacity:1;stroke-dashoffset:54}80.7%,84.32%{opacity:1;stroke-dashoffset:0}87.94%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k23{0%,77.57%{transform:translate(470px,444px);opacity:0}77.93%{transform:translate(470px,444px);opacity:1}80.7%{transform:translate(470px,498px);opacity:1}83.12%,100%{transform:translate(470px,498px);opacity:0}}@keyframes k24{0%,80.7%{opacity:0}83.12%,86.73%{opacity:1}89.14%,100%{opacity:0}}@keyframes k25{0%,85.53%{opacity:0}87.94%,91.56%{opacity:1}93.97%,100%{opacity:0}}@keyframes k26{0%,6.03%{opacity:0}8.44%,30.79%{opacity:1}33.2%,100%{opacity:0}}@keyframes k27{0%,34.41%{opacity:0}36.82%,52.6%{opacity:1}55.01%,100%{opacity:0}}@keyframes k28{0%,56.22%{opacity:0}58.63%,91.56%{opacity:1}93.97%,100%{opacity:0}}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:9s linear infinite}
+@keyframes k0{0%,5.56%{opacity:0}7.78%,10.56%{opacity:1}12.78%,100%{opacity:0}}@keyframes k1{0%,9.44%{opacity:0;stroke-dashoffset:34}9.67%{opacity:1;stroke-dashoffset:34}12.22%,15.56%{opacity:1;stroke-dashoffset:0}18.89%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,9.44%{transform:translate(262px,410px);opacity:0}9.78%{transform:translate(262px,410px);opacity:1}12.22%{transform:translate(296px,410px);opacity:1}14.44%,100%{transform:translate(296px,410px);opacity:0}}@keyframes k3{0%,12.22%{opacity:0}14.44%,17.22%{opacity:1}19.44%,100%{opacity:0}}@keyframes k4{0%,16.11%{opacity:0;stroke-dashoffset:34}16.33%{opacity:1;stroke-dashoffset:34}18.89%,22.22%{opacity:1;stroke-dashoffset:0}25.56%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,16.11%{transform:translate(534px,410px);opacity:0}16.44%{transform:translate(534px,410px);opacity:1}18.89%{transform:translate(568px,410px);opacity:1}21.11%,100%{transform:translate(568px,410px);opacity:0}}@keyframes k6{0%,18.89%{opacity:0}21.11%,23.89%{opacity:1}26.11%,100%{opacity:0}}@keyframes k7{0%,22.78%{opacity:0;stroke-dashoffset:34}23%{opacity:1;stroke-dashoffset:34}25.56%,28.89%{opacity:1;stroke-dashoffset:0}32.22%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,22.78%{transform:translate(720px,442px);opacity:0}23.11%{transform:translate(720px,442px);opacity:1}25.56%{transform:translate(720px,476px);opacity:1}27.78%,100%{transform:translate(720px,476px);opacity:0}}@keyframes k9{0%,25.56%{opacity:0}27.78%,30.56%{opacity:1}32.78%,100%{opacity:0}}@keyframes k10{0%,29.44%{opacity:0;stroke-dashoffset:98}29.67%{opacity:1;stroke-dashoffset:98}33.33%,36.67%{opacity:1;stroke-dashoffset:0}40%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,29.44%{transform:translate(494px,534px);opacity:0}29.78%{transform:translate(494px,534px);opacity:1}33.33%{transform:translate(494px,632px);opacity:1}35.56%,100%{transform:translate(494px,632px);opacity:0}}@keyframes k12{0%,33.33%{opacity:0}35.56%,38.33%{opacity:1}40.56%,100%{opacity:0}}@keyframes k13{0%,41.67%{opacity:0;stroke-dashoffset:100}41.89%{opacity:1;stroke-dashoffset:100}45%,48.33%{opacity:1;stroke-dashoffset:0}51.67%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,41.67%{transform:translate(590px,678px);opacity:0}42%{transform:translate(590px,678px);opacity:1}45%{transform:translate(690px,678px);opacity:1}47.22%,100%{transform:translate(690px,678px);opacity:0}}@keyframes k15{0%,45%{opacity:0}47.22%,50%{opacity:1}52.22%,100%{opacity:0}}@keyframes k16{0%,48.89%{opacity:0;stroke-dashoffset:100}49.11%{opacity:1;stroke-dashoffset:100}52.22%,55.56%{opacity:1;stroke-dashoffset:0}58.89%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k17{0%,48.89%{transform:translate(690px,678px);opacity:0}49.22%{transform:translate(690px,678px);opacity:1}52.22%{transform:translate(590px,678px);opacity:1}54.44%,100%{transform:translate(590px,678px);opacity:0}}@keyframes k18{0%,52.22%{opacity:0}54.44%,57.22%{opacity:1}59.44%,100%{opacity:0}}@keyframes k19{0%,60.56%{opacity:0}62.78%,65.56%{opacity:1}67.78%,100%{opacity:0}}@keyframes k20{0%,64.44%{opacity:0;stroke-dashoffset:80}64.67%{opacity:1;stroke-dashoffset:80}67.78%,71.11%{opacity:1;stroke-dashoffset:0}74.44%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,64.44%{transform:translate(100px,812px);opacity:0}64.78%{transform:translate(100px,812px);opacity:1}67.78%{transform:translate(100px,732px);opacity:1}70%,100%{transform:translate(100px,732px);opacity:0}}@keyframes k22{0%,67.78%{opacity:0}70%,71.67%{opacity:1}73.89%,100%{opacity:0}}@keyframes k23{0%,70.56%{opacity:0;stroke-dashoffset:84}70.78%{opacity:1;stroke-dashoffset:84}73.89%,77.22%{opacity:1;stroke-dashoffset:0}80.56%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k24{0%,70.56%{transform:translate(202px,676px);opacity:0}70.89%{transform:translate(202px,676px);opacity:1}73.89%{transform:translate(286px,676px);opacity:1}76.11%,100%{transform:translate(286px,676px);opacity:0}}@keyframes k25{0%,73.89%{opacity:0}76.11%,77.78%{opacity:1}80%,100%{opacity:0}}@keyframes k26{0%,76.67%{opacity:0;stroke-dashoffset:84}76.89%{opacity:1;stroke-dashoffset:84}80%,83.33%{opacity:1;stroke-dashoffset:0}86.67%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k27{0%,76.67%{transform:translate(286px,708px);opacity:0}77%{transform:translate(286px,708px);opacity:1}80%{transform:translate(202px,708px);opacity:1}82.22%,100%{transform:translate(202px,708px);opacity:0}}@keyframes k28{0%,80%{opacity:0;stroke-dashoffset:80}80.22%{opacity:1;stroke-dashoffset:80}83.33%,86.67%{opacity:1;stroke-dashoffset:0}90%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k29{0%,80%{transform:translate(130px,732px);opacity:0}80.33%{transform:translate(130px,732px);opacity:1}83.33%{transform:translate(130px,812px);opacity:1}85.56%,100%{transform:translate(130px,812px);opacity:0}}@keyframes k30{0%,83.33%{opacity:0}85.56%,88.33%{opacity:1}90.56%,100%{opacity:0}}@keyframes k31{0%,87.22%{opacity:0}89.44%,92.22%{opacity:1}94.44%,100%{opacity:0}}@keyframes k32{0%,5.56%{opacity:0}7.78%,38.33%{opacity:1}40.56%,100%{opacity:0}}@keyframes k33{0%,41.67%{opacity:0}43.89%,57.22%{opacity:1}59.44%,100%{opacity:0}}@keyframes k34{0%,60.56%{opacity:0}62.78%,92.22%{opacity:1}94.44%,100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
-<rect x=".5" y=".5" width="829" height="671" rx="14" class="page"/>
+<rect x=".5" y=".5" width="829" height="985" rx="14" class="page"/>
 <text x="24" y="40" textLength="436.1" class="f-title c-ink">Claude sees places, never your Apple login</text>
 <text x="24" y="63" textLength="541.8" class="f-sub c-quiet">You lock the login on your laptop. Only the keeper on the server’s Mac can open it.</text>
 <circle cx="29" cy="85.8" r="4" class="solid-blue"/>
-<g class="play" style="animation-name:k26">
+<g class="play" style="animation-name:k32">
 <circle cx="29" cy="85.8" r="7.5" class="ring l-blue"/>
 </g>
 <text x="43" y="90" textLength="228.7" class="f-label c-blue">You lock the login; the keeper opens it.</text>
 <circle cx="302.7" cy="85.8" r="4" class="solid-pink"/>
-<g class="play" style="animation-name:k27">
+<g class="play" style="animation-name:k33">
 <circle cx="302.7" cy="85.8" r="7.5" class="ring l-pink"/>
 </g>
 <text x="316.7" y="90" textLength="148.7" class="f-label c-pink">The keeper asks Find My.</text>
 <circle cx="496.4" cy="85.8" r="4" class="solid-orange"/>
-<g class="play" style="animation-name:k28">
+<g class="play" style="animation-name:k34">
 <circle cx="496.4" cy="85.8" r="7.5" class="ring l-orange"/>
 </g>
 <text x="510.4" y="90" textLength="236.3" class="f-label c-orange">Claude asks, and gets places and times.</text>
 <g transform="translate(0 28)">
-<rect x="24" y="98" width="238" height="362" rx="14" class="tint-blue"/>
-<rect x="40" y="125.5" width="206" height="206" rx="10" class="shade"/>
-<rect x="40" y="124" width="206" height="206" rx="10" class="card"/>
-<path d="M40 150h206" class="line" style="stroke:var(--edge)"/>
-<circle cx="54" cy="137.500" r="3.800" class="solid-red"/>
-<circle cx="67" cy="137.500" r="3.800" class="solid-yellow"/>
-<circle cx="80" cy="137.500" r="3.800" class="solid-green"/>
-<text x="166" y="141.5" text-anchor="middle" textLength="72.2" class="f-file c-quiet">icloud.com</text>
-<rect x="128" y="160" width="30" height="30" rx="8.4" class="solid-blue"/>
-<g transform="translate(133.4 165.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
-<text x="143" y="209" text-anchor="middle" textLength="129.6" class="f-bold c-ink">Apple’s sign-in page</text>
-<rect x="58" y="220" width="170" height="26" rx="6" class="tint-grey"/>
-<text x="68" y="237.2" textLength="109.1" class="f-small c-quiet">sam@example.com</text>
-<rect x="58" y="252" width="170" height="26" rx="6" class="tint-grey"/>
-<circle cx="72" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="81" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="90" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="99" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="108" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="117" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="126" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<circle cx="135" cy="265" r="2.600" style="fill:var(--quiet)"/>
-<text x="143" y="299" text-anchor="middle" textLength="129.5" class="f-small c-quiet">in a temporary Chrome</text>
-<text x="143" y="315" text-anchor="middle" textLength="42.8" class="f-small c-quiet">window</text>
-<path d="M143 330L143 372" class="line"/>
-<path d="M139.4 367.2L143 372L146.6 367.2" class="line"/>
-<text x="155" y="353" textLength="65.8" class="f-small c-quiet">locked here</text>
-<rect x="40" y="373.5" width="206" height="72" rx="10" class="shade"/>
-<rect x="40" y="372" width="206" height="72" rx="10" class="tint-green"/>
-<rect x="52" y="393" width="30" height="30" rx="8.4" class="solid-green"/>
-<g transform="translate(57.4 398.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
-<text x="92" y="396" textLength="112.5" class="f-bold c-ink">Your login, locked</text>
-<text x="92" y="412.5" textLength="110.7" class="f-small c-quiet">only the keeper has</text>
-<text x="92" y="429" textLength="115.5" class="f-small c-quiet">the key that opens it</text>
-<rect x="330" y="98" width="278" height="362" rx="14" class="tint-grey"/>
-<rect x="346" y="125.5" width="246" height="214" rx="12" class="shade"/>
-<rect x="346" y="124" width="246" height="214" rx="12" class="tint-purple"/>
-<rect x="358" y="136" width="36" height="36" rx="10.1" class="solid-purple"/>
-<g transform="translate(364.5 142.5) scale(0.96)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
-<text x="406" y="151" textLength="81" class="f-head c-ink">The keeper</text>
-<text x="406" y="168" textLength="90.5" class="f-small c-quiet">a small program</text>
-<rect x="358" y="182" width="222" height="26" rx="13" class="card"/>
-<g transform="translate(368 187) scale(0.667)" class="icon s-purple"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
-<text x="390" y="199.5" textLength="142.9" class="f-label c-purple">runs as a user of its own</text>
-<rect x="358" y="219.5" width="222" height="50" rx="10" class="shade"/>
-<rect x="358" y="218" width="222" height="50" rx="10" class="card"/>
-<rect x="368" y="228" width="30" height="30" rx="8.4" class="solid-green"/>
-<g transform="translate(373.4 233.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
-<text x="410" y="239" textLength="58.3" class="f-bold c-ink">The login</text>
-<text x="410" y="255.5" textLength="98.1" class="f-small c-quiet">opened only here</text>
-<g transform="translate(544 232) scale(1)" class="icon s-green"><circle cx="7.500" cy="12" r="4"/><path d="M11.500 12H21M16.500 12v3.500M20.500 12v3"/></g>
-<rect x="358" y="277.5" width="222" height="50" rx="10" class="shade"/>
-<rect x="358" y="276" width="222" height="50" rx="10" class="card"/>
-<rect x="368" y="286" width="30" height="30" rx="8.4" class="solid-yellow"/>
-<g transform="translate(373.4 291.4) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
-<text x="410" y="297" textLength="71.6" class="f-bold c-ink">The history</text>
-<text x="410" y="313.5" textLength="57.5" class="f-small c-quiet">encrypted</text>
-<rect x="346" y="389.5" width="246" height="56" rx="10" class="shade"/>
-<rect x="346" y="388" width="246" height="56" rx="10" class="card"/>
-<rect x="358" y="401" width="30" height="30" rx="8.4" class="solid-grey"/>
-<g transform="translate(363.4 406.4) scale(0.8)" class="icon s-white"><path d="M3.500 5h17v11.500h-17zM12 16.500V20M8.500 20h7"/></g>
-<text x="398" y="412.3" textLength="143.7" class="f-bold c-ink">iCloud MCP, the server</text>
-<text x="398" y="428.8" textLength="111.9" class="f-small c-quiet">never gets the login</text>
-<path d="M246 408L287 408Q296 408 296 399L296 252Q296 243 305 243L358 243" class="line"/>
-<path d="M353.2 239.4L358 243L353.2 246.6" class="line"/>
-<text x="296" y="426" text-anchor="middle" textLength="47.4" class="f-small c-quiet">over ssh</text>
-<rect x="690" y="125.5" width="116" height="214" rx="12" class="shade"/>
-<rect x="690" y="124" width="116" height="214" rx="12" class="tint-pink"/>
-<rect x="730" y="136" width="36" height="36" rx="10.1" class="solid-pink"/>
-<g transform="translate(736.5 142.5) scale(0.96)" class="icon s-white"><path d="M12 21c-4-5-7-8-7-11.600a7 7 0 0 1 14 0C19 13 16 16 12 21z"/><circle cx="12" cy="9.500" r="2.400"/></g>
-<text x="748" y="191" text-anchor="middle" textLength="56.7" class="f-head c-ink">Find My</text>
-<text x="748" y="207" text-anchor="middle" textLength="47" class="f-small c-quiet">at Apple</text>
-<text x="748" y="240" text-anchor="middle" textLength="55.7" class="f-small c-ink">where are</text>
-<text x="748" y="255" text-anchor="middle" textLength="71.2" class="f-small c-ink">the devices?</text>
-<text x="748" y="295" text-anchor="middle" textLength="58.4" class="f-small c-ink">iPhones, a</text>
-<text x="748" y="310" text-anchor="middle" textLength="83.3" class="f-small c-ink">fresh location?</text>
-<path d="M592 244L690 244" class="line"/>
-<path d="M685.2 240.4L690 244L685.2 247.6" class="line"/>
-<path d="M596.8 240.4L592 244L596.8 247.6" class="line"/>
-<path d="M592 299L690 299" class="line"/>
-<path d="M685.2 295.4L690 299L685.2 302.6" class="line"/>
-<path d="M596.8 295.4L592 299L596.8 302.6" class="line"/>
-<text x="649" y="235" text-anchor="middle" textLength="65.6" class="f-small c-quiet">every 5 min</text>
-<text x="649" y="290" text-anchor="middle" textLength="73.2" class="f-small c-quiet">every 30 min</text>
-<path d="M440 388L440 338" class="line"/>
-<path d="M436.4 342.8L440 338L443.6 342.8" class="line"/>
-<text x="428" y="367" text-anchor="end" textLength="25.5" class="f-small c-quiet">asks</text>
-<path d="M470 338L470 388" class="line"/>
-<path d="M466.4 383.2L470 388L473.6 383.2" class="line"/>
-<text x="482" y="367" textLength="74.7" class="f-small c-quiet">places, times</text>
-<path d="M440 498L440 444" class="line"/>
-<path d="M436.4 448.8L440 444L443.6 448.8" class="line"/>
-<text x="428" y="481" text-anchor="end" textLength="25.5" class="f-small c-quiet">asks</text>
-<path d="M470 444L470 498" class="line"/>
-<path d="M466.4 493.2L470 498L473.6 493.2" class="line"/>
-<text x="482" y="481" textLength="194.3" class="f-label c-green">places and times, never the login</text>
-<rect x="24" y="498" width="782" height="122" rx="14" class="tint-orange"/>
-<rect x="40" y="527" width="26" height="26" rx="7.3" class="solid-blue"/>
-<g transform="translate(44.7 531.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
-<rect x="74" y="524" width="189.5" height="32" rx="12" class="tint-blue"/>
-<text x="168.8" y="544.5" text-anchor="middle" textLength="144.2" class="f-text c-ink">Where is Sam’s iPhone?</text>
-<rect x="40" y="573" width="26" height="26" rx="7.3" class="solid-orange"/>
-<g transform="translate(44.7 577.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
-<rect x="74" y="570" width="240" height="32" rx="12" class="tint-orange"/>
-<text x="194" y="590.5" text-anchor="middle" textLength="189.2" class="f-text c-ink">At Central Station, since 09:05.</text>
-<rect x="420" y="517.5" width="370" height="88" rx="10" class="shade"/>
-<rect x="420" y="516" width="370" height="88" rx="10" class="card"/>
-<path d="M456 583H640" class="line dash"/>
-<path d="M456 583c-7-9-13-15-13-24a13 13 0 0 1 26 0c0 9-6 15-13 24z" class="solid-grey"/><circle cx="456" cy="559" r="5" class="on-page"/>
-<text x="476" y="557" textLength="113.9" class="f-bold c-ink">12 Example Street</text>
-<text x="476" y="574" textLength="61.8" class="f-small c-quiet">until 08:40</text>
-<path d="M640 583c-7-9-13-15-13-24a13 13 0 0 1 26 0c0 9-6 15-13 24z" class="solid-pink"/><circle cx="640" cy="559" r="5" class="on-page"/>
-<text x="660" y="557" textLength="95" class="f-bold c-ink">Central Station</text>
-<text x="660" y="574" textLength="66.9" class="f-small c-quiet">since 09:05</text>
+<rect x="24" y="98" width="782" height="96" rx="14" class="tint-grey"/>
+<rect x="40" y="117.5" width="206" height="66" rx="10" class="shade"/>
+<rect x="40" y="116" width="206" height="66" rx="10" class="card"/>
+<rect x="52" y="134" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(57.4 139.4) scale(0.8)" class="icon s-white"><path d="M12 3.4l7.600 4.200v8.800L12 20.600l-7.600-4.200V7.600zM4.400 7.600L12 11.800l7.600-4.200M12 11.800v8.800"/></g>
+<text x="92" y="137" textLength="51.1" class="f-bold c-ink">The app</text>
+<text x="92" y="153.5" textLength="100.4" class="f-small c-quiet">from the project’s</text>
+<text x="92" y="170" textLength="101.3" class="f-small c-quiet">release on GitHub</text>
+<rect x="312" y="117.5" width="206" height="66" rx="10" class="shade"/>
+<rect x="312" y="116" width="206" height="66" rx="10" class="tint-blue"/>
+<rect x="324" y="134" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(329.4 139.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="364" y="145.3" textLength="72.4" class="f-bold c-ink">Your laptop</text>
+<text x="364" y="161.8" textLength="111.9" class="f-small c-quiet">checks the app first</text>
+<rect x="584" y="117.5" width="206" height="66" rx="10" class="shade"/>
+<rect x="584" y="116" width="206" height="66" rx="10" class="card"/>
+<rect x="596" y="134" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(601.4 139.4) scale(0.8)" class="icon s-white"><path d="M3.500 5h17v11.500h-17zM12 16.500V20M8.500 20h7"/></g>
+<text x="636" y="137" textLength="80.5" class="f-bold c-ink">A short code</text>
+<text x="636" y="153.5" textLength="126.7" class="f-small c-quiet">all the server gives: its</text>
+<text x="636" y="170" textLength="104.3" class="f-small c-quiet">name, key, version</text>
+<path d="M246 149L312 149" class="line"/>
+<path d="M307.2 145.4L312 149L307.2 152.6" class="line"/>
+<path d="M584 149L518 149" class="line"/>
+<path d="M522.8 145.4L518 149L522.8 152.6" class="line"/>
+<rect x="24" y="228" width="782" height="322" rx="14" class="tint-blue"/>
+<text x="151" y="266" text-anchor="middle" textLength="159.4" class="f-bold c-ink">The page: how Find My is</text>
+<text x="415" y="266" text-anchor="middle" textLength="112.5" class="f-bold c-ink">The app asks first</text>
+<text x="679" y="266" text-anchor="middle" textLength="183.6" class="f-bold c-ink">A temporary Chrome window</text>
+<rect x="40" y="279.5" width="222" height="164" rx="10" class="shade"/>
+<rect x="40" y="278" width="222" height="164" rx="10" class="card"/>
+<path d="M40 304h222" class="line" style="stroke:var(--edge)"/>
+<circle cx="54" cy="291.5" r="3.800" class="solid-red"/>
+<circle cx="67" cy="291.5" r="3.800" class="solid-yellow"/>
+<circle cx="80" cy="291.5" r="3.800" class="solid-green"/>
+<text x="171" y="295.5" text-anchor="middle" textLength="108.4" class="f-file c-quiet">mcp.example.com</text>
+<text x="56" y="331" textLength="56.7" class="f-head c-ink">Find My</text>
+<rect x="56" y="343" width="96" height="24" rx="12" class="tint-red"/>
+<text x="104" y="359.3" text-anchor="middle" textLength="72.4" class="f-label c-red">Login ended</text>
+<rect x="56" y="396" width="118" height="28" rx="7" class="solid-blue"/>
+<text x="115" y="414.3" text-anchor="middle" textLength="75.3" class="f-label c-white">Sign in again</text>
+<rect x="296" y="279.5" width="238" height="164" rx="10" class="shade"/>
+<rect x="296" y="278" width="238" height="164" rx="10" class="card"/>
+<rect x="312" y="292" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(317.4 297.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="354" y="311.5" textLength="98.9" class="f-bold c-ink">Find My Sign-In</text>
+<text x="312" y="346" textLength="118.4" class="f-small c-ink">Sign in to Find My on</text>
+<text x="312" y="362.5" textLength="118.9" class="f-small c-ink">server.example.com?</text>
+<rect x="303" y="396" width="58" height="28" rx="7" class="solid-blue"/>
+<text x="332" y="414.3" text-anchor="middle" textLength="40.5" class="f-label c-white">Cancel</text>
+<rect x="367" y="396" width="98" height="28" rx="7" class="tint-grey"/>
+<text x="416" y="414.3" text-anchor="middle" textLength="80" class="f-label c-ink">Remove login</text>
+<rect x="471" y="396" width="56" height="28" rx="7" class="tint-grey"/>
+<text x="499" y="414.3" text-anchor="middle" textLength="40" class="f-label c-ink">Sign in</text>
+<rect x="568" y="279.5" width="222" height="164" rx="10" class="shade"/>
+<rect x="568" y="278" width="222" height="164" rx="10" class="card"/>
+<path d="M568 304h222" class="line" style="stroke:var(--edge)"/>
+<circle cx="582" cy="291.5" r="3.800" class="solid-red"/>
+<circle cx="595" cy="291.5" r="3.800" class="solid-yellow"/>
+<circle cx="608" cy="291.5" r="3.800" class="solid-green"/>
+<text x="699" y="295.5" text-anchor="middle" textLength="101.1" class="f-file c-quiet">www.icloud.com</text>
+<text x="679" y="331" text-anchor="middle" textLength="129.6" class="f-bold c-ink">Apple’s sign-in page</text>
+<rect x="594" y="350" width="170" height="28" rx="6" class="tint-grey"/>
+<text x="604" y="368.2" textLength="109.1" class="f-small c-quiet">sam@example.com</text>
+<rect x="594" y="388" width="170" height="28" rx="6" class="tint-grey"/>
+<circle cx="608" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="617" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="626" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="635" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="644" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="653" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="662" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<circle cx="671" cy="402" r="2.600" style="fill:var(--quiet)"/>
+<path d="M262 410L296 410" class="line"/>
+<path d="M291.2 406.4L296 410L291.2 413.6" class="line"/>
+<path d="M534 410L568 410" class="line"/>
+<path d="M563.2 406.4L568 410L563.2 413.6" class="line"/>
+<rect x="430" y="477.5" width="360" height="58" rx="10" class="shade"/>
+<rect x="430" y="476" width="360" height="58" rx="10" class="tint-green"/>
+<rect x="442" y="490" width="30" height="30" rx="8.4" class="solid-green"/>
+<g transform="translate(447.4 495.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="482" y="501.3" textLength="112.5" class="f-bold c-ink">Your login, locked</text>
+<text x="482" y="517.8" textLength="229.6" class="f-small c-quiet">only the keeper has the key that opens it</text>
+<path d="M720 442L720 476" class="line"/>
+<path d="M716.4 471.2L720 476L723.6 471.2" class="line"/>
+<text x="708" y="463" text-anchor="end" textLength="65.8" class="f-small c-quiet">locked here</text>
+<g transform="translate(40 493) scale(1)" class="icon s-green"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="74" y="501" textLength="204.7" class="f-label c-green">The page and Cloudflare never see</text>
+<text x="74" y="517.5" textLength="167.7" class="f-label c-green">your password or your login.</text>
+<rect x="24" y="598" width="582" height="176" rx="14" class="tint-grey"/>
+<rect x="40" y="653.5" width="162" height="80" rx="10" class="shade"/>
+<rect x="40" y="652" width="162" height="80" rx="10" class="card"/>
+<rect x="52" y="677" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(57.4 682.4) scale(0.8)" class="icon s-white"><path d="M3.500 5h17v11.500h-17zM12 16.500V20M8.500 20h7"/></g>
+<text x="92" y="680" textLength="73.4" class="f-bold c-ink">iCloud MCP</text>
+<text x="92" y="696.5" textLength="94.7" class="f-small c-quiet">the server, never</text>
+<text x="92" y="713" textLength="77.1" class="f-small c-quiet">gets the login</text>
+<rect x="286" y="621.5" width="304" height="138" rx="12" class="shade"/>
+<rect x="286" y="620" width="304" height="138" rx="12" class="tint-purple"/>
+<rect x="298" y="632" width="36" height="36" rx="10.1" class="solid-purple"/>
+<g transform="translate(304.5 638.5) scale(0.96)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="298" y="690" textLength="81" class="f-head c-ink">The keeper</text>
+<text x="298" y="708" textLength="84.8" class="f-small c-quiet">a program with</text>
+<text x="298" y="724" textLength="68.1" class="f-small c-quiet">its own user</text>
+<rect x="398" y="633.5" width="180" height="53" rx="10" class="shade"/>
+<rect x="398" y="632" width="180" height="53" rx="10" class="card"/>
+<rect x="410" y="643.5" width="30" height="30" rx="8.4" class="solid-green"/>
+<g transform="translate(415.4 648.9) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="450" y="654.8" textLength="58.3" class="f-bold c-ink">The login</text>
+<text x="450" y="671.3" textLength="98.1" class="f-small c-quiet">opened only here</text>
+<rect x="398" y="694.5" width="180" height="53" rx="10" class="shade"/>
+<rect x="398" y="693" width="180" height="53" rx="10" class="card"/>
+<rect x="410" y="704.5" width="30" height="30" rx="8.4" class="solid-yellow"/>
+<g transform="translate(415.4 709.9) scale(0.8)" class="icon s-white"><ellipse cx="12" cy="6.4" rx="7.6" ry="2.9"/><path d="M4.4 6.4v11.2c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.4M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g>
+<text x="450" y="715.8" textLength="71.6" class="f-bold c-ink">The history</text>
+<text x="450" y="732.3" textLength="57.5" class="f-small c-quiet">encrypted</text>
+<path d="M494 534L494 632" class="line"/>
+<path d="M490.4 627.2L494 632L497.6 627.2" class="line"/>
+<text x="506" y="578" textLength="47.4" class="f-small c-quiet">over ssh</text>
+<rect x="690" y="575.5" width="116" height="184" rx="12" class="shade"/>
+<rect x="690" y="574" width="116" height="184" rx="12" class="tint-pink"/>
+<rect x="733" y="584" width="30" height="30" rx="8.4" class="solid-pink"/>
+<g transform="translate(738.4 589.4) scale(0.8)" class="icon s-white"><path d="M12 21c-4-5-7-8-7-11.600a7 7 0 0 1 14 0C19 13 16 16 12 21z"/><circle cx="12" cy="9.500" r="2.400"/></g>
+<text x="748" y="632" text-anchor="middle" textLength="56.7" class="f-head c-ink">Find My</text>
+<text x="748" y="648" text-anchor="middle" textLength="47" class="f-small c-quiet">at Apple</text>
+<text x="748" y="675" text-anchor="middle" textLength="55.7" class="f-small c-ink">where are</text>
+<text x="748" y="690" text-anchor="middle" textLength="71.2" class="f-small c-ink">the devices?</text>
+<text x="748" y="721" text-anchor="middle" textLength="58.4" class="f-small c-ink">iPhones, a</text>
+<text x="748" y="736" text-anchor="middle" textLength="83.3" class="f-small c-ink">fresh location?</text>
+<path d="M590 678L690 678" class="line"/>
+<path d="M685.2 674.4L690 678L685.2 681.6" class="line"/>
+<path d="M594.8 674.4L590 678L594.8 681.6" class="line"/>
+<path d="M590 724L690 724" class="line"/>
+<path d="M685.2 720.4L690 724L685.2 727.6" class="line"/>
+<path d="M594.8 720.4L590 724L594.8 727.6" class="line"/>
+<text x="648" y="669" text-anchor="middle" textLength="65.6" class="f-small c-quiet">every 5 min</text>
+<text x="648" y="715" text-anchor="middle" textLength="73.2" class="f-small c-quiet">every 30 min</text>
+<path d="M202 676L286 676" class="line"/>
+<path d="M281.2 672.4L286 676L281.2 679.6" class="line"/>
+<text x="244" y="667" text-anchor="middle" textLength="25.5" class="f-small c-quiet">asks</text>
+<path d="M286 708L202 708" class="line"/>
+<path d="M206.8 704.4L202 708L206.8 711.6" class="line"/>
+<text x="244" y="726" text-anchor="middle" textLength="74.7" class="f-small c-quiet">places, times</text>
+<path d="M100 812L100 732" class="line"/>
+<path d="M96.4 736.8L100 732L103.6 736.8" class="line"/>
+<text x="88" y="795" text-anchor="end" textLength="25.5" class="f-small c-quiet">asks</text>
+<path d="M130 732L130 812" class="line"/>
+<path d="M126.4 807.2L130 812L133.6 807.2" class="line"/>
+<text x="142" y="795" textLength="194.3" class="f-label c-green">places and times, never the login</text>
+<rect x="24" y="812" width="782" height="122" rx="14" class="tint-orange"/>
+<rect x="40" y="841" width="26" height="26" rx="7.3" class="solid-blue"/>
+<g transform="translate(44.7 845.7) scale(0.693)" class="icon s-white"><circle cx="12" cy="7.8" r="4"/><path d="M4.4 20.4a7.6 7.6 0 0 1 15.2 0"/></g>
+<rect x="74" y="838" width="189.5" height="32" rx="12" class="tint-blue"/>
+<text x="168.8" y="858.5" text-anchor="middle" textLength="144.2" class="f-text c-ink">Where is Sam’s iPhone?</text>
+<rect x="40" y="887" width="26" height="26" rx="7.3" class="solid-orange"/>
+<g transform="translate(44.7 891.7) scale(0.693)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<rect x="74" y="884" width="240" height="32" rx="12" class="tint-orange"/>
+<text x="194" y="904.5" text-anchor="middle" textLength="189.2" class="f-text c-ink">At Central Station, since 09:05.</text>
+<rect x="420" y="831.5" width="370" height="88" rx="10" class="shade"/>
+<rect x="420" y="830" width="370" height="88" rx="10" class="card"/>
+<path d="M456 897H640" class="line dash"/>
+<path d="M456 897c-7-9-13-15-13-24a13 13 0 0 1 26 0c0 9-6 15-13 24z" class="solid-grey"/><circle cx="456" cy="873" r="5" class="on-page"/>
+<text x="476" y="871" textLength="113.9" class="f-bold c-ink">12 Example Street</text>
+<text x="476" y="888" textLength="61.8" class="f-small c-quiet">until 08:40</text>
+<path d="M640 897c-7-9-13-15-13-24a13 13 0 0 1 26 0c0 9-6 15-13 24z" class="solid-pink"/><circle cx="640" cy="873" r="5" class="on-page"/>
+<text x="660" y="871" textLength="95" class="f-bold c-ink">Central Station</text>
+<text x="660" y="888" textLength="66.9" class="f-small c-quiet">since 09:05</text>
 <g class="play" style="animation-name:k0">
-<rect x="39" y="123" width="208" height="208" rx="11" class="ring l-blue"/>
+<rect x="39" y="277" width="224" height="166" rx="11" class="ring l-blue"/>
 </g>
-<path d="M143 330L143 372" stroke-dasharray="42" class="play hot l-blue" style="animation-name:k1"/>
+<path d="M262 410L296 410" stroke-dasharray="34" class="play hot l-blue" style="animation-name:k1"/>
 <g class="play" style="animation-name:k2"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
 <g class="play" style="animation-name:k3">
-<rect x="39" y="371" width="208" height="74" rx="11" class="ring l-green"/>
+<rect x="295" y="277" width="240" height="166" rx="11" class="ring l-blue"/>
 </g>
-<path d="M246 408L287 408Q296 408 296 399L296 252Q296 243 305 243L358 243" stroke-dasharray="269.5" class="play hot l-blue" style="animation-name:k4"/>
+<path d="M534 410L568 410" stroke-dasharray="34" class="play hot l-blue" style="animation-name:k4"/>
 <g class="play" style="animation-name:k5"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
 <g class="play" style="animation-name:k6">
-<rect x="357" y="217" width="224" height="52" rx="11" class="ring l-green"/>
+<rect x="567" y="277" width="224" height="166" rx="11" class="ring l-blue"/>
 </g>
-<path d="M592 244L690 244" stroke-dasharray="98" class="play hot l-pink" style="animation-name:k7"/>
-<g class="play" style="animation-name:k8"><circle r="9" class="solid-pink halo"/><circle r="4.5" class="solid-pink"/></g>
+<path d="M720 442L720 476" stroke-dasharray="34" class="play hot l-blue" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
 <g class="play" style="animation-name:k9">
-<rect x="689" y="123" width="118" height="216" rx="13" class="ring l-pink"/>
+<rect x="429" y="475" width="362" height="60" rx="11" class="ring l-green"/>
 </g>
-<path d="M690 244L592 244" stroke-dasharray="98" class="play hot l-pink" style="animation-name:k10"/>
-<g class="play" style="animation-name:k11"><circle r="9" class="solid-pink halo"/><circle r="4.5" class="solid-pink"/></g>
+<path d="M494 534L494 632" stroke-dasharray="98" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
 <g class="play" style="animation-name:k12">
-<rect x="357" y="275" width="224" height="52" rx="11" class="ring l-pink"/>
+<rect x="397" y="631" width="182" height="55" rx="11" class="ring l-green"/>
 </g>
-<g class="play" style="animation-name:k13">
-<rect x="73" y="523" width="191.5" height="34" rx="13" class="ring l-orange"/>
+<path d="M590 678L690 678" stroke-dasharray="100" class="play hot l-pink" style="animation-name:k13"/>
+<g class="play" style="animation-name:k14"><circle r="9" class="solid-pink halo"/><circle r="4.5" class="solid-pink"/></g>
+<g class="play" style="animation-name:k15">
+<rect x="689" y="573" width="118" height="186" rx="13" class="ring l-pink"/>
 </g>
-<path d="M440 498L440 444" stroke-dasharray="54" class="play hot l-orange" style="animation-name:k14"/>
-<g class="play" style="animation-name:k15"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
-<g class="play" style="animation-name:k16">
-<rect x="345" y="387" width="248" height="58" rx="11" class="ring l-orange"/>
+<path d="M690 678L590 678" stroke-dasharray="100" class="play hot l-pink" style="animation-name:k16"/>
+<g class="play" style="animation-name:k17"><circle r="9" class="solid-pink halo"/><circle r="4.5" class="solid-pink"/></g>
+<g class="play" style="animation-name:k18">
+<rect x="397" y="692" width="182" height="55" rx="11" class="ring l-pink"/>
 </g>
-<path d="M440 388L440 338" stroke-dasharray="50" class="play hot l-orange" style="animation-name:k17"/>
-<g class="play" style="animation-name:k18"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
 <g class="play" style="animation-name:k19">
-<rect x="345" y="123" width="248" height="216" rx="13" class="ring l-orange"/>
+<rect x="73" y="837" width="191.5" height="34" rx="13" class="ring l-orange"/>
 </g>
-<path d="M470 338L470 388" stroke-dasharray="50" class="play hot l-orange" style="animation-name:k20"/>
+<path d="M100 812L100 732" stroke-dasharray="80" class="play hot l-orange" style="animation-name:k20"/>
 <g class="play" style="animation-name:k21"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
-<path d="M470 444L470 498" stroke-dasharray="54" class="play hot l-orange" style="animation-name:k22"/>
-<g class="play" style="animation-name:k23"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
-<g class="play" style="animation-name:k24">
-<rect x="73" y="569" width="242" height="34" rx="13" class="ring l-orange"/>
+<g class="play" style="animation-name:k22">
+<rect x="39" y="651" width="164" height="82" rx="11" class="ring l-orange"/>
 </g>
+<path d="M202 676L286 676" stroke-dasharray="84" class="play hot l-orange" style="animation-name:k23"/>
+<g class="play" style="animation-name:k24"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
 <g class="play" style="animation-name:k25">
-<rect x="419" y="515" width="372" height="90" rx="11" class="ring l-orange"/>
+<rect x="285" y="619" width="306" height="140" rx="13" class="ring l-orange"/>
 </g>
-<rect x="40" y="87" width="212.1" height="22" rx="11" class="on-page"/>
-<circle cx="58" cy="98" r="9" class="solid-blue"/>
+<path d="M286 708L202 708" stroke-dasharray="84" class="play hot l-orange" style="animation-name:k26"/>
+<g class="play" style="animation-name:k27"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
+<path d="M130 732L130 812" stroke-dasharray="80" class="play hot l-orange" style="animation-name:k28"/>
+<g class="play" style="animation-name:k29"><circle r="9" class="solid-orange halo"/><circle r="4.5" class="solid-orange"/></g>
+<g class="play" style="animation-name:k30">
+<rect x="73" y="883" width="242" height="34" rx="13" class="ring l-orange"/>
+</g>
+<g class="play" style="animation-name:k31">
+<rect x="419" y="829" width="372" height="90" rx="11" class="ring l-orange"/>
+</g>
+<rect x="40" y="87" width="298.5" height="22" rx="11" class="on-page"/>
+<circle cx="58" cy="98" r="9" class="solid-grey"/>
 <text x="58" y="102.2" text-anchor="middle" textLength="5.9" class="f-label c-white">1</text>
-<text x="74" y="102.2" textLength="151.9" class="f-label c-blue">You sign in on your laptop</text>
-<rect x="346" y="87" width="155.6" height="22" rx="11" class="on-page"/>
-<circle cx="364" cy="98" r="9" class="solid-grey"/>
-<text x="364" y="102.2" text-anchor="middle" textLength="7.6" class="f-label c-white">2</text>
-<text x="380" y="102.2" textLength="101.4" class="f-label c-grey">The server’s Mac</text>
-<rect x="40" y="487" width="197.1" height="22" rx="11" class="on-page"/>
-<circle cx="58" cy="498" r="9" class="solid-orange"/>
-<text x="58" y="502.2" text-anchor="middle" textLength="7.9" class="f-label c-white">3</text>
-<text x="74" y="502.2" textLength="138.5" class="f-label c-orange">Claude gets the answer</text>
+<text x="74" y="102.2" textLength="229.1" class="f-label c-grey">Once: you get the app, Find My Sign-In</text>
+<rect x="40" y="217" width="212.1" height="22" rx="11" class="on-page"/>
+<circle cx="58" cy="228" r="9" class="solid-blue"/>
+<text x="58" y="232.2" text-anchor="middle" textLength="7.6" class="f-label c-white">2</text>
+<text x="74" y="232.2" textLength="151.9" class="f-label c-blue">You sign in on your laptop</text>
+<rect x="40" y="587" width="155.6" height="22" rx="11" class="on-page"/>
+<circle cx="58" cy="598" r="9" class="solid-grey"/>
+<text x="58" y="602.2" text-anchor="middle" textLength="7.9" class="f-label c-white">3</text>
+<text x="74" y="602.2" textLength="101.4" class="f-label c-grey">The server’s Mac</text>
+<rect x="150" y="801" width="197.1" height="22" rx="11" class="on-page"/>
+<circle cx="168" cy="812" r="9" class="solid-orange"/>
+<text x="168" y="816.2" text-anchor="middle" textLength="8.1" class="f-label c-white">4</text>
+<text x="184" y="816.2" textLength="138.5" class="f-label c-orange">Claude gets the answer</text>
 </g>
 </svg>

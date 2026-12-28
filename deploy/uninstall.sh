@@ -18,6 +18,7 @@ keeper="$prefix/Library/PrivilegedHelperTools/$keeper_label"
 keeper_plist="$prefix/Library/LaunchDaemons/$keeper_label.plist"
 keeper_user="_icloudmcp"
 keeper_data="$prefix/private/var/db/icloud-mcp-find-my"
+sign_in_app="$prefix/Applications/Find My Sign-In.app"
 
 usage() {
 	cat >&2 <<'EOF'
@@ -107,6 +108,11 @@ sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist"
 # Earlier versions installed the agent here.
 rm -f "$prefix/Library/LaunchAgents/$label.plist"
 rm -rf "$app"
+# The sign-in app only where the installer put it: one a person put there is theirs.
+if [ -d "$sign_in_app" ] && [ ! -L "$sign_in_app" ] && [ "$(stat -f %u "$sign_in_app")" = 0 ]; then
+	rm -rf "$sign_in_app"
+fi
+rm -f "$config_dir/find-my-sign-in.tar.gz"
 # Older installers staged the new app here.
 rm -rf "$app.new"
 dscl_value() { # record, key

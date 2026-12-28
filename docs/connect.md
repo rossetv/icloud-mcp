@@ -1,6 +1,6 @@
 # Connect Claude
 
-![Claude calls Cloudflare, which signs you in and carries the call to iCloud MCP on your Mac. Four values go into config.json: the hostname, your team domain, the audience tag and your email.](images/connect.svg)
+![The hostname, your team domain, the audience tag and your email go into config.json; then Claude reaches Cloudflare at mcp.example.com/mcp, which signs you in and carries the call to iCloud MCP on your Mac. For the Find My page, a second Access application's audience tag goes into page_audience, and mcp.example.com opens the page with a sign-in of its own.](images/connect.svg)
 
 ## With Cloudflare
 
@@ -33,6 +33,32 @@ mcp.example.com {
 Another proxy must also pass the `Host` header on unchanged. Someone still has to sign you in: Cloudflare Access in
 front of the proxy, or a token.
 
+## The Find My page
+
+With Cloudflare, `https://mcp.example.com` itself can show how [Find My](find-my.md) is doing, with a button that
+opens the sign-in app. It shows no location and changes nothing. It is off until you turn it on, and a server with a
+token cannot have it. Connect Claude first, then:
+
+1. In Zero Trust, add the path `mcp` to the hostname of the Access application you have. It keeps its audience tag, so
+   `audience` stays as it is.
+2. Add a second self-hosted Access application for `mcp.example.com` with no path, and let in your email alone. The
+   more specific path wins, so `/mcp` stays with the first.
+3. Under `cloudflare` in the settings, put the second application's audience tag in `page_audience`, then
+   [restart](#with-cloudflare):
+
+   ```json
+   "page_audience": "<audience tag of the second application>"
+   ```
+
+The two tags must differ, and the email Cloudflare lets in must be one of `allowed_emails`. Versions from before the
+page do not start with `page_audience`, so take it out before you go back to one.
+
+If the page shows "[email protected]" in place of your address, turn off Email Address Obfuscation for that host in
+Cloudflare.
+
+A tunnel needs nothing more. A proxy of your own must pass `/` as well as `/mcp`, with the same `Host` and secret, and
+should not pass cookies on: in Caddy, add `header_up -Cookie` inside `reverse_proxy`.
+
 ## With a token
 
 Make one:
@@ -64,6 +90,7 @@ The installer writes `config.json` once and never overwrites it. Only root may b
 | `listen` | `127.0.0.1:8765` | loopback only, unless `allow_non_loopback` is `true` |
 | `public_host` | | the hostname Claude calls; any other is refused |
 | `auth` | `cloudflare` | `cloudflare` or `token`, never both |
+| `auth.cloudflare.page_audience` | `""` | optional; turns on [the Find My page](#the-find-my-page) |
 | `gateway_secret_file` | made for you | optional; the secret your proxy sends |
 | `audit_log` | `/Library/Logs/icloud-mcp/audit.log` | |
 | `transcribe_url` | | optional; see [Voice messages](#voice-messages) |

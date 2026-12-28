@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+{{- if or (eq .State "never") (eq .State "ended") (eq .State "unreadable")}}
+<meta http-equiv="refresh" content="60">
+{{- end}}
+<title>Find My: {{template "title" .}}</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<main class="screen">
+<p class="who">Signed in as {{.Email}}</p>
+{{- if eq .State "working"}}
+<h1>Find My</h1>
+<p><span class="pill ok">Working</span></p>
+{{- if .SignedIn}}
+<p>Signed in to Apple: <b>{{.SignedIn}}</b></p>
+{{- end}}
+{{- template "lastReply" .}}
+{{- template "checked" .}}
+{{- if .Mac}}
+<div class="mac">
+<p><a class="btn" href="find-my-sign-in:">Sign in again</a></p>
+{{- template "told" .}}
+</div>
+<div class="other">{{template "openOnMac"}}</div>
+{{- else}}
+{{template "openOnMac"}}
+{{- end}}
+{{- else if eq .State "never"}}
+<h1>Sign in to Find My</h1>
+<p><span class="pill warn">Not signed in</span></p>
+<p>Claude can't see where your devices are until you sign in. Nothing is recorded yet.</p>
+{{- if .Mac}}
+<div class="mac">
+<ol class="steps">
+<li>Set up <b>Find My Sign-In</b> on this Mac, once.</li>
+<li>Press <b>Sign in</b>. If your browser asks, let it open the app.</li>
+<li>Sign in to Apple in the window the app opens.</li>
+</ol>
+<p><a class="btn p" href="find-my-sign-in:">Sign in</a></p>
+{{- template "told" .}}
+</div>
+<div class="other">{{template "onMac" .}}</div>
+{{- else}}
+{{template "onMac" .}}
+{{- end}}
+{{- else if eq .State "ended"}}
+<h1>Find My</h1>
+<p><span class="pill bad">Login ended</span></p>
+<p>Apple ended this login on {{.Ended}}. Nothing is recorded until you sign in again. Your history is kept.</p>
+{{- template "again" .}}
+{{- else if eq .State "unreadable"}}
+<h1>Find My</h1>
+<p><span class="pill bad">Login can't be read</span></p>
+<p>The server can't read the login it kept. Nothing is recorded until you sign in again. Your history is kept.</p>
+{{- template "again" .}}
+{{- else if eq .State "paused"}}
+<h1>Find My</h1>
+<p><span class="pill warn">Paused until {{.PausedUntil}}</span></p>
+<p>The login had to be renewed too often, so Find My is taking a break. It goes on by itself. You don't need to do anything.</p>
+<p>Nothing is recorded until then. Your history is kept.</p>
+{{- template "lastReply" .}}
+{{- template "checked" .}}
+{{- else if eq .State "silent"}}
+<h1>Find My</h1>
+<p><span class="pill warn">Apple is not answering</span></p>
+<p>Find My keeps trying and goes on by itself. You don't need to do anything.</p>
+<p>Nothing is recorded until Apple answers. Your history is kept.</p>
+{{- template "lastReply" .}}
+{{- template "checked" .}}
+{{- if .Mac}}
+<div class="mac">
+<details><summary>Still like this tomorrow?</summary>
+<p class="cap">See that the server's Mac is online. If it is, sign in again.</p>
+<p><a class="btn" href="find-my-sign-in:">Sign in again</a></p>
+{{- template "told" .}}
+</details>
+</div>
+{{- end}}
+{{- else if eq .State "off"}}
+<h1>Find My</h1>
+<p><span class="pill">Turned off</span></p>
+<p>Find My is turned off on the server. Nothing is recorded, and Apple is not asked. Any login and history are kept.</p>
+<p>The project's docs/find-my.md says how to turn it on.</p>
+{{- template "checked" .}}
+{{- else}}
+<h1>Find My</h1>
+<p><span class="pill bad">Can't tell</span></p>
+<p>The part of the server that runs Find My is not answering, so this page can't say whether it is recording.</p>
+<p>If it stays like this, the project's docs/find-my.md says what to do on the server's Mac.</p>
+{{- template "checked" .}}
+{{- end}}
+</main>
+</body>
+</html>
+
+{{- define "title" -}}
+{{- if eq .State "working"}}Working
+{{- else if eq .State "never"}}Not signed in
+{{- else if eq .State "ended"}}Login ended
+{{- else if eq .State "unreadable"}}Login can't be read
+{{- else if eq .State "paused"}}Paused
+{{- else if eq .State "silent"}}Apple is not answering
+{{- else if eq .State "off"}}Turned off
+{{- else}}Can't tell
+{{- end}}
+{{- end -}}
+
+{{- define "lastReply"}}
+{{- if .LastReply}}
+<p>Apple last replied: <b>{{.LastReply}}</b></p>
+{{- end}}
+{{- end -}}
+
+{{- define "checked"}}
+<p class="cap">Checked {{.Checked}}. <a href="/">Refresh</a></p>
+{{- end -}}
+
+{{- define "told"}}
+<p class="cap">The app asks first, then opens a Chrome window on <b>www.icloud.com</b>. Type your Apple password only there. This page never asks for it{{if or (eq .State "never") (eq .State "ended") (eq .State "unreadable")}}, and updates by itself{{end}}.</p>
+<p class="cap">Nothing opened? Open Find My Sign-In from Applications. Setup is in the project's docs/find-my.md.</p>
+{{- end -}}
+
+{{- define "openOnMac"}}<p class="cap">To sign in again, open this page on your Mac.</p>{{end -}}
+
+{{- define "onMac"}}<p>Signing in needs your Mac. Open this page there:</p>
+<div class="field">https://{{.Host}}</div>{{end -}}
+
+{{- define "again"}}
+{{- if .Mac}}
+<div class="mac">
+<p><a class="btn p" href="find-my-sign-in:">Sign in again</a></p>
+{{- template "told" .}}
+</div>
+<div class="other">{{template "onMac" .}}</div>
+{{- else}}
+{{template "onMac" .}}
+{{- end}}
+{{- end -}}

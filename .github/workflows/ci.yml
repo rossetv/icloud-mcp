@@ -126,6 +126,8 @@ jobs:
 
       - run: bash deploy/test/deploy_test.sh
 
+      - run: bash deploy/test/set_up_test.sh
+
   secret-scan:
     name: Secret scan (gitleaks)
     if: github.event_name == 'pull_request'

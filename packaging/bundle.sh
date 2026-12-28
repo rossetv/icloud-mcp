@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds "iCloud MCP.app" for one architecture, with the photo helper in it, and beside it Find My's
-# two programs: the keeper, for the installer, and the sign-in program, for another computer.
+# keeper, for the installer.
 #
 #   packaging/bundle.sh <arm64|amd64> <output dir> [--adhoc]
 #
@@ -51,8 +51,6 @@ keeper="$out/find-my-keeper"
 	cd "$root"
 	CGO_ENABLED=1 GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch -mmacosx-version-min=$min_macos" \
 		go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$keeper" ./cmd/find-my-keeper
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$arch \
-		go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$out/find-my-sign-in" ./cmd/find-my-sign-in
 )
 
 stamp() { # plist; the version goes in

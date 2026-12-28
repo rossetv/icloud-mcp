@@ -17,9 +17,10 @@ test:
 build:
 	CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$$(git describe --tags --always --dirty 2>/dev/null || echo dev)" -o bin/icloud-mcp ./cmd/icloud-mcp
 
-# The app bundle for this Mac, signed ad hoc for a local run.
+# The app bundle for this Mac and the sign-in app, signed ad hoc for a local run.
 bundle:
 	packaging/bundle.sh "$$(go env GOARCH)" bin --adhoc
+	packaging/sign-in-app.sh bin
 
 # Installs the pre-push hook in this clone, unless a hook of that name is already there.
 hooks:

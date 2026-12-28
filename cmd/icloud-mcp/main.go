@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/rossetv/icloud-mcp/internal/access"
 	"github.com/rossetv/icloud-mcp/internal/audit"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/findmy/client"
@@ -25,6 +26,7 @@ var realStart = starter{
 	openAudit: audit.Open,
 	keeper:    client.New,
 	words:     places.Reverse,
+	access:    access.New,
 }
 
 // version is set at build time with -ldflags "-X main.version=...".
