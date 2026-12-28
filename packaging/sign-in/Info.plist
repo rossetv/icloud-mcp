@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.rossetv.icloud-mcp.find-my-sign-in</string>
+	<key>CFBundleName</key>
+	<string>Find My Sign-In</string>
+	<key>CFBundleDisplayName</key>
+	<string>Find My Sign-In</string>
+	<key>CFBundleExecutable</key>
+	<string>find-my-sign-in</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.rossetv.icloud-mcp.find-my-sign-in</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>find-my-sign-in</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>ssh reads your keys. Allow this only if you keep them in Documents.</string>
+</dict>
+</plist>
