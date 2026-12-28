@@ -160,7 +160,13 @@ func TestTheAppFromTheQuestionToTheLastWindow(t *testing.T) {
 		{"too slow", signInEnds(errTimeout), signIn, []string{asks, say(dialogs.TooSlow)}, "status", 1},
 		{"Chrome closed", signInEnds(errClosed), signIn, []string{asks}, "status", 1},
 		{"Find My off", status(func(s *findmy.Status) { s.On = false }), signIn,
-			[]string{asks, say(dialogs.Failed)}, "status", 0},
+			[]string{asks, say(dialogs.FindMyOff)}, "status", 0},
+		{"Find My turned off before the hand-over", func(r *rig) { r.file("save-login.exit", "5") }, signIn,
+			[]string{asks, say(dialogs.FindMyOff)}, "status save-login", 1},
+		{"the keeper stopped", func(r *rig) { r.file("status.exit", "4") }, signIn,
+			[]string{asks, say(dialogs.NoKeeper)}, "status", 0},
+		{"the keeper stopped at a removal", func(r *rig) { r.file("remove-login.exit", "4") },
+			screen{choice: dialogs.Remove, confirm: true}, []string{asks, sure, say(dialogs.NoKeeper)}, "remove-login", 0},
 		{"a removal that fails", func(r *rig) { r.file("remove-login.exit", "1") },
 			screen{choice: dialogs.Remove, confirm: true}, []string{asks, sure, say(dialogs.Failed)}, "remove-login", 0},
 		{"the server's words", func(r *rig) {
@@ -258,7 +264,8 @@ func TestTheWaitingWindow(t *testing.T) {
 	}
 	at := func(how dialogs.Wait) func(*rig, context.Context) dialogs.Wait {
 		return func(r *rig, _ context.Context) dialogs.Wait {
-			for i := 0; r.verbs() == "" && i < 500; i++ { // until ssh is under way
+			// until the ssh that is to be cancelled is under way
+			for i := 0; (r.verbs() == "" || r.held != "" && !strings.HasSuffix(r.verbs(), r.held)) && i < 500; i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
 			return how
@@ -274,24 +281,34 @@ func TestTheWaitingWindow(t *testing.T) {
 		shown   []string
 		verbs   string
 		signIns int
+		held    string // the one command that is slow, where not the first
 	}{
 		{"not yet at 2 seconds", 2 * time.Second, nil, removal,
-			[]string{asks, sure, say(dialogs.Removed)}, "remove-login", 0},
+			[]string{asks, sure, say(dialogs.Removed)}, "remove-login", 0, ""},
 		{"at 3 seconds, and gone when ssh ends", 3 * time.Second, release(dialogs.Ended), removal,
-			[]string{asks, sure, waits, say(dialogs.Removed)}, "remove-login", 0},
-		{"Cancel stops ssh", 3 * time.Second, at(dialogs.Cancelled), signIn, []string{asks, waits}, "status", 0},
+			[]string{asks, sure, waits, say(dialogs.Removed)}, "remove-login", 0, ""},
+		{"Cancel stops ssh", 3 * time.Second, at(dialogs.Cancelled), signIn, []string{asks, waits}, "status", 0, ""},
 		{"nobody there", 3 * time.Second, at(dialogs.GaveUp), signIn,
-			[]string{asks, waits, say(dialogs.NoServer)}, "status", 0},
-		{"Cancel as ssh ends", 3 * time.Second, release(dialogs.Cancelled), signIn, []string{asks, waits}, "status", 0},
+			[]string{asks, waits, say(dialogs.NoServer)}, "status", 0, ""},
+		{"Cancel as ssh ends", 3 * time.Second, release(dialogs.Cancelled), signIn, []string{asks, waits}, "status", 0, ""},
+		{"Cancel as the login is handed over", 3 * time.Second, at(dialogs.Cancelled), signIn,
+			[]string{asks, waits, say(dialogs.MayBeDone)}, "status save-login", 1, "save-login"},
+		{"Cancel as the login is removed", 3 * time.Second, at(dialogs.Cancelled), removal,
+			[]string{asks, sure, waits, say(dialogs.MayBeDone)}, "remove-login", 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := openRig(t, server)
-			if tc.answer != nil {
+			if tc.held != "" {
+				r.held = tc.held
+				r.file("hold."+tc.held, "")
+			} else if tc.answer != nil {
 				r.file("hold", "")
 			}
+			commands := 0
 			r.after = func(d time.Duration) <-chan time.Time {
-				if d > tc.slow {
+				commands++
+				if d > tc.slow || tc.held != "" && commands == 1 {
 					return nil
 				}
 				now := make(chan time.Time)

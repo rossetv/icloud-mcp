@@ -416,3 +416,39 @@ func TestAKnownNameOrKeyOrAFirstSetUpAddsNothingToAskAbout(t *testing.T) {
 		})
 	}
 }
+
+func TestSetUpPointsOutAnOlderCopyInThePersonsFolderAndLeavesIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setUp func(*laptop)
+		told  bool
+	}{
+		"none": {func(*laptop) {}, false},
+		"an older copy": {func(l *laptop) {
+			write(t, filepath.Join(l.ownApps, appName, "Contents/MacOS/find-my-sign-in"), "old")
+		}, true},
+		"one folder linked to the other": {func(l *laptop) {
+			if err := os.MkdirAll(filepath.Dir(l.ownApps), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(l.sharedApps, l.ownApps); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			tc.setUp(l)
+			before := names(l.ownApps)
+			if err := l.setUpRun(l.public); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(l.stdout.String(), "Trash"); got != tc.told {
+				t.Error("told:", l.stdout.String())
+			}
+			if name != "one folder linked to the other" && names(l.ownApps) != before {
+				t.Error("changed the person's folder:", names(l.ownApps))
+			}
+		})
+	}
+}

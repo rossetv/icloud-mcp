@@ -327,9 +327,6 @@ func (c *Config) validate() []error {
 	case ModeToken:
 		if a.Cloudflare != nil {
 			bad("auth.cloudflare: not allowed in token mode")
-			if strings.TrimSpace(a.Cloudflare.PageAudience) != "" {
-				bad("auth.cloudflare.page_audience: the page needs the Cloudflare sign-in")
-			}
 		}
 		if !filepath.IsAbs(a.TokenFile) {
 			bad("auth.token_file: must be an absolute path")

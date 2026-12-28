@@ -59,7 +59,7 @@ if [ "$verb" = save-login ]; then
 	cat >"$d/stdin.$n"
 fi
 i=0
-while [ -e "$d/hold" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
+while { [ -e "$d/hold" ] || [ -e "$d/hold.$verb" ]; } && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
 cat "$d/$verb.out" 2>/dev/null
 cat "$d/$verb.err" >&2 2>/dev/null
 code=$(sed -n "${n}p" "$d/$verb.exit" 2>/dev/null)
@@ -73,6 +73,7 @@ type rig struct {
 	private        *ecdh.PrivateKey
 	stdout, stderr strings.Builder
 	signIns        int
+	held           string // the command whose ssh a test holds up
 }
 
 // newRig is the program with a stub for ssh and a sign-in that needs no Chrome.
@@ -136,6 +137,8 @@ func TestNobodySignsInWhenTheOtherEndCannotTakeTheLogin(t *testing.T) {
 		want  string
 	}{
 		{"no key", nil, func(*rig) string { return "" }, "no key is kept"},
+		{"a key with a letter lost", nil, func(r *rig) string { return r.public[1:] }, "not a Find My public key"},
+		{"the whole setup code for a key", nil, func(r *rig) string { return "1.2.3/" + r.public + "/" + server }, "not a Find My public key"},
 		{"no Chrome", func(r *rig) { r.chromeBinary = "/nowhere/chrome" }, nil, "needs Google Chrome"},
 		{"ssh fails", func(r *rig) { r.file("status.exit", "255") }, nil, "cannot reach"},
 		{"not installed", func(r *rig) { r.file("status.exit", "127") }, nil, "not set up"},
@@ -318,6 +321,7 @@ func TestWhatTheOtherEndSaysIsCutAtTheLimit(t *testing.T) {
 
 func TestEachEndingIsToldApart(t *testing.T) {
 	const denied, unknown = "sam@server.example.com: Permission denied (publickey).\n", "Host key verification failed.\n"
+	const tooMany = "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\n"
 	other := strings.Repeat("A", 43)
 	for _, tc := range []struct {
 		name, verb string // verb: the command that ends with 255 and says said
@@ -328,8 +332,13 @@ func TestEachEndingIsToldApart(t *testing.T) {
 	}{
 		{"ssh is refused", "status", denied, "", true, nil, errSSHAsks},
 		{"ssh does not know the host", "status", unknown, "", true, nil, errSSHAsks},
+		{"ssh offers more keys than are taken", "status", tooMany, "", true, nil, errSSHAsks},
 		{"no server", "status", "ssh: connect to host: timed out\n", "", true, nil, errUnreachable},
-		{"in Terminal ssh has said it itself", "status", denied, "", false, nil, errUnreachable},
+		{"refused in Terminal", "status", denied, "", false, nil, errRefused},
+		{"refused at removal in Terminal", "remove-login", denied, "remove-login", false, nil, errRefused},
+		{"too many keys in Terminal", "status", tooMany, "", false, nil, errRefused},
+		{"the system allows no connection", "status", "ssh: connect to host: Permission denied\n", "", false, nil, errUnreachable},
+		{"refused at the hand-over in Terminal", "save-login", denied, "", false, nil, errUnreachable},
 		{"asked at the hand-over", "save-login", denied, "", true, nil, errSSHAsks},
 		{"gone at the hand-over", "save-login", "", "", true, nil, errUnreachable},
 		{"gone at status", "status", "", "status", true, nil, errUnreachable},
@@ -357,6 +366,12 @@ func TestEachEndingIsToldApart(t *testing.T) {
 			if tc.quiet && r.stderr.String() != "" {
 				t.Error("ssh's words were shown:", r.stderr.String())
 			}
+			if !tc.quiet && tc.said != "" && !strings.Contains(r.stderr.String(), tc.said) {
+				t.Error("ssh's words were kept from the terminal:", r.stderr.String())
+			}
+			if tc.verb == "save-login" && !tc.quiet && r.read("tries") != "3\n" {
+				t.Error("tries:", r.read("tries"))
+			}
 		})
 	}
 }
@@ -365,7 +380,7 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	t.Parallel()
 	r := newRig(t, server)
 	var around int
-	r.around = func(ctx context.Context, run func(context.Context)) { around++; run(ctx) }
+	r.around = func(ctx context.Context, _ string, run func(context.Context)) { around++; run(ctx) }
 	for _, quiet := range []bool{false, true} {
 		r.quiet = quiet
 		r.file("args", "")
@@ -379,7 +394,7 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	if around != 4 {
 		t.Error("around ran", around, "times")
 	}
-	r.around = func(ctx context.Context, run func(context.Context)) {
+	r.around = func(ctx context.Context, _ string, run func(context.Context)) {
 		ctx, cancel := context.WithCancel(ctx)
 		cancel()
 		run(ctx)
@@ -387,12 +402,12 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	if err := r.run(command{name: "status", host: server}); !errors.Is(err, errStopped) {
 		t.Error("ended by the wrapper:", err)
 	}
-	r.around = func(context.Context, func(context.Context)) {}
+	r.around = func(context.Context, string, func(context.Context)) {}
 	if err := r.run(command{name: "remove-login", host: server}); !errors.Is(err, errStopped) {
 		t.Error("a command that never ran passes for done:", err)
 	}
 	local := newRig(t, "")
-	local.around = func(context.Context, func(context.Context)) { t.Error("this Mac was wrapped") }
+	local.around = func(context.Context, string, func(context.Context)) { t.Error("this Mac was wrapped") }
 	if err := local.run(command{name: "status"}); err != nil {
 		t.Error(err)
 	}

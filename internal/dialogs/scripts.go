@@ -59,7 +59,7 @@ var messages = [...]dialog{
 	SSHAsks: note(120, "", "ssh needs an answer from you first.\n\n"+
 		"Connect to the server once with ssh in Terminal and answer what it asks. Then try again."),
 	TooSlow: note(120, "", "The sign-in was not finished in time.\n\n"+
-		"Nothing was changed. Try again when you are ready."),
+		"Try again when you are ready."),
 	OtherKey: note(600, "stop", "Stopped: this server's key is not the one you set up.\n\n"+
 		"Your login was not sent.\n\n"+
 		"If you did not set the server up again yourself, someone may have broken into it. "+
@@ -67,6 +67,13 @@ var messages = [...]dialog{
 	NotSetUp: note(120, "", "This Mac is not set up yet.\n\nThe project's docs/find-my.md says how."),
 	NoChrome: note(120, "", "Google Chrome is not on this Mac.\n\nInstall it in Applications. Then try again."),
 	Failed:   note(120, "", "It did not work.\n\nThe project's docs/find-my.md says what to do."),
+	MayBeDone: note(120, "", "Cancelled, but it may have gone through.\n\n"+
+		"Look at the page to see. Where the server has no page, look with --status; "+
+		"the project's docs/find-my.md says how."),
+	FindMyOff: note(120, "", "Find My is off on the server.\n\n"+
+		"Turn it on on the server's Mac; the project's docs/find-my.md says how. Then try again."),
+	NoKeeper: note(120, "", "The Find My keeper does not answer.\n\n"+
+		"It may be stopped or not set up. On the server's Mac, run the installer's --find-my step again."),
 }
 
 // limit is when the process is ended, should the window not end by itself.

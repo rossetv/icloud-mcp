@@ -37,7 +37,7 @@
 {{- if .Mac}}
 <div class="mac">
 <ol class="steps">
-<li>Set up <b>Find My Sign-In</b> on this Mac, once.</li>
+<li>If you have not yet, set up <b>Find My Sign-In</b> on this Mac.</li>
 <li>Press <b>Sign in</b>. If your browser asks, let it open the app.</li>
 <li>Sign in to Apple in the window the app opens.</li>
 </ol>
@@ -57,6 +57,7 @@
 <h1>Find My</h1>
 <p><span class="pill bad">Login can't be read</span></p>
 <p>The server can't read the login it kept. Nothing is recorded until you sign in again. Your history is kept.</p>
+<p>If signing in fails, the project's docs/find-my.md at github.com/rossetv/icloud-mcp says what to do on the server's Mac.</p>
 {{- template "again" .}}
 {{- else if eq .State "paused"}}
 <h1>Find My</h1>
@@ -85,13 +86,13 @@
 <h1>Find My</h1>
 <p><span class="pill">Turned off</span></p>
 <p>Find My is turned off on the server. Nothing is recorded, and Apple is not asked. Any login and history are kept.</p>
-<p>The project's docs/find-my.md says how to turn it on.</p>
+<p>The project's docs/find-my.md at github.com/rossetv/icloud-mcp says how to turn it on.</p>
 {{- template "checked" .}}
 {{- else}}
 <h1>Find My</h1>
 <p><span class="pill bad">Can't tell</span></p>
 <p>The part of the server that runs Find My is not answering, so this page can't say whether it is recording.</p>
-<p>If it stays like this, the project's docs/find-my.md says what to do on the server's Mac.</p>
+<p>If it stays like this, the project's docs/find-my.md at github.com/rossetv/icloud-mcp says what to do on the server's Mac.</p>
 {{- template "checked" .}}
 {{- end}}
 </main>
@@ -122,7 +123,7 @@
 
 {{- define "told"}}
 <p class="cap">The app asks first, then opens a Chrome window on <b>www.icloud.com</b>. Type your Apple password only there. This page never asks for it{{if or (eq .State "never") (eq .State "ended") (eq .State "unreadable")}}, and updates by itself{{end}}.</p>
-<p class="cap">Nothing opened? Open Find My Sign-In from Applications. Setup is in the project's docs/find-my.md.</p>
+<p class="cap">Nothing opened? Open Find My Sign-In from Applications. Setup is in the project's docs/find-my.md at github.com/rossetv/icloud-mcp.</p>
 {{- end -}}
 
 {{- define "openOnMac"}}<p class="cap">To sign in again, open this page on your Mac.</p>{{end -}}

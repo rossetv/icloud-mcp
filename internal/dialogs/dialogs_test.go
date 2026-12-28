@@ -120,7 +120,7 @@ func TestEveryWindowIsAsDesigned(t *testing.T) {
 		"ssh asks": {say(SSHAsks),
 			"ssh needs an answer from you first.\n\nConnect to the server once with ssh in Terminal and answer what it asks. Then try again.", ok("120"), nil},
 		"too slow": {say(TooSlow),
-			"The sign-in was not finished in time.\n\nNothing was changed. Try again when you are ready.", ok("120"), nil},
+			"The sign-in was not finished in time.\n\nTry again when you are ready.", ok("120"), nil},
 		"other key": {say(OtherKey),
 			"Stopped: this server's key is not the one you set up.\n\nYour login was not sent.\n\nIf you did not set the server up again yourself, someone may have broken into it. The project's docs/find-my.md says what to do.",
 			`buttons {"OK"} default button "OK" with icon stop giving up after 600`, nil},
@@ -130,6 +130,12 @@ func TestEveryWindowIsAsDesigned(t *testing.T) {
 			"Google Chrome is not on this Mac.\n\nInstall it in Applications. Then try again.", ok("120"), nil},
 		"failed": {say(Failed),
 			"It did not work.\n\nThe project's docs/find-my.md says what to do.", ok("120"), nil},
+		"may be done": {say(MayBeDone),
+			"Cancelled, but it may have gone through.\n\nLook at the page to see. Where the server has no page, look with --status; the project's docs/find-my.md says how.", ok("120"), nil},
+		"find my off": {say(FindMyOff),
+			"Find My is off on the server.\n\nTurn it on on the server's Mac; the project's docs/find-my.md says how. Then try again.", ok("120"), nil},
+		"no keeper": {say(NoKeeper),
+			"The Find My keeper does not answer.\n\nIt may be stopped or not set up. On the server's Mac, run the installer's --find-my step again.", ok("120"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -339,9 +345,9 @@ func TestShow(t *testing.T) {
 	servers := []string{server, "home.example.com"}
 	var w Windows
 	ctx := context.Background()
-	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j"}
+	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j", "k", "l", "m"}
 	said := map[string]Message{"removed": Removed, "d": SignedIn, "d-page": SignedInPage, "e-server": NoServer,
-		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed}
+		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed, "k": MayBeDone, "l": FindMyOff, "m": NoKeeper}
 	if which != "1" {
 		start := time.Now()
 		switch m, ok := said[which]; {

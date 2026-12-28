@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,12 @@ const (
 // hostRe keeps a HOST from being taken by ssh for an option or a command. A
 // colon may come first, as in an IPv6 address.
 var hostRe = regexp.MustCompile(`^([A-Za-z0-9_:][A-Za-z0-9_.:-]*@)?[A-Za-z0-9_:][A-Za-z0-9_.:-]*$`)
+
+// isKey says whether key has the form of a keeper's public key.
+func isKey(key string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
+	return err == nil && len(key) == 43 && len(b) == 32
+}
 
 // properName is the rule for a server's name, typed or kept.
 func properName(host string) bool { return len(host) <= 255 && hostRe.MatchString(host) }
@@ -108,9 +115,9 @@ type app struct {
 
 	quiet  bool     // ssh may ask nothing and says nothing
 	sshEnv []string // nil for this program's own
-	// around, where set, stands around each ssh command: it has to call run, once,
-	// and may end it through the context.
-	around func(ctx context.Context, run func(context.Context))
+	// around, where set, stands around the ssh command for verb: it has to call
+	// run, once, and may end it through the context.
+	around func(ctx context.Context, verb string, run func(context.Context))
 
 	keeperOwner uint32 // of this Mac's keeper and of its folders, up to keeperTop
 	keeperTop   string
@@ -221,6 +228,10 @@ func (a *app) removeLogin(ctx context.Context, host string) error {
 // signInTo does everything that can fail for want of the other end before the
 // person signs in. It gives the status from before the sign-in.
 func (a *app) signInTo(ctx context.Context, c command) (s findmy.Status, err error) {
+	// A slip of the hand is not to read as a server that was broken into.
+	if c.key != "" && !isKey(c.key) {
+		return s, errors.New("that is not a Find My public key: a key is 43 letters, digits, - and _, such as the middle part of the setup code, between its two slashes")
+	}
 	if _, err := os.Stat(a.chromeBinary); err != nil {
 		return s, errNoChrome
 	}
@@ -310,7 +321,7 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) (s findmy.S
 	case s.Wire != findmy.Wire:
 		return s, errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
-		return s, errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
+		return s, errFindMyOff
 	// No key: the keeper opened nothing. Another's key is told as such, further down.
 	case s.PublicKey == "":
 		return s, errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
@@ -338,7 +349,7 @@ func (a *app) send(ctx context.Context, host string, sealed []byte) error {
 		case code == keeperNotTaken:
 			return errors.New("that login was not taken: sign in again, and if it is refused again, check that the clocks of this computer and of the server's Mac are right")
 		case code == keeperFindMyOff:
-			return errors.New("the login was not saved: Find My is off there")
+			return saidAs{errFindMyOff, "the login was not saved: Find My is off there"}
 		case code != keeperFailed && (code != sshFailed || host == ""):
 			return failure(host, code)
 		case try == 3:

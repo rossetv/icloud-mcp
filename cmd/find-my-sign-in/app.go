@@ -128,8 +128,8 @@ func (a *app) openApp(ctx context.Context, w windows) {
 	// Cancel on the waiting window, or nobody there, ends the rest as well.
 	flow, stop := context.WithCancel(ctx)
 	defer stop()
-	waited := dialogs.Ended
-	a.around = func(ctx context.Context, run func(context.Context)) {
+	waited, changing := dialogs.Ended, false
+	a.around = func(ctx context.Context, verb string, run func(context.Context)) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -152,7 +152,7 @@ func (a *app) openApp(ctx context.Context, w windows) {
 		case how = <-answer:
 		}
 		if how != dialogs.Ended {
-			waited = how
+			waited, changing = how, verb != "status"
 			stop()
 		}
 		<-done
@@ -171,6 +171,8 @@ func (a *app) openApp(ctx context.Context, w windows) {
 	switch {
 	case waited == dialogs.GaveUp:
 		m = dialogs.NoServer
+	case waited == dialogs.Cancelled && changing:
+		m = dialogs.MayBeDone // the server may have done it before ssh was ended
 	case waited == dialogs.Cancelled, errors.Is(err, errStopped), errors.Is(err, errClosed):
 		return // the person ended it
 	case err != nil:
@@ -192,6 +194,10 @@ func windowFor(err error) dialogs.Message {
 		return dialogs.OtherKey
 	case errors.Is(err, errNoChrome):
 		return dialogs.NoChrome
+	case errors.Is(err, errFindMyOff):
+		return dialogs.FindMyOff
+	case errors.Is(err, errNotInstalled):
+		return dialogs.NoKeeper
 	}
 	return dialogs.Failed
 }
