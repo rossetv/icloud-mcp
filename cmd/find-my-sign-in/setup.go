@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -60,8 +62,8 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 	if err != nil {
 		return err
 	}
-	if kept := keys[host]; kept != "" && kept != key {
-		if err := a.confirmNewKey(ctx); err != nil {
+	if other := otherKeyFor(keys, host, key); other != "" {
+		if err := a.confirmNewKey(ctx, other); err != nil {
 			return err
 		}
 	}
@@ -90,10 +92,31 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 	return nil
 }
 
+// otherKeyFor gives the name under which another key is kept for the server that
+// host names, or nothing. A login sealed to a wrong key cannot be taken back, so
+// the user, letter case and a final dot make no other server here.
+func otherKeyFor(keys map[string]string, host, key string) string {
+	if keys[host] == key {
+		return ""
+	}
+	if keys[host] != "" {
+		return host
+	}
+	server := func(name string) string {
+		return strings.ToLower(strings.TrimSuffix(name[strings.LastIndex(name, "@")+1:], "."))
+	}
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		if server(name) == server(host) && keys[name] != key {
+			return name
+		}
+	}
+	return ""
+}
+
 // confirmNewKey asks on the terminal, and only a typed yes takes the new key.
-func (a *app) confirmNewKey(ctx context.Context) error {
+func (a *app) confirmNewKey(ctx context.Context, kept string) error {
 	refused := saidAs{errOtherKey, "the key kept for this server stays, and nothing was changed"}
-	a.say("The key you gave is not the one kept for this server. If you did not set the server up again yourself, someone may have broken into it.")
+	a.say("The key you gave is not the one kept for this server, as %s. If you did not set the server up again yourself, someone may have broken into it.", kept)
 	tty, err := a.tty()
 	if err != nil {
 		return refused

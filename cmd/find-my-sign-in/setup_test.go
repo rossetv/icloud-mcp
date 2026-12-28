@@ -226,3 +226,32 @@ func TestTheSameKeptKeyIsNotAskedAbout(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestAServersOtherKeyIsAskedAboutUnderAnySpellingOfItsName(t *testing.T) {
+	old := strings.Repeat("A", 43)
+	for _, host := range []string{"sam@SERVER.example.com", "sam@server.example.com.", "server.example.com", "root@server.example.com"} {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			if err := l.keepKey("sam@server.example.com", old); err != nil {
+				t.Fatal(err)
+			}
+			before := l.kept()
+			err := l.run(command{name: "set-up", host: host, key: l.public})
+			if !errors.Is(err, errOtherKey) || l.kept() != before || !strings.Contains(l.stdout.String(), "sam@server.example.com") {
+				t.Error("not asked:", err, l.kept(), l.stdout.String())
+			}
+		})
+	}
+}
+
+func TestANewSpellingWithTheKeptKeyIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
+	l := newLaptop(t)
+	if err := l.keepKey("sam@server.example.com", l.public); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.run(command{name: "set-up", host: "SERVER.example.com.", key: l.public}); err != nil {
+		t.Error(err)
+	}
+}
