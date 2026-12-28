@@ -79,13 +79,14 @@ downloads for the occasion), puts it in Applications and opens it. ssh may first
   [Another key](#another-key).
 
 To check the app by hand instead, with cosign 3 (`brew install cosign`), where `V` is the server's version and `HOST`
-and `KEY` are the last two parts of the code:
+and `KEY` are the last two parts of the code. Look at the code before you type any of it into a command: it holds only
+letters, digits and `. _ : @ - /`, and if you see anything else, stop.
 
 ```
-V=X.Y.Z; F=find-my-sign-in-$V.tar.gz; U=https://github.com/rossetv/icloud-mcp/releases/download/v$V
+V='X.Y.Z'; F=find-my-sign-in-$V.tar.gz; U=https://github.com/rossetv/icloud-mcp/releases/download/v$V
 cd "$(mktemp -d)" && curl -fsSLO "$U/$F" && curl -fsSLO "$U/$F.sigstore.json" &&
   cosign verify-blob --bundle "$F.sigstore.json" --certificate-identity https://github.com/rossetv/icloud-mcp/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com "$F" &&
-  tar -xzf "$F" && "Find My Sign-In.app/Contents/MacOS/find-my-sign-in" HOST --key KEY --set-up
+  tar -xzf "$F" && "Find My Sign-In.app/Contents/MacOS/find-my-sign-in" 'HOST' --key 'KEY' --set-up
 ```
 
 ## Use the app
