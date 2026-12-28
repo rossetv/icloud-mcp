@@ -2,7 +2,7 @@
 
 Claude can tell you where your devices, and if you choose your family's, are and were. It is off until you turn it on.
 
-![The app comes from the project's release on GitHub and is checked on your laptop; the server gives only its name and key. A page on the server shows how Find My is, and its button opens Find My Sign-In. The app asks first, then you sign in on Apple's page in a temporary Chrome window on www.icloud.com. The login is locked on your laptop with a key that only the keeper can open, and goes over ssh to the server's Mac: the page and Cloudflare never see the password or the login. The keeper, a small program under a user of its own, holds the login and the encrypted history. Every 5 minutes it asks Find My where the devices are, every 30 it asks the iPhones for a fresh location. Claude asks the server, the server asks the keeper, and gets places and times, never the login.](images/find-my.svg)
+![Once, you get Find My Sign-In from the project's release on GitHub; it is checked on your laptop, and the server gives only a short code. The page shows how Find My is and its button opens the app, which asks first; then you sign in to Apple in a temporary Chrome window. The login is locked on the laptop and goes over ssh to the server's Mac: the page and Cloudflare never see your password or login. The keeper holds the login and the encrypted history and asks Find My where the devices are. Claude gets places and times, never the login.](images/find-my.svg)
 
 ## What you can ask
 
@@ -28,7 +28,7 @@ Once, on the server's Mac, after [installing or updating](../README.md#install):
    "find_my": { "on": true, "family": false }
    ```
 
-2. Run this. It restarts the app and prints what you need to sign in, the keeper's public key among it:
+2. Run this. It restarts the app and ends with a short code for your laptop:
 
    ```
    sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user "$(id -un)"
@@ -59,8 +59,34 @@ and the option asks you to move it to the Trash first.
 
 ## Set up the app on your laptop
 
-This section will give the one line you paste into Terminal on your laptop, and say how the app gets there with what
-step 2 printed.
+Paste this line into Terminal:
+
+```
+/bin/bash -c "$(curl -fsSL --proto '=https' https://raw.githubusercontent.com/rossetv/icloud-mcp/main/deploy/set-up-find-my.sh)"
+```
+
+Take it only from this page on GitHub: never from the server, a chat or a mail. When it asks, paste the code that
+step 2 printed, such as `1.2.3/<43 characters>/sam@server.example.com`: the version, the server's key, your user there
+and its name.
+
+It downloads Find My Sign-In from this project's release on GitHub, checks its signature with cosign (yours, or one it
+downloads for the occasion), puts it in Applications and opens it. ssh may first ask you about the server.
+
+- The name step 2 prints works at home. For your VPN, change it at the end of the code, or run step 2 with
+  `--host NAME`.
+- For a newer version, use the same line with the new code, or with the old code and the new version in front.
+- If it says that another key is kept for the server, press Return unless you set Find My up again yourself:
+  [Another key](#another-key).
+
+To check the app by hand instead, with cosign 3 (`brew install cosign`), where `V` is the server's version and `HOST`
+and `KEY` are the last two parts of the code:
+
+```
+V=X.Y.Z; F=find-my-sign-in-$V.tar.gz; U=https://github.com/rossetv/icloud-mcp/releases/download/v$V
+cd "$(mktemp -d)" && curl -fsSLO "$U/$F" && curl -fsSLO "$U/$F.sigstore.json" &&
+  cosign verify-blob --bundle "$F.sigstore.json" --certificate-identity https://github.com/rossetv/icloud-mcp/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com "$F" &&
+  tar -xzf "$F" && "Find My Sign-In.app/Contents/MacOS/find-my-sign-in" HOST --key KEY --set-up
+```
 
 ## Use the app
 
@@ -89,8 +115,8 @@ F="/Applications/Find My Sign-In.app/Contents/MacOS/find-my-sign-in"
 ```
 
 If the app is in your own Applications folder, begin `F` with `$HOME/Applications`. On the server's Mac, leave out
-`sam@server.example.com`. If no key is kept for the server yet, sign in with `--key` and the key that step 2 printed,
-copied whole. Never copy the app or the program from the server to your laptop.
+`sam@server.example.com`. If no key is kept for the server yet, sign in with `--key` and the key in the code that
+step 2 printed, copied whole. Never copy the app or the program from the server to your laptop.
 
 ## What is recorded
 

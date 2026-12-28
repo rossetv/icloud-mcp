@@ -86,6 +86,9 @@ EOF
 stub sysctl <<'EOF'
 echo 1
 EOF
+stub scutil <<'EOF'
+echo test-mac
+EOF
 stub curl <<'EOF'
 while [ $# -gt 0 ]; do
 	[ "$1" = -o ] && { out="$2"; shift; }
@@ -325,7 +328,8 @@ make_release() { # name, entitlements, the helper's (none: no helper), the keepe
 	local d="$tmp/fx/$1/icloud-mcp-1.2.3-darwin-arm64"
 	mkdir -p "$d/iCloud MCP.app/Contents/MacOS"
 	cp "$repo/packaging/Info.plist" "$d/iCloud MCP.app/Contents/Info.plist"
-	cp "$repo/packaging/Info.plist" "$d/Info.plist"
+	plutil -replace CFBundleShortVersionString -string 1.2.3 "$d/iCloud MCP.app/Contents/Info.plist"
+	cp "$d/iCloud MCP.app/Contents/Info.plist" "$d/Info.plist"
 	printf '#!/bin/sh\n' >"$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
 	chmod +x "$d/iCloud MCP.app/Contents/MacOS/icloud-mcp"
 	cp "$2" "$d/entitlements.plist"
@@ -1354,6 +1358,13 @@ for rel in "Library/PrivilegedHelperTools/$label.find-my" "Library/LaunchDaemons
 	[ ! -e "$app" ] && [ -z "$(ls "$T/target")" ] || fail "link at $rel: something was written"
 done
 
+# --- what is printed for the laptop: the code, exact, and no address or command to copy from here.
+code_start="1.2.3/$key"
+expect_code() { # test name, user@host
+	[ "$(grep -F -- "$key" <<<"$out")" = "$code_start/$2" ] || fail "$1: not the code: $out"
+	case "$out" in *://* | *curl* | *"./"* | *"--key"*) fail "$1: an address or a command is printed: $out" ;; esac
+}
+
 # --- --find-my, from the installed copy of the script with nothing beside it.
 installed() { # a Mac with the app and Find My's keeper, not yet turned on
 	fresh
@@ -1374,9 +1385,7 @@ enable
 [ "$status" = 0 ] || fail "--find-my: exit $status: $out"
 daemon_arguments "--find-my"
 [ "$(plist_value StartInterval)" = 300 ] || fail "--find-my: no StartInterval"
-# The program as the guide leaves it once checked, never the download: a rename or chmod here would run an unchecked one.
-[ "$(grep -F -- '--key ' <<<"$out")" = "  ./find-my-sign-in testowner@HOST --key $(printf 'A%.0s' {1..43})" ] ||
-	fail "--find-my: not the laptop's command: $out"
+expect_code "--find-my" testowner@test-mac.local
 kick_at="$(grep -n "^launchctl kickstart -k gui/4242/$label\$" "$T/calls" | cut -d: -f1)"
 status_at="$(grep -n "^keeper status" "$T/calls" | cut -d: -f1)"
 [ -n "$kick_at" ] && [ -n "$status_at" ] && [ "$status_at" -lt "$kick_at" ] || fail "--find-my: app not restarted after the keeper answered"
@@ -1406,6 +1415,28 @@ enable
 [ "$status" = 6 ] && [ "$(plist_value Marker)" = old-daemon ] && [ -e "$T/keeper-loaded" ] && [ "$(cat "$keeper_req")" = old-requirement ] ||
 	fail "--find-my over an old daemon fails: it was not put back: $status $out"
 case "$out" in *"so does Find My's keeper"*) ;; *) fail "--find-my over an old daemon fails: not said that it runs: $out" ;; esac
+
+# --- the code names this Mac as --host says; a name that could be more than a name is refused.
+enable_as() { # --host's value
+	out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$config_dir/install.sh" --find-my --user testowner --host "$1" 2>&1)"
+	status=$?
+}
+installed
+set_find_my true
+for host in server.example.com 192.0.2.7; do
+	enable_as "$host"
+	expect_code "--host $host" "testowner@$host"
+done
+for host in -oProxyCommand=x 'a b' 'a;b' 'a/b' 'sam@server' "$(printf 'h%.0s' {1..201})"; do
+	: >"$T/calls"
+	enable_as "$host"
+	[ "$status" = 2 ] || fail "--host '$host': exit $status, not 2: $out"
+	called '^(launchctl|install|chown|chflags) ' && fail "--host '$host': changed something"
+done
+plutil -replace CFBundleShortVersionString -string 1.2.3-4-gabc "$app/Contents/Info.plist"
+enable
+case "$status $out" in "0 "*"no released sign-in app"*) ;; *) fail "--find-my, unreleased build: $status $out" ;; esac
+case "$out" in *"$key"*) fail "--find-my, unreleased build: a code all the same: $out" ;; esac
 
 # --- --find-my approves only the app the installer put there: whole, root's, and signed with the
 # keeper's certificate.
@@ -1502,18 +1533,18 @@ rm -f "$T/booted"
 : >"$T/ctl/logged-out"
 enable
 [ "$status" = 0 ] || fail "--find-my, user not logged in: exit $status, not 0: $out"
-case "$out" in *"testowner is not logged in"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "--find-my, user not logged in: not said, or no sign-in command: $out" ;; esac
+case "$out" in *"testowner is not logged in"*"$code_start/testowner@test-mac.local"*) ;; *) fail "--find-my, user not logged in: not said, or no code: $out" ;; esac
 case "$out" in *config.json*) fail "--find-my, user not logged in: blamed the config: $out" ;; esac
 
 # --- an update of a Mac with Find My on and no login says how to sign in, and only then.
 installed
 set_find_my true
 run install.sh "${install_args[@]}"
-case "$status $out" in "0 "*"installed iCloud MCP.app"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "update that turns Find My on: no sign-in command: $status $out" ;; esac
+case "$status $out" in "0 "*"installed iCloud MCP.app"*"$code_start/testowner@test-mac.local"*) ;; *) fail "update that turns Find My on: no code: $status $out" ;; esac
 echo signed-in >"$T/ctl/keeper"
 run install.sh "${install_args[@]}"
 [ "$status" = 0 ] || fail "update, signed in: exit $status: $out"
-case "$out" in *find-my-sign-in*) fail "update, signed in: asked to sign in: $out" ;; esac
+case "$out" in *"$code_start"*) fail "update, signed in: asked to sign in: $out" ;; esac
 
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \

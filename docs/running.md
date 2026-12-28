@@ -79,4 +79,6 @@ Pass `--label` (your launchd label) and `--repo` (your `OWNER/REPO`) to the inst
 `.photo`.
 
 Find My's names stay as they are, whatever the label: its program, its service and its user. Pass `--label` to
-`--find-my` too, and fetch Find My Sign-In from your own release, checked against your repository's name.
+`--find-my` too, and change `repo` at the top of `deploy/set-up-find-my.sh`, and the address in the line of
+[the guide](find-my.md#set-up-the-app-on-your-laptop), to yours: the app then comes from your release and is checked
+against your repository's name.

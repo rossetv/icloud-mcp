@@ -4,7 +4,7 @@
 
 ## What a request to /mcp must pass
 
-![Seven checks for a request to /mcp, in order: path, host, no Origin header and no Sec-Fetch-Site of a web page, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. One that passes runs a tool inside the app sandbox and leaves one line in an append-only log. /drop and /upload, when set, have their own checks: host, no Origin, a secret each, a one-time code, size and rate. The page at /, when on, has its own: host, proxy secret, a plain GET, a sign-in made for the page, rate.](docs/images/checks.svg)
+![Seven checks for a request to /mcp, in order: path, host, no Origin header and no Sec-Fetch-Site of a web page, proxy secret, POST with JSON, sign-in, calls per minute. A request that fails one is turned away. The page at /, and /drop and /upload, have checks of their own.](docs/images/checks.svg)
 
 No web page can call the tools: a request with an `Origin` header is refused, and so is one whose `Sec-Fetch-Site`
 header is anything but `none`. Current browsers put that header on every request a page makes to an `https` address,
@@ -189,7 +189,7 @@ link says nothing but which app to open.
 
 Two risks remain when you sign in, and one rule covers both.
 
-- A malicious program already on your laptop could imitate Find My Sign-In and ask for your Apple password.
+- A malicious program already on the Mac you sign in on could imitate Find My Sign-In and ask for your Apple password.
 - Whoever took over the server's Mac could show a false page at your server's address.
 
 **Type your Apple password only in the Chrome window showing www.icloud.com.** The page and the app both say so.
@@ -217,8 +217,15 @@ keeper with that identity too, with no entitlements.
 
 Find My Sign-In is built by the same workflow and released beside the server, and the server's download holds the same
 bytes. With `--sign-in-here`, the installer puts it from that checked download into `/Applications` on the server's Mac,
-root's and signed ad hoc as released, and never starts it. For your laptop you
-[check it yourself](docs/find-my.md#set-up-the-app-on-your-laptop).
+root's and signed ad hoc as released, and never starts it.
+
+For your laptop, [one line from the guide](docs/find-my.md#set-up-the-app-on-your-laptop) runs
+`deploy/set-up-find-my.sh`, and you trust three things, each for its own part:
+
+- this repository's `main` branch on GitHub, for the script;
+- the release workflow's signature, for the app: the script checks it before it unpacks a byte, with a cosign of yours
+  or one whose SHA-256 the script holds;
+- the server, for its own name and key alone. The script checks the form of the code and runs nothing from it.
 
 ## What it does not protect you from
 

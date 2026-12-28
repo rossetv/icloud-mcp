@@ -10,7 +10,7 @@
 #   sudo deploy/install.sh --make-identity --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db
 #   sudo deploy/install.sh --rotate-audit --user someone
-#   sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user someone [--sign-in-here]
+#   sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user someone [--sign-in-here] [--host NAME]
 set -euo pipefail
 
 # Every system path starts with this; empty except under deploy/test.
@@ -54,13 +54,14 @@ sign_in_archive="$config_dir/find-my-sign-in.tar.gz"
 usage() {
 	cat >&2 <<'EOF'
 usage: install.sh --version X.Y.Z --sha256 HEX --identity NAME --keychain PATH --user USER
-                  [--label LABEL] [--repo OWNER/REPO] [--keychain-password-file PATH]
+                  [--label LABEL] [--repo OWNER/REPO] [--keychain-password-file PATH] [--host NAME]
        install.sh --make-identity --identity NAME --keychain PATH
        install.sh --rotate-audit --user USER [--label LABEL]
-       install.sh --find-my --user USER [--label LABEL] [--sign-in-here]
+       install.sh --find-my --user USER [--label LABEL] [--sign-in-here] [--host NAME]
 
 --find-my: sets Find My up, or turns it off, as find_my.on in config.json says.
 --sign-in-here: you sign in to Find My on this Mac: puts the sign-in app in /Applications.
+--host: the name your laptop reaches this Mac by, for the code it is given (default: NAME.local).
 
 --keychain-password-file: a regular file owned by root, mode 0600 or stricter, in a folder only
 root can write; its one line is the keychain's password. The keychain name must hold no spaces.
@@ -117,10 +118,11 @@ mode=install_release version="" sha256="" identity="" keychain="" user="" pw_fil
 label="io.github.rossetv.icloud-mcp"
 repo="rossetv/icloud-mcp"
 sign_in_here=0
+host=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--version | --sha256 | --identity | --keychain | --user | --label | --repo | --keychain-password-file)
+	--version | --sha256 | --identity | --keychain | --user | --label | --repo | --keychain-password-file | --host)
 		[ $# -ge 2 ] || usage
 		case "$1" in
 		--version) version="$2" ;;
@@ -131,6 +133,11 @@ while [ $# -gt 0 ]; do
 		--label) label="$2" ;;
 		--repo) repo="$2" ;;
 		--keychain-password-file) pw_file="$2" ;;
+		--host)
+			host="$2"
+			# What the laptop's setup takes as a name, and never a start that ssh reads as an option.
+			[[ "$host" =~ ^[A-Za-z0-9_:][A-Za-z0-9_.:-]{0,199}$ ]] || usage
+			;;
 		esac
 		shift 2
 		;;
@@ -151,6 +158,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ "$sign_in_here" = 0 ] || [ "$mode" = apply_find_my ] || usage
+[ -z "$host" ] || [ "$mode" = apply_find_my ] || [ "$mode" = install_release ] || usage
 
 check_identity_args() {
 	local identity_re='^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
@@ -1150,16 +1158,27 @@ keep_sign_in_app() { # the release's archive
 		"renewed $sign_in_app"
 }
 
-# How to sign in, with the key the keeper's status gave.
+# The code the laptop's setup asks for: the version, the key the keeper's status gave and where ssh
+# reaches this Mac. What to do with it is in the guide alone, so that nothing from here is run there.
 print_sign_in() {
+	local version name="$host"
+	version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
+	if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		echo "Find My is set up. This build has no released sign-in app, so there is no code for your laptop."
+		return 0
+	fi
+	if [ -z "$name" ]; then
+		name="$(scutil --get LocalHostName 2>/dev/null || true)"
+		if [[ ! "$name" =~ ^[A-Za-z0-9-]+$ ]]; then
+			echo "Find My is set up, but this Mac has no local name: run the Find My step again with --host NAME."
+			return 0
+		fi
+		name="$name.local"
+	fi
 	cat <<EOF
-Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
-release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
-step 3 of docs/find-my.md checks and renames:
+Find My is set up. To sign in from your laptop, open the project's docs/find-my.md on GitHub, "Set up the app on your laptop", and give it this code:
 
-  ./find-my-sign-in $user@HOST --key $keeper_public_key
-
-HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
+$version/$keeper_public_key/$user@$name
 EOF
 }
 
