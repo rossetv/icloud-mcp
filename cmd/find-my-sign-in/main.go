@@ -4,6 +4,9 @@
 //	find-my-sign-in [HOST] [--key KEY]     signs in; without HOST, for this Mac
 //	find-my-sign-in [HOST] --status        how the keeper is doing
 //	find-my-sign-in [HOST] --remove-login  removes the login
+//	find-my-sign-in HOST --key KEY --set-up
+//	                                       from inside the app: puts it in
+//	                                       Applications and keeps the server
 //	find-my-sign-in version                prints the version
 //
 // The login is sealed to the keeper's public key before it leaves this program,
@@ -33,7 +36,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = "usage: find-my-sign-in [HOST] [--key KEY | --status | --remove-login], or find-my-sign-in version"
+const usage = "usage: find-my-sign-in [HOST] [--key KEY | --status | --remove-login | --key KEY --set-up], or find-my-sign-in version"
 
 const (
 	exitDone   = 0
@@ -46,14 +49,18 @@ const (
 	signOut   = "To end this login at Apple: www.icloud.com, your picture, iCloud Settings, Sign Out Of All Browsers (that signs out every browser)."
 )
 
-// hostRe keeps a HOST from being taken by ssh for an option or a command.
-var hostRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._@:-]*$`)
+// hostRe keeps a HOST from being taken by ssh for an option or a command. A
+// colon may come first, as in an IPv6 address.
+var hostRe = regexp.MustCompile(`^([A-Za-z0-9_:][A-Za-z0-9_.:-]*@)?[A-Za-z0-9_:][A-Za-z0-9_.:-]*$`)
+
+// properName is the rule for a server's name, typed or kept.
+func properName(host string) bool { return len(host) <= 255 && hostRe.MatchString(host) }
 
 // command is what the arguments ask for; an empty name signs in.
 type command struct {
-	name string // "", "status", "remove-login" or "version"
+	name string // "", "status", "remove-login", "set-up" or "version"
 	host string // empty for this Mac
-	key  string // the keeper's public key, only when signing in
+	key  string // the keeper's public key, only when signing in or setting up
 }
 
 func parseArgs(args []string) (command, error) {
@@ -63,19 +70,22 @@ func parseArgs(args []string) (command, error) {
 	var c command
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case (a == "--status" || a == "--remove-login") && c.name == "":
+		case (a == "--status" || a == "--remove-login" || a == "--set-up") && c.name == "":
 			c.name = strings.TrimPrefix(a, "--")
 		case a == "--key" && c.key == "" && i+1 < len(args) && args[i+1] != "":
 			i++
 			c.key = args[i]
-		case c.host == "" && hostRe.MatchString(a):
+		case c.host == "" && properName(a):
 			c.host = a
 		default:
 			return command{}, errors.New("unknown or repeated argument")
 		}
 	}
-	if c.key != "" && c.name != "" {
-		return command{}, fmt.Errorf("--key is only for signing in, not with --%s", c.name)
+	switch {
+	case c.name == "set-up" && (c.host == "" || c.key == ""):
+		return command{}, errors.New("--set-up needs the server's name and --key")
+	case c.key != "" && c.name != "" && c.name != "set-up":
+		return command{}, fmt.Errorf("--key is only for signing in or setting up, not with --%s", c.name)
 	}
 	return c, nil
 }
@@ -91,6 +101,22 @@ type app struct {
 	startPage           string
 	limit, pause        time.Duration // of the sign-in, and between two tries of the hand-over
 	takeLogin           func(context.Context) (login.Login, error)
+
+	quiet bool // ssh may ask nothing and says nothing
+	// around, where set, stands around each ssh command: it has to call run, once,
+	// and may end it through the context.
+	around func(ctx context.Context, run func(context.Context))
+
+	keeperOwner uint32 // of this Mac's keeper and of its folders, up to keeperTop
+	keeperTop   string
+
+	// What --set-up touches.
+	program             string // this program's own path
+	sharedApps, ownApps string // the two Applications folders
+	uid                 int
+	tty                 func() (io.ReadWriteCloser, error)
+	ditto               func(ctx context.Context, from, to string) error
+	launch              func(ctx context.Context, path string) error
 }
 
 func newApp(stdout, stderr io.Writer) (*app, error) {
@@ -98,9 +124,22 @@ func newApp(stdout, stderr io.Writer) (*app, error) {
 	if err != nil {
 		return nil, errors.New("there is no home folder to keep the key in")
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, errors.New("there is no home folder")
+	}
+	program, err := os.Executable()
+	if err == nil {
+		program, err = filepath.EvalSymlinks(program)
+	}
+	if err != nil {
+		return nil, errors.New("this program cannot find itself")
+	}
 	a := &app{
 		stdout: stdout, stderr: stderr,
-		sshPath: findSSH(), keeperPath: keeperPath,
+		sshPath: findSSH(sshElsewhere), keeperPath: keeperPath, keeperTop: "/",
+		program: program, sharedApps: "/Applications", ownApps: filepath.Join(home, "Applications"),
+		uid: os.Getuid(), tty: openTTY, ditto: ditto, launch: launch,
 		support:      filepath.Join(config, "icloud-mcp-find-my"),
 		chromeBinary: chrome.Binary,
 		open: func(onEvent func(string, json.RawMessage)) (*chrome.Chrome, error) {
@@ -128,6 +167,8 @@ func (a *app) run(c command) error {
 		return a.status(ctx, c.host)
 	case "remove-login":
 		return a.removeLogin(ctx, c.host)
+	case "set-up":
+		return a.setUp(ctx, c.host, c.key)
 	}
 	return a.signInTo(ctx, c)
 }
@@ -165,12 +206,12 @@ func (a *app) removeLogin(ctx context.Context, host string) error {
 // person signs in.
 func (a *app) signInTo(ctx context.Context, c command) error {
 	if _, err := os.Stat(a.chromeBinary); err != nil {
-		return errors.New("sign-in needs Google Chrome: install it in /Applications")
+		return errNoChrome
 	}
 	// The key is the one the person gave, or else the one kept: never the one
 	// the other end names.
 	key, given := c.key, c.key != ""
-	if !given {
+	if !given && c.host != "" {
 		keys, err := a.keys()
 		if err != nil {
 			return err
@@ -179,8 +220,24 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 			return errors.New("no key is kept for this server: run the command with --key that the installer's --find-my step printed on the server's Mac")
 		}
 	}
-	if err := a.ask(ctx, c.host, key, given); err != nil {
+	s, err := a.ask(ctx, c.host, key, given)
+	if err != nil {
 		return err
+	}
+	if c.host == "" {
+		key = s.PublicKey // this Mac's own keeper, or the same as the one given
+	}
+	// Removed only now that the key is known to be right, and before the sign-in:
+	// the keeper takes only a login sealed after the removal.
+	if s.Login == findmy.LoginUnreadable {
+		a.say("The keeper cannot read the login it keeps, so it is removed before you sign in.")
+		_, code, err := a.keeper(ctx, c.host, "remove-login", nil)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return failure(c.host, code)
+		}
 	}
 	l, err := a.takeLogin(ctx)
 	if err != nil {
@@ -201,41 +258,48 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 		return err
 	}
 	a.say("%s", signOut)
-	return a.keepKey(c.host, key)
+	// Only a key that the person gave is written, and none for this Mac.
+	if !given || c.host == "" {
+		return nil
+	}
+	if a.keepKey(c.host, key) != nil {
+		return fmt.Errorf("the login is saved, but the key could not be kept in %s: give --key again next time", a.keyFile())
+	}
+	return nil
 }
 
-// ask sees that the other end can take a login sealed to key.
-func (a *app) ask(ctx context.Context, host, key string, given bool) error {
+// ask sees that the other end can take a login sealed to key, and gives its
+// status. For this Mac without a key given, the keeper's own key is the one.
+func (a *app) ask(ctx context.Context, host, key string, given bool) (s findmy.Status, err error) {
+	if host == "" {
+		if err := a.thisMac(); err != nil {
+			return s, err
+		}
+	}
 	out, code, err := a.keeper(ctx, host, "status", nil)
 	if err != nil {
-		return err
+		return s, err
 	}
 	if code != 0 {
-		return failure(host, code)
+		return s, failure(host, code)
 	}
-	s, err := findmy.FindStatus(out)
+	s, err = findmy.FindStatus(out)
 	switch {
 	case err != nil:
-		return errors.New("the other end did not answer as a Find My keeper: it may be an older version, so update it")
+		return s, errors.New("the other end did not answer as a Find My keeper: it may be an older version, so update it")
 	case s.Wire != findmy.Wire:
-		return errors.New("the keeper there and this program are of different versions: update the older one")
+		return s, errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
-		return errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
+		return s, errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
 	// No key: the keeper opened nothing. Another's key is told as such, further down.
 	case s.PublicKey == "":
-		return errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
-	case s.Login == findmy.LoginUnreadable && s.PublicKey == key:
-		where := ""
-		if host != "" {
-			where = host + " "
-		}
-		return fmt.Errorf("the keeper cannot read the login it keeps (damaged, or of another version): remove the login first, with find-my-sign-in %s--remove-login, then sign in", where)
-	case s.PublicKey == key:
-		return nil
+		return s, errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
+	case s.PublicKey == key || host == "" && !given:
+		return s, nil
 	case given:
-		return errors.New("the server's key is not the one you gave: copy the whole command that the installer printed, and if it still differs, treat the server as broken into")
+		return s, saidAs{errOtherKey, "the server's key is not the one you gave: copy the whole command that the installer printed, and if it still differs, treat the server as broken into"}
 	}
-	return errors.New("the server's key is not the one kept for it: if you set Find My up anew there, run the command with --key that the installer printed; if you did not, treat the server as broken into")
+	return s, errOtherKey
 }
 
 // send hands the sealed login over, the same bytes each time: the keeper answers
@@ -258,7 +322,11 @@ func (a *app) send(ctx context.Context, host string, sealed []byte) error {
 		case code != keeperFailed && (code != sshFailed || host == ""):
 			return failure(host, code)
 		case try == 3:
-			return errors.New("the login could not be handed over in three tries: look with --status, then sign in again")
+			err := errors.New("the login could not be handed over in three tries: look with --status, then sign in again")
+			if code == sshFailed && host != "" {
+				return saidAs{errUnreachable, err.Error()}
+			}
+			return err
 		}
 		a.say("That did not work; trying again.")
 		select {

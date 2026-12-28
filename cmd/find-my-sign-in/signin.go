@@ -119,10 +119,11 @@ func (c *capture) ready() bool {
 }
 
 var (
-	errStopped = errors.New("stopped")
-	errClosed  = errors.New("the Chrome window was closed before the sign-in was complete")
-	errTimeout = errors.New("no complete sign-in in time: run the command again")
-	errChrome  = errors.New("the Chrome window did not open as it should: run the command again")
+	errNoChrome = errors.New("sign-in needs Google Chrome: install it in /Applications")
+	errStopped  = errors.New("stopped")
+	errClosed   = errors.New("the Chrome window was closed before the sign-in was complete")
+	errTimeout  = errors.New("no complete sign-in in time: run the command again")
+	errChrome   = errors.New("the Chrome window did not open as it should: run the command again")
 )
 
 // signIn opens the window, waits for the person to sign in and takes the login.
