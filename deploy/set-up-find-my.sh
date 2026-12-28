@@ -21,14 +21,15 @@ app_name="Find My Sign-In.app"
 work="" tty_was=""
 
 # Throws away what was typed or pasted and not yet read, so that no line reaches the shell. A long
-# paste is still arriving, so it reads until the terminal has been quiet for 0.3 s.
+# paste is still arriving, so it reads until the terminal has been quiet for 0.3 s. A pasted Ctrl-C
+# or Ctrl-Y must be plain text meanwhile (-isig): as a key it can end the read with more to come.
 flush() {
 	[ -n "$tty_was" ] || return 0
-	stty -icanon -echo min 0 time 3 </dev/tty 2>/dev/null && cat </dev/tty >/dev/null 2>&1 || true
+	stty -icanon -isig -echo min 0 time 3 </dev/tty 2>/dev/null && cat </dev/tty >/dev/null 2>&1 || true
 	stty "$tty_was" </dev/tty 2>/dev/null || true
 }
 
-# On the way out no further signal may cut the emptying short.
+# A second Ctrl-C must not cut the emptying short on the way out.
 cleanup() {
 	trap '' INT TERM HUP
 	flush
@@ -36,7 +37,6 @@ cleanup() {
 }
 
 stop() {
-	trap '' INT TERM HUP
 	echo "Stopped: $1. Nothing was installed or opened." >&2
 	exit 1
 }
@@ -68,7 +68,7 @@ find_cosign() {
 main() {
 	local code="" version key server url archive app program inside
 	trap cleanup EXIT
-	trap 'trap "" INT TERM HUP; echo >&2; stop "you interrupted it"' INT TERM HUP
+	trap 'echo >&2; stop "you interrupted it"' INT TERM HUP
 	# A pasted Ctrl-Z or Ctrl-\ would hand the rest of the paste to the shell.
 	trap '' TSTP QUIT
 
@@ -109,7 +109,7 @@ main() {
 	[ "$inside" = "$version" ] || stop "the app is of another version than the code says"
 
 	flush
-	trap 'trap "" INT TERM HUP; echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
+	trap 'echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
 	"$program" "$server" --key "$key" --set-up || {
 		echo "Stopped: the app did not finish the setup. What it says above tells why, and what it had done." >&2
 		exit 1

@@ -117,7 +117,7 @@ fresh() {
 	echo v3.1.5 >"$T/ctl/cosign-version"
 	echo 0 >"$T/ctl/cosign-status"
 	cp "$tmp/cosign" "$T/ctl/cosign-download"
-	cp "$tmp/cosign" "$stubs/cosign"
+	[ -e "$stubs/cosign" ] || cp "$tmp/cosign" "$stubs/cosign"
 }
 
 # The script as the guide runs it, in a terminal that does not echo, so that the output is the
@@ -265,18 +265,21 @@ expect_nothing "no terminal"
 cat >"$tmp/type.exp" <<'EOF'
 set timeout 20
 cd $env(T)
-spawn -noecho /bin/zsh -f -i
+spawn -noecho /bin/bash --norc --noprofile -i
 # A pasted yes that got this far would leave its mark, and not print for ever.
-send -- "yes() { touch PWNED }\r"
-send -- {TMPDIR="$T/tmp" /bin/bash -c "$(cat "$COPY")"; echo OV''ER}
+send -- "yes() { touch PWNED; }\r"
+send -- {TMPDIR="$T/tmp" /bin/bash -c "$(cat "$COPY")"; touch over}
 send -- "\r"
 expect "press Return: " {} timeout { exit 9 } eof { exit 9 }
 # In pieces, reading in between as a terminal does, or a long paste that reaches the shell would
-# stick on its own echo.
-set over 0
-foreach piece [regexp -all -inline {.{1,200}} "$env(CODE)\r$env(PASTED)"] {
-	send -- $piece
-	expect -timeout 0 OVER {set over 1; exp_continue} -re {[^\n]*\n} {exp_continue}
+# stick on its own echo. A Ctrl-C or Ctrl-Y goes alone, with a pause on both sides, as a terminal
+# may deliver it: the script then has nothing left to read though more is coming.
+set sent ""
+foreach piece [regexp -all -inline {[^\x03\x19]{1,64}|[\x03\x19]} "$env(CODE)\r$env(PASTED)"] {
+	# Faster than this and the shell loses bytes between two lines.
+	if {$sent ne ""} { after 5; expect -timeout 0 -re {.+} {exp_continue} }
+	if {[regexp {[\x03\x19]} $sent$piece]} { after 100 }
+	send -- [set sent $piece]
 }
 if {$env(TYPED) ne ""} {
 	expect WAITING {} timeout { exit 9 } eof { exit 9 }
@@ -284,7 +287,11 @@ if {$env(TYPED) ne ""} {
 	after 100
 	close [open go w]
 }
-if {!$over} {expect OVER {} timeout { exit 9 } eof { exit 9 }}
+for {set i 0} {![file exists over]} {incr i} {
+	if {$i > 200} { exit 9 }
+	expect -timeout 0 -re {.+} {exp_continue}
+	after 100
+}
 send -- "echo DO''NE; exit\r"
 expect DONE {} timeout { exit 9 } eof { exit 9 }
 expect eof
@@ -298,47 +305,72 @@ type_into() { # pasted with the code, typed while it waits, the code if not the 
 	[ ! -e "$T/app-read" ] || fail "a later line reached the app: $(cat "$T/app-read")"
 	[ -z "$(ls -A "$T/tmp")" ] || fail "the temporary folder is left"
 }
+# The paste tests run beside one another, in the folder each had when it started.
+pids=()
+beside() { # command
+	while [ "$(jobs -rp | grep -c .)" -ge 8 ]; do /bin/sleep 0.1; done
+	(
+		# shellcheck disable=SC2030 # its own count, handed back as the status
+		failures=0
+		"$@"
+		[ "$failures" = 0 ]
+	) &
+	pids+=($!)
+}
 fresh
 touch "$T/ctl/app-reads"
-type_into $'touch PWNED\r' ""
+beside type_into $'touch PWNED\r' ""
 fresh
 echo 1 >"$T/ctl/cosign-status"
-type_into $'touch PWNED\r' ""
+beside type_into $'touch PWNED\r' ""
 # While it downloads, and while the app runs.
 fresh
 touch "$T/ctl/app-reads" "$T/ctl/curl-holds"
-type_into "" $'touch PWNED\r'
+beside type_into "" $'touch PWNED\r'
 fresh
 touch "$T/ctl/app-holds"
-type_into "" $'touch PWNED\r'
+beside type_into "" $'touch PWNED\r'
 # A paste longer than the terminal holds, after a refused code and after a good one.
 rows() { for _ in {1..30}; do printf '%200s\r' "$1"; done; }
 blank="$(rows '')"
 for code in nonsense "$good"; do
 	fresh
 	touch "$T/ctl/app-reads"
-	type_into "${blank}touch PWNED"$'\r' "" "$code"
+	beside type_into "${blank}touch PWNED"$'\r' "" "$code"
 	fresh
 	touch "$T/ctl/app-reads"
-	type_into "$(rows yes)" "" "$code"
+	beside type_into "$(rows yes)" "" "$code"
 done
-# A control character in the paste: Ctrl-C, Ctrl-Z, Ctrl-Y, Ctrl-\, Ctrl-D.
-for char in 003 032 031 034 004; do
+# A control character in the paste: Ctrl-Z, Ctrl-\, Ctrl-D.
+for char in 032 034 004; do
 	for code in nonsense "$good"; do
 		fresh
 		byte="$(printf %b "\\0$char")"
-		type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
+		beside type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
+	done
+done
+# Ctrl-C and Ctrl-Y make the terminal drop what it holds, which must not pass for the paste's end.
+for char in 003 031; do
+	byte="$(printf %b "\\0$char")"
+	for code in nonsense "$good"; do
+		fresh
+		beside type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
 	done
 done
 # One line longer than the terminal's line limit.
 fresh
-type_into "$(printf '%3000s' '')"$'\r'"${blank}touch PWNED"$'\r' ""
+beside type_into "$(printf '%3000s' '')"$'\r'"${blank}touch PWNED"$'\r' ""
 # Ctrl-C: stopped, the folder gone, nothing opened.
+interrupted() {
+	type_into "" $'\003'
+	case "$out" in *"Stopped: you interrupted it. Nothing was installed or opened."*) ;; *) fail "Ctrl-C: not said: $out" ;; esac
+	[ ! -e "$T/app-args" ] || fail "Ctrl-C: the app was run"
+}
 fresh
 touch "$T/ctl/curl-holds"
-type_into "" $'\003'
-case "$out" in *"Stopped: you interrupted it. Nothing was installed or opened."*) ;; *) fail "Ctrl-C: not said: $out" ;; esac
-[ ! -e "$T/app-args" ] || fail "Ctrl-C: the app was run"
+beside interrupted
+# shellcheck disable=SC2031
+for pid in "${pids[@]}"; do wait "$pid" || failures=$((failures + 1)); done
 
 # --- the guide's line runs what it downloads, in zsh and in bash.
 line="$(grep '^/bin/bash -c ' "$repo/docs/find-my.md")"
