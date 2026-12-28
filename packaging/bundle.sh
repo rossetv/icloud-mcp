@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds "iCloud MCP.app" for one architecture, with the photo helper in it.
+# Builds "iCloud MCP.app" for one architecture, with the photo helper in it, and beside it Find My's
+# two programs: the keeper, for the installer, and the sign-in program, for another computer.
 #
 #   packaging/bundle.sh <arm64|amd64> <output dir> [--adhoc]
 #
@@ -44,6 +45,16 @@ mkdir -p "$app/Contents/MacOS"
 		-o "$app/Contents/MacOS/icloud-mcp" ./cmd/icloud-mcp
 )
 
+# The keeper lives outside the app: launchd runs it as a user of its own.
+keeper="$out/find-my-keeper"
+(
+	cd "$root"
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch -mmacosx-version-min=$min_macos" \
+		go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$keeper" ./cmd/find-my-keeper
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$arch \
+		go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$out/find-my-sign-in" ./cmd/find-my-sign-in
+)
+
 stamp() { # plist; the version goes in
 	plutil -replace CFBundleVersion -string "$version" "$1"
 	plutil -replace CFBundleShortVersionString -string "$version" "$1"
@@ -76,5 +87,6 @@ if [ "$sign" = adhoc ]; then
 	# The helper first: the app's signature seals it.
 	sign "$helper" "$here/photo-helper/photo.entitlements"
 	sign "$app" "$here/icloud-mcp.entitlements"
+	codesign --force --sign - --options runtime --identifier io.github.rossetv.icloud-mcp.find-my "$keeper"
 fi
 echo "$app"

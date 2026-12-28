@@ -25,6 +25,7 @@ func allTools(t *testing.T) []Register {
 		ContactTools(&fakeContacts{}, testBook(t)),
 		DriveTools(&fakeDrive{}, testCopies()),
 		HandedTools(testWaiting(t), testOwnLink, testUploadURL, &fakeMailApp{}, &fakeChats{}, &fakeSender{}, noName, testBook(t)),
+		FindMyTools(&fakeKeeper{}, noPlaces, noWords),
 	}
 }
 
@@ -64,6 +65,7 @@ func TestOnlyTheListedToolsAreRegistered(t *testing.T) {
 		"reminder_list_lists", "reminder_find", "reminder_create", "reminder_update", "reminder_complete", "reminder_delete",
 		"contact_search", "contact_read", "contact_create", "contact_update", "contact_delete",
 		"create_handed_file_link", "create_upload_link", "mail_send_handed_files", "messages_send_handed_file",
+		"findmy_devices", "findmy_locate", "findmy_history", "findmy_last_visit",
 	}
 	for _, tool := range listTools(t, allTools(t)...) {
 		if !slices.Contains(allowed, tool.Name) {

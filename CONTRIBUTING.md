@@ -5,17 +5,26 @@ You need a Mac with Xcode's command line tools, Go as in `go.mod`, [golangci-lin
 
 ```
 make build                       # bin/icloud-mcp
-make bundle                      # bin/iCloud MCP.app for this Mac, signed ad hoc
+make bundle                      # bin/iCloud MCP.app for this Mac, signed ad hoc, and the two Find My programs
 make check                       # secret scan, gofmt, go vet, golangci-lint, tests
 bash deploy/test/deploy_test.sh  # the install scripts, in a temporary folder, without root
 make hooks                       # run make check before every push
+```
+
+Find My has checks that CI does not run:
+
+```
+ICLOUD_MCP_DOOR=1 go test ./internal/native/door ./cmd/find-my-keeper -v      # adds a throwaway launchd agent
+ICLOUD_MCP_MEASURE=1 go test ./cmd/icloud-mcp ./cmd/find-my-keeper -run Measure -v  # what it costs
+deploy/test/find-my-attack.sh                                                  # on an installed build; its header says more
 ```
 
 CI runs the same checks on a pull request, and govulncheck. A release is started by hand from `main` with the Release
 workflow.
 
 - **Tests never touch real data**, open a permission prompt or send anything. The few that need your own data run only
-  with `ICLOUD_MCP_LIVE=1`: they read your calendar list and contacts, and trash a file they made. Never set it in CI.
+  with `ICLOUD_MCP_LIVE=1`: they read your calendar list and contacts, trash a file they made, and ask Apple Maps
+  about a public landmark. Never set it in CI.
 - **cgo stays in `internal/native/`.**
 - **One logical change per commit**, signed, named `type(scope): lower-case description`, such as
   `fix(drive): refuse a path that leaves iCloud Drive`.

@@ -301,6 +301,11 @@ func setTimes(in []string) ([]time.Time, error) {
 
 // place turns what was given into a point, by a lookup when there are no coordinates, and returns what that found.
 func (p *placeIn) place(ctx context.Context, find PlaceFinder) (*eventkit.Place, *places.Place, error) {
+	return p.look(ctx, find, "nothing was saved")
+}
+
+// look is place, with what a refusal begins with.
+func (p *placeIn) look(ctx context.Context, find PlaceFinder, opening string) (*eventkit.Place, *places.Place, error) {
 	if p == nil {
 		return nil, nil, nil
 	}
@@ -317,17 +322,17 @@ func (p *placeIn) place(ctx context.Context, find PlaceFinder) (*eventkit.Place,
 	found, err := find(ctx, p.Address)
 	switch {
 	case errors.Is(err, places.ErrBusy):
-		return nil, nil, Problem("nothing was saved: Apple Maps had too many lookups; try again in a minute, or give latitude and longitude")
+		return nil, nil, Problem(opening + ": Apple Maps had too many lookups; try again in a minute, or give latitude and longitude")
 	case errors.Is(err, places.ErrUnreachable):
-		return nil, nil, Problem("nothing was saved: Apple Maps did not answer; try again, or give latitude and longitude")
+		return nil, nil, Problem(opening + ": Apple Maps did not answer; try again, or give latitude and longitude")
 	case err != nil:
 		return nil, nil, err
 	case len(found) == 0:
-		return nil, nil, Problem("nothing was saved: Apple Maps found no such place; give a fuller address, or latitude and longitude")
+		return nil, nil, Problem(opening + ": Apple Maps found no such place; give a fuller address, or latitude and longitude")
 	}
 	at, sure := places.Sure(p.Address, found)
 	if !sure {
-		return nil, nil, whichPlace(found)
+		return nil, nil, whichPlace(opening, found)
 	}
 	out.Latitude, out.Longitude = &at.Latitude, &at.Longitude
 	if out.Title == "" {
@@ -353,9 +358,9 @@ func placeLine(p places.Place) string {
 const maxPlacesShown = 5
 
 // whichPlace says what was found when that leaves a doubt.
-func whichPlace(found []places.Place) Choice {
+func whichPlace(opening string, found []places.Place) Choice {
 	var b strings.Builder
-	b.WriteString("nothing was saved: it is not certain which place is meant. If one of these plainly is, call again with the same address and its latitude, longitude and radius if it has one; otherwise give a fuller address or ask the owner. Apple Maps found:")
+	b.WriteString(opening + ": it is not certain which place is meant. If one of these plainly is, call again with the same address and its latitude, longitude and radius if it has one; otherwise give a fuller address or ask the owner. Apple Maps found:")
 	for _, p := range found[:min(len(found), maxPlacesShown)] {
 		b.WriteString("\n- " + placeLine(p))
 	}

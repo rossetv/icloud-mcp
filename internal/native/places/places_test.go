@@ -87,6 +87,9 @@ func TestAMatchFromMapKitIsReadInFull(t *testing.T) {
 
 // No main loop runs in this test, so the search never starts and nothing is sent.
 func TestALookupGivesUpInTime(t *testing.T) {
+	if live() {
+		t.Skip("the main loop runs, so the search would be sent")
+	}
 	if _, err := find(t.Context(), "Eiffel Tower", time.Millisecond); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("err = %v", err)
 	}

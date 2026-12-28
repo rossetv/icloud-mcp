@@ -18,17 +18,23 @@ Mail and Notes empty their own Trash after a while. A rewritten note leaves its 
 | `notes_` | `list_folders` `find` `read` | `create` | `change` `move_to_trash` |
 | `drive_` | `list` `search` `read` | `create_file` `create_folder` `move` `copy_file_to_app` | `replace_file` `move_to_trash` |
 | `messages_` | `list_chats` `read` `search` `new` `read_attachment` | `copy_attachment_to_app` | `send_text` `send_file` `send_handed_file` |
+| `findmy_` | `devices` `locate` `history` `last_visit` | | |
 | none | | `create_handed_file_link` `create_upload_link` | |
 
 The copy tools are there once you list an app in [`upload_links`](connect.md#upload-links) or set
 [`drop_secret_file`](connect.md#handed-over-files), which `create_handed_file_link` needs. `create_upload_link` needs
 [`upload_secret_file`](connect.md#files-claude-uploads). The two tools that send handed files need either.
+The `findmy_` tools are there once you [turn Find My on](find-my.md), and change nothing you keep.
 
 ## What to always allow
 
 In Claude, open Customize > Connectors > the connector > Tool permissions. You may let the "Looks" and "Adds or moves"
 tools always run, the copy tools, `create_handed_file_link` and `create_upload_link` among them: none of them sends
-anything to anybody, though people you share a calendar or folder with see what is added there.
+anything to anybody, though people you share a calendar or folder with see what is added there. Among the "Looks" tools
+are those of [Find My](find-my.md), which say where you and your family are. With Find My on, make one exception: a
+location written into a shared calendar, list or folder reaches others without a send, so keep `calendar_create_event`,
+`reminder_create`, `notes_create`, `drive_create_file`, `drive_create_folder` and `drive_move` on needs approval
+([why](../SECURITY.md#a-message-that-tries-to-have-you-looked-up)).
 
 `mail_send_handed_files` and `messages_send_handed_file` may be set to always allow too. They ask their own question,
 which shows the files, the recipients and the message, and nothing goes without Submit; the answer comes through the
@@ -188,6 +194,11 @@ may stop before the oldest; it then says so, and Claude can go on from there. A 
 **Drive** covers iCloud Drive, with Desktop and Documents if you sync them, but does not move files between those
 three. It saves files up to 10 MB, or 30 MiB when [handed over or uploaded](#files-between-apps). Reading or copying a file that is only in iCloud downloads it first. A search looks at names, not inside files, and says which folders it could not open or
 are not downloaded to this Mac.
+
+**Find My**: `findmy_devices` gives each location with its age, and names the place only for a device you name.
+`findmy_locate` makes one device find itself again. `findmy_history` and `findmy_last_visit` answer from what was
+recorded on your server, so they know nothing from before it was set up. Places are named by Apple Maps.
+[What it records and its limits](find-my.md).
 
 **Messages**: `messages_send_file` sends files up to 10 MB. Its temporary copy is removed 2 minutes after the send, or
 within about 10 minutes if the send did not end well. A voice message comes with Apple's transcript where macOS made

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Removes iCloud MCP and its LaunchAgent. The configuration and the audit logs stay unless
-# --purge is given; the signing identity stays unless --remove-identity is given.
+# Removes iCloud MCP, its LaunchAgent and Find My's keeper. The configuration, the logs and what
+# Find My keeps stay unless --purge is given; the signing identity stays unless --remove-identity is
+# given.
 #
 #   sudo deploy/uninstall.sh --user someone [--label LABEL] [--purge]
 #     [--remove-identity --identity NAME --keychain PATH]
@@ -12,6 +13,11 @@ prefix="${ICLOUD_MCP_TEST_PREFIX:-}"
 app="$prefix/Applications/iCloud MCP.app"
 config_dir="$prefix/Library/Application Support/icloud-mcp"
 log_dir="$prefix/Library/Logs/icloud-mcp"
+keeper_label="io.github.rossetv.icloud-mcp.find-my"
+keeper="$prefix/Library/PrivilegedHelperTools/$keeper_label"
+keeper_plist="$prefix/Library/LaunchDaemons/$keeper_label.plist"
+keeper_user="_icloudmcp"
+keeper_data="$prefix/private/var/db/icloud-mcp-find-my"
 
 usage() {
 	cat >&2 <<'EOF'
@@ -84,6 +90,18 @@ launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 launchctl bootout "system/$label.rotate" 2>/dev/null || true
 rm -f "$prefix/Library/LaunchDaemons/$label.rotate.plist" "$config_dir/install.sh"
 rm -f "$log_dir/rotate.log"
+# Find My's keeper: stopped first, so that nothing writes to what it keeps while that is removed.
+if [ -e "$keeper_plist" ]; then
+	launchctl bootout "system/$keeper_label" 2>/dev/null || true
+	# A renewal under way is given 45 seconds.
+	for _ in $(seq 1 50); do
+		launchctl print "system/$keeper_label" >/dev/null 2>&1 || break
+		sleep 1
+	done
+	! launchctl print "system/$keeper_label" >/dev/null 2>&1 ||
+		echo "uninstall.sh: the Find My keeper has not stopped yet" >&2
+fi
+rm -f "$keeper" "$keeper_plist" "$config_dir/find-my-keeper.req"
 # Removed as the user, so root never follows a link in the user's folder.
 sudo -u "#$uid" /bin/rm -f "$home/Library/LaunchAgents/$label.plist"
 # Earlier versions installed the agent here.
@@ -91,7 +109,43 @@ rm -f "$prefix/Library/LaunchAgents/$label.plist"
 rm -rf "$app"
 # Older installers staged the new app here.
 rm -rf "$app.new"
+dscl_value() { # record, key
+	local out
+	out="$(dscl . -read "$1" "$2" 2>/dev/null)" || return 0
+	echo "${out#"$2: "}"
+}
+# The folder first, then the user and group: nothing is left that belongs to an id which is free again.
+failed=0
+purge_find_my() {
+	if [ -e "$keeper_data" ] || [ -L "$keeper_data" ]; then
+		if ! rm -rf "$keeper_data"; then
+			echo "uninstall.sh: $keeper_data could not be removed; the user $keeper_user is left too" >&2
+			failed=1
+			return 0
+		fi
+		echo "removed $keeper_data; the key is removed with it: the Find My history cannot be read any more"
+	fi
+	if [ -n "$(dscl_value "/Users/$keeper_user" UserShell)" ]; then
+		if [ "$(dscl_value "/Users/$keeper_user" UserShell)" != /usr/bin/false ] ||
+			[ "$(dscl_value "/Users/$keeper_user" NFSHomeDirectory)" != /var/empty ]; then
+			echo "uninstall.sh: the user $keeper_user is not the one the installer makes: it is left" >&2
+			failed=1
+			return 0
+		fi
+		dscl . -delete "/Users/$keeper_user" || {
+			echo "uninstall.sh: the user $keeper_user could not be removed" >&2
+			failed=1
+		}
+	fi
+	if [ "$(dscl_value "/Groups/$keeper_user" Password)" = "*" ]; then
+		dscl . -delete "/Groups/$keeper_user" || {
+			echo "uninstall.sh: the group $keeper_user could not be removed" >&2
+			failed=1
+		}
+	fi
+}
 if [ "$purge" = 1 ]; then
+	purge_find_my
 	rm -rf "$config_dir"
 	# The logs are append-only; the flag must come off before they can be removed.
 	if [ -d "$log_dir" ]; then
@@ -109,5 +163,9 @@ if [ "$remove_identity" = 1 ]; then
 	security delete-keychain "$keychain"
 fi
 echo "removed iCloud MCP for $user"
+if [ "$purge" = 0 ] && [ -d "$keeper_data" ]; then
+	echo "kept: the Find My login and history in $keeper_data; to delete them, run this again with --purge"
+fi
 # macOS made these for the sandbox, and guards them: they are left to the user.
 echo "kept by macOS in $home/Library/Containers: io.github.rossetv.icloud-mcp, and io.github.rossetv.icloud-mcp.photo if the photo helper ran"
+[ "$failed" = 0 ] || exit 1

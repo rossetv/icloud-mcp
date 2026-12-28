@@ -1,5 +1,5 @@
 // Package places finds the coordinates of an address or of a place by its name,
-// with Apple Maps. The text looked up goes to Apple.
+// and the words for a location, with Apple Maps. What is looked up goes to Apple.
 package places
 
 import (
@@ -44,13 +44,22 @@ func Find(ctx context.Context, query string) ([]Place, error) {
 }
 
 func find(ctx context.Context, query string, limit time.Duration) ([]Place, error) {
+	raw, err := wait(ctx, func() string { return nativeFind(strings.Join(strings.Fields(query), " "), limit) })
+	if err != nil {
+		return nil, err
+	}
+	return decode(raw)
+}
+
+// wait returns what lookup returns, unless ctx ends first.
+func wait(ctx context.Context, lookup func() string) (string, error) {
 	answer := make(chan string, 1)
-	go func() { answer <- nativeFind(strings.Join(strings.Fields(query), " "), limit) }()
+	go func() { answer <- lookup() }()
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return "", ctx.Err()
 	case raw := <-answer:
-		return decode(raw)
+		return raw, nil
 	}
 }
 

@@ -10,12 +10,14 @@
 #   sudo deploy/install.sh --make-identity --identity "iCloud MCP Local" \
 #     --keychain /Library/Keychains/icloud-mcp-signing.keychain-db
 #   sudo deploy/install.sh --rotate-audit --user someone
+#   sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user someone
 set -euo pipefail
 
 # Every system path starts with this; empty except under deploy/test.
 prefix="${ICLOUD_MCP_TEST_PREFIX:-}"
 
 app_name="iCloud MCP.app"
+app_id="io.github.rossetv.icloud-mcp"
 exe_name="icloud-mcp"
 app="$prefix/Applications/$app_name"
 # Fixed: the app's sandbox entitlements name these two folders.
@@ -32,20 +34,38 @@ helper_entitlements="$(dirname "$here")/packaging/photo-helper/photo.entitlement
 # Where the photo helper sits in the app.
 helper_path="Contents/XPCServices/io.github.rossetv.icloud-mcp.photo.xpc"
 
+# Find My's keeper, a small program under a user of its own. Its names are fixed: it holds them itself.
+keeper_label="io.github.rossetv.icloud-mcp.find-my"
+keeper="$prefix/Library/PrivilegedHelperTools/$keeper_label"
+keeper_plist="$prefix/Library/LaunchDaemons/$keeper_label.plist"
+keeper_req="$config_dir/find-my-keeper.req"
+keeper_user="_icloudmcp"
+keeper_data="$prefix/private/var/db/icloud-mcp-find-my"
+keeper_log="$log_dir/find-my.log"
+keeper_requests="$log_dir/find-my-requests.log"
+# The version of what the keeper and its callers say to each other: findmy.Wire.
+keeper_wire=1
+
 usage() {
 	cat >&2 <<'EOF'
 usage: install.sh --version X.Y.Z --sha256 HEX --identity NAME --keychain PATH --user USER
                   [--label LABEL] [--repo OWNER/REPO] [--keychain-password-file PATH]
        install.sh --make-identity --identity NAME --keychain PATH
        install.sh --rotate-audit --user USER [--label LABEL]
+       install.sh --find-my --user USER [--label LABEL]
+
+--find-my: sets Find My up, or turns it off, as find_my.on in config.json says.
 
 --keychain-password-file: a regular file owned by root, mode 0600 or stricter, in a folder only
 root can write; its one line is the keychain's password. The keychain name must hold no spaces.
 
 exit status: 0 done; 1 failed before the running app was touched; 2 wrong usage;
-3 failed after the service was stopped, the old app is back and running;
-4 failed after the service was stopped and the old app could not be put back: the service is down;
-5 the old app did not stop in time; it was started again and nothing changed (safe to retry later)
+3 failed after the service was stopped, the old app is back and running, and so is Find My's keeper;
+4 failed after the service was stopped and the old app or keeper could not be put back, or the app
+did not come up after --find-my restarted it: it is down;
+5 the old app or keeper did not stop in time; it was started again and nothing changed (safe to retry
+later);
+6 --find-my: Find My could not be set up: the app runs as before, and Find My as it did before
 EOF
 	final_status=2
 	exit 2
@@ -107,9 +127,13 @@ while [ $# -gt 0 ]; do
 		esac
 		shift 2
 		;;
-	--make-identity | --rotate-audit)
+	--make-identity | --rotate-audit | --find-my)
 		[ "$mode" = install_release ] || usage
-		if [ "$1" = --make-identity ]; then mode=make_identity; else mode=rotate_audit; fi
+		case "$1" in
+		--make-identity) mode=make_identity ;;
+		--rotate-audit) mode=rotate_audit ;;
+		*) mode=apply_find_my ;;
+		esac
 		shift
 		;;
 	*) usage ;;
@@ -223,6 +247,8 @@ unlock_keychain() {
 	watchdog=$!
 	wait "$pid" || status=$?
 	kill "$watchdog" 2>/dev/null || true
+	# Reaped here, or bash reports the kill in the middle of the output.
+	wait "$watchdog" 2>/dev/null || true
 	[ "$status" = 0 ] || die "the keychain password file does not unlock $keychain"
 }
 
@@ -259,6 +285,303 @@ signed_with() { # path, entitlements file
 aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
 stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0 agent_written=0
+had_daemon=0 keeper_stopped=0 keeper_placed=0 plist_placed=0 req_placed=0 find_my_pending=0
+app_requirement="" keeper_requirement="" keeper_public_key=""
+find_my_on() {
+	[ "$(plutil -extract find_my.on raw -o - "$config" 2>/dev/null)" = true ]
+}
+
+# The app's reader takes only strict JSON, and find_my with on and family alone. plutil, which
+# reads find_my.on here, passes trailing commas and comments.
+check_config() {
+	perl -MJSON::PP -0777 -e '
+		my $find = JSON::PP->new->utf8->decode(<>)->{find_my} // {};
+		for (keys %$find) {
+			die unless /^(on|family)$/ && (!defined $find->{$_} || JSON::PP::is_bool($find->{$_}));
+		}' "$config" 2>/dev/null ||
+		die "the app cannot read $config: correct it, then run this again"
+}
+
+app_up() { # 10 seconds after a start, long enough for one that cannot run to have ended
+	sleep 10
+	case "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)" in
+	*"pid = "*) ;;
+	*) return 1 ;;
+	esac
+}
+
+keeper_loaded() {
+	launchctl print "system/$keeper_label" >/dev/null 2>&1
+}
+
+# A renewal under way is given 45 seconds by the plist, so the wait is longer.
+stop_keeper() {
+	launchctl bootout "system/$keeper_label" 2>/dev/null || true
+	for _ in $(seq 1 50); do
+		keeper_loaded || return 0
+		sleep 1
+	done
+	return 1
+}
+
+# The code requirement of a signed program: its identifier, this Mac's signing certificate and this
+# very build, so that neither another program nor an older signed one passes.
+requirement_of() { # path
+	local info id cdhash leaf req
+	info="$(codesign -dvvv "$1" 2>&1)" || die "the signature of $1 cannot be read"
+	id="$(awk -F= '$1 == "Identifier" {print $2}' <<<"$info")"
+	cdhash="$(awk -F= '$1 == "CDHash" {print $2}' <<<"$info")"
+	rm -f "$work/cert0"
+	codesign -d --extract-certificates="$work/cert" "$1" >/dev/null 2>&1 && [ -f "$work/cert0" ] ||
+		die "the signing certificate of $1 cannot be read"
+	leaf="$(shasum -a 1 "$work/cert0" | awk '{print $1}')"
+	[[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$cdhash" =~ ^[0-9a-f]{40}$ && "$leaf" =~ ^[0-9a-f]{40}$ ]] ||
+		die "the signature of $1 gives no identifier, certificate and hash to require"
+	req="identifier \"$id\" and certificate leaf = H\"$leaf\" and cdhash H\"$cdhash\""
+	codesign --verify -R="$req" "$1" || die "$1 does not meet the requirement written for it"
+	printf '%s\n' "$req"
+}
+
+# Administrators can write to /Applications without a password, so the app found there is approved
+# only if it is whole, root's, the app by name and signed with the installed keeper's certificate. All
+# of it is asked of the build app_requirement names, so an app swapped in meanwhile does not pass the keeper's door.
+check_installed_app() {
+	local leaf='certificate leaf = H"[0-9a-f]*"'
+	[[ "$app_requirement" = "identifier \"$app_id\" and "* ]] &&
+		[ "$(grep -o "$leaf" <<<"$app_requirement")" = "$(grep -o "$leaf" <<<"$keeper_requirement")" ] &&
+		codesign --verify --strict --deep -R="$app_requirement" "$app" &&
+		[ "$(stat -f %u "$app")" = 0 ] ||
+		die "$app is not the app this installer put there: install again, then run this again"
+}
+
+# One value of a record in this Mac's directory, or nothing.
+dscl_value() { # record, key
+	local out
+	out="$(dscl . -read "$1" "$2" 2>/dev/null)" || return 0
+	out="${out#dsAttrTypeNative:}"
+	case "$out" in "$2: "*) echo "${out#"$2: "}" ;; esac
+}
+
+system_id() {
+	[[ "$1" =~ ^[1-9][0-9]*$ ]] && [ "$1" -lt 500 ]
+}
+
+# A user or group of that name which is not what this script makes is never changed or made again.
+foreign_keeper_user() {
+	die "the user or group $keeper_user on this Mac is not the one this installer makes: it was left as it is"
+}
+
+check_keeper_group() { # its id
+	system_id "$1" && [ "$(dscl_value "/Groups/$keeper_user" Password)" = "*" ] || foreign_keeper_user
+}
+
+check_keeper_user() { # the group's id
+	local record="/Users/$keeper_user"
+	check_keeper_group "$1"
+	system_id "$(dscl_value "$record" UniqueID)" &&
+		[ "$(dscl_value "$record" PrimaryGroupID)" = "$1" ] &&
+		[ "$(dscl_value "$record" UserShell)" = /usr/bin/false ] &&
+		[ "$(dscl_value "$record" Password)" = "*" ] &&
+		[ "$(dscl_value "$record" NFSHomeDirectory)" = /var/empty ] || foreign_keeper_user
+	case "$(dscl_value "$record" IsHidden)" in 1 | YES) ;; *) foreign_keeper_user ;; esac
+}
+
+make_group() { # id
+	dscl . -create "/Groups/$keeper_user" &&
+		dscl . -create "/Groups/$keeper_user" PrimaryGroupID "$1" &&
+		dscl . -create "/Groups/$keeper_user" Password "*"
+}
+
+make_user() { # id, the group's id
+	local record="/Users/$keeper_user"
+	dscl . -create "$record" &&
+		dscl . -create "$record" UniqueID "$1" &&
+		dscl . -create "$record" PrimaryGroupID "$2" &&
+		dscl . -create "$record" UserShell /usr/bin/false &&
+		dscl . -create "$record" NFSHomeDirectory /var/empty &&
+		dscl . -create "$record" Password "*" &&
+		dscl . -create "$record" IsHidden 1
+}
+
+make_keeper_user() {
+	local users groups gid taken id made_group=0
+	users="$(dscl . -list /Users UniqueID)" || die "the users of this Mac cannot be listed"
+	groups="$(dscl . -list /Groups PrimaryGroupID)" || die "the groups of this Mac cannot be listed"
+	gid="$(awk -v n="$keeper_user" '$1 == n {print $2}' <<<"$groups")"
+	if awk -v n="$keeper_user" '$1 == n {found = 1} END {exit !found}' <<<"$users"; then
+		check_keeper_user "$gid"
+		return 0
+	fi
+	[ -z "$gid" ] || check_keeper_group "$gid"
+	# The first id from 499 down that is no user's and no other group's.
+	taken="$(printf '%s\n%s\n' "$users" "$groups" | awk -v n="$keeper_user" '$1 != n {print $NF}')"
+	id="${gid:-499}"
+	while grep -qx -- "$id" <<<"$taken"; do
+		id=$((id - 1))
+		[ "$id" -gt 200 ] || die "no free user id below 500"
+	done
+	if [ -z "$gid" ]; then
+		gid="$id" made_group=1
+		make_group "$gid" || {
+			dscl . -delete "/Groups/$keeper_user" || true
+			die "the group $keeper_user could not be made"
+		}
+	fi
+	# Half a user would be refused by every later run, so what this one made goes again.
+	make_user "$id" "$gid" || {
+		dscl . -delete "/Users/$keeper_user" || true
+		[ "$made_group" = 0 ] || dscl . -delete "/Groups/$keeper_user" || true
+		die "the user $keeper_user could not be made"
+	}
+}
+
+# Its login, key and history: its own alone, and in no backup.
+make_keeper_folder() {
+	root_only_dir "$(dirname "$keeper_data")"
+	[ -d "$keeper_data" ] || mkdir -m 0700 "$keeper_data"
+	chown "$keeper_user:$keeper_user" "$keeper_data"
+	chmod 0700 "$keeper_data"
+	tmutil addexclusion "$keeper_data" ||
+		echo "install.sh: $keeper_data could not be left out of Time Machine" >&2
+}
+
+make_keeper_logs() {
+	local f
+	for f in "$keeper_log" "$keeper_requests"; do
+		[ -e "$f" ] || install -m 0600 -o "$keeper_user" -g "$keeper_user" /dev/null "$f"
+	done
+	chflags -h sappnd "$keeper_requests"
+}
+
+# Kept here, not in a file of its own: the installed copy of this script has none beside it.
+keeper_plist_template() {
+	cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$keeper_label</string>
+	<key>UserName</key>
+	<string>$keeper_user</string>
+	<key>GroupName</key>
+	<string>$keeper_user</string>
+	<!-- 077, as the decimal number launchd reads. -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>MachServices</key>
+	<dict>
+		<key>$keeper_label</key>
+		<true/>
+		<key>$keeper_label.commands</key>
+		<true/>
+	</dict>
+	<key>ExitTimeOut</key>
+	<integer>45</integer>
+	<key>ProgramArguments</key>
+	<array/>
+</dict>
+</plist>
+EOF
+}
+
+# Off is the same job without StartInterval: it still answers status, remove-login and
+# delete-history, and nothing wakes it to ask Apple.
+write_keeper_plist() { # 1 when Find My is on
+	local out="$work/find-my.plist" i=0 arg
+	keeper_plist_template >"$out"
+	for arg in "$keeper" serve --user-id "$uid" --app "$app_requirement" --commands "$keeper_requirement"; do
+		plutil -insert "ProgramArguments.$i" -string "$arg" "$out"
+		i=$((i + 1))
+	done
+	plutil -insert StandardErrorPath -string "$keeper_log" "$out"
+	[ "$1" = 0 ] || plutil -insert StartInterval -integer 300 "$out"
+	plutil -lint -s "$out"
+}
+
+# The keeper's own status, asked as the server's user: the way the laptop asks it.
+prove_keeper() {
+	local out="$work/keeper.status" pid watchdog status=0 line
+	# shellcheck disable=SC2024 # root writes both, in its own work folder
+	sudo -u "#$uid" "$keeper" status >"$out" 2>"$work/keeper.err" &
+	pid=$!
+	(sleep 30 && kill "$pid") >/dev/null 2>&1 &
+	watchdog=$!
+	wait "$pid" || status=$?
+	kill "$watchdog" 2>/dev/null || true
+	# Reaped here, or bash reports the kill in the middle of the output.
+	wait "$watchdog" 2>/dev/null || true
+	[ "$status" = 0 ] || die "the Find My keeper does not answer (exit $status): $(head -n 1 "$work/keeper.err")"
+	line="$(grep '^find-my-status: ' "$out" | tail -n 1 || true)"
+	line="${line#find-my-status: }"
+	[ "$(plutil -extract wire raw -o - - <<<"$line" 2>/dev/null)" = "$keeper_wire" ] &&
+		keeper_public_key="$(plutil -extract publicKey raw -o - - <<<"$line" 2>/dev/null)" &&
+		[[ "$keeper_public_key" =~ ^[A-Za-z0-9_-]{43}$ ]] ||
+		die "the Find My keeper gave no status of this version with its public key"
+}
+
+# Makes what is missing for find_my.on as config.json has it, loads the keeper and proves that it
+# answers. Never turned on: nothing at all.
+set_up_find_my() { # 1 when the keeper's job is there from before
+	local on=0
+	! find_my_on || on=1
+	[ "$on" = 1 ] || [ "$1" = 1 ] || return 0
+	if [ "$on" = 1 ]; then
+		make_keeper_user
+		make_keeper_folder
+		make_keeper_logs
+	fi
+	write_keeper_plist "$on"
+	# Said before the stop, so that a failure from here on puts the job from before back.
+	plist_placed=1
+	stop_keeper || die "the Find My keeper did not stop within 50 seconds"
+	install -m 0644 -o root -g wheel "$work/find-my.plist" "$keeper_plist"
+	launchctl bootstrap system "$keeper_plist"
+	prove_keeper
+}
+
+# Puts a file that was set aside back, or removes the one this run wrote where there was none.
+put_back() { # the copy, its place, 1 when this run wrote there
+	if [ -e "$1" ]; then
+		mv -f -h "$1" "$2"
+	elif [ "$3" = 1 ]; then
+		rm -f "$2"
+	fi
+}
+put_back_keeper() {
+	local ok=1
+	put_back "$aside/find-my-keeper" "$keeper" "$keeper_placed" || ok=0
+	put_back "$aside/find-my.plist" "$keeper_plist" "$plist_placed" || ok=0
+	put_back "$aside/find-my-keeper.req" "$keeper_req" "$req_placed" || ok=0
+	[ "$ok" = 1 ]
+}
+start_old_keeper() {
+	[ "$had_daemon" = 1 ] || return 0
+	launchctl bootstrap system "$keeper_plist" 2>/dev/null || keeper_loaded
+}
+restore_keeper() {
+	local ok=1
+	if [ "$keeper_stopped$plist_placed" != 00 ]; then
+		stop_keeper || ok=0
+	fi
+	put_back_keeper || ok=0
+	start_old_keeper || ok=0
+	[ "$ok" = 1 ]
+}
+
+# A failed --find-my: the app was never stopped, and the keeper's job goes back as it was.
+undo_find_my() {
+	local ok=1 left="and Find My does not"
+	[ "$plist_placed" = 0 ] || stop_keeper || ok=0
+	put_back "$work/before.plist" "$keeper_plist" "$plist_placed" || ok=0
+	put_back "$work/before.req" "$keeper_req" "$req_placed" || ok=0
+	[ "$plist_placed" = 0 ] || start_old_keeper || ok=0
+	[ "$ok" = 1 ] || echo "install.sh: what Find My had before could not all be put back" >&2
+	[ "$had_daemon$ok" != 11 ] || left="and so does Find My's keeper"
+	echo "install.sh: Find My could not be set up: the app runs as before, $left" >&2
+	final_status=6
+}
+
 # The plist to start the old agent from: the user's own if root can trust it, else the global one.
 # A FIFO or link the owner placed is never handed to launchctl.
 rollback_plist() { # prints the path; fails when there is none
@@ -290,7 +613,7 @@ restore_rotation() {
 	[ "$ok" = 1 ]
 }
 rollback() {
-	local ok=1 rot=1 noapp=0 kept=0 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
+	local ok=1 rot=1 fm=1 noapp=0 kept=0 plist agents_plist="$home/Library/LaunchAgents/$label.plist"
 	local global="$prefix/Library/LaunchAgents/$label.plist"
 	if [ "$slow_stop" = 1 ]; then
 		# Nothing was changed: the old app and its plist are as they were.
@@ -299,6 +622,7 @@ rollback() {
 		else
 			ok=0
 		fi
+		[ "$keeper_stopped" = 0 ] || start_old_keeper || fm=0
 	else
 		launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 		if [ -e "$aside/$app_name" ]; then
@@ -324,6 +648,7 @@ rollback() {
 			ok=0
 		fi
 		restore_rotation || rot=0
+		restore_keeper || fm=0
 	fi
 	if [ "$ok" = 1 ]; then
 		launchctl kickstart -k "gui/$uid/$label" || ok=0
@@ -339,8 +664,12 @@ rollback() {
 		# A process that outlived the bootout is not a fresh start: launchd drops the service when it exits.
 		if [ "$slow_stop" = 1 ] && [ -n "$old_pid" ] && [ "$(pid_of "$now")" = "$old_pid" ]; then ok=0; fi
 	fi
-	if [ "$ok" = 1 ] && [ "$slow_stop" = 1 ]; then
-		echo "install.sh: the old app did not stop in time; it was started again and nothing changed" >&2
+	if [ "$ok" = 1 ] && [ "$fm" = 0 ]; then
+		echo "install.sh: the install failed; the old app is back and running, but Find My's keeper could not be put back: Find My is down" >&2
+		[ ! -e "$aside" ] || echo "install.sh: what was set aside is in $aside" >&2
+		final_status=4
+	elif [ "$ok" = 1 ] && [ "$slow_stop" = 1 ]; then
+		echo "install.sh: the old app or keeper did not stop in time; it was started again and nothing changed" >&2
 		final_status=5
 	elif [ "$ok" = 1 ] && [ "$rot" = 1 ]; then
 		rm -rf "$aside"
@@ -370,6 +699,8 @@ undo_first() {
 		launchctl bootout "system/$rotate_label" 2>/dev/null || true
 		rm -f "$rotate_plist" "$config_dir/install.sh" || ok=0
 	fi
+	[ "$plist_placed" = 0 ] || stop_keeper || ok=0
+	put_back_keeper || ok=0
 	rm -rf "$app" "$aside" || ok=0
 	if [ "$ok" != 1 ]; then
 		echo "install.sh: the install failed and what it added could not be removed: the service may be running" >&2
@@ -379,7 +710,10 @@ undo_first() {
 cleanup() {
 	local status=$?
 	set +e
-	if [ "$status" != 0 ] && [ "$stopped" = 1 ]; then
+	if [ "$status" != 0 ] && [ "$find_my_pending" = 1 ]; then
+		find_my_pending=0
+		undo_find_my
+	elif [ "$status" != 0 ] && [ "$stopped" = 1 ]; then
 		stopped=0
 		rollback
 	elif [ "$status" != 0 ] && [ "$first_added" = 1 ]; then
@@ -447,8 +781,30 @@ reflag() {
 	done
 }
 
-# The program never rotates its audit log: the append-only flag forbids it. This moves the log
-# aside, still append-only, and starts a new one.
+# The programs never rotate their logs of record: the append-only flag forbids it. This moves such a
+# log aside, still append-only, and starts a new one.
+move_log() { # log, what the old one is called, the owner and group of the new one
+	local old
+	old="$log_dir/$2-$(date -u +%Y%m%dT%H%M%SZ).log"
+	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
+	# The service user owns the live log, so it must not own the file once the flag is off.
+	# macOS refuses chown and chmod on an append-only file, so the flag comes off first.
+	# A failure from here on puts the flag back on whichever file is left.
+	set -E
+	# shellcheck disable=SC2064 # the two paths are meant as they are now
+	trap "reflag '$1' '$old'" ERR
+	chflags -h nosappnd "$1"
+	chown root:wheel "$1"
+	chmod 0600 "$1"
+	mv "$1" "$old"
+	chflags -h sappnd "$old"
+	install -m 0600 -o "$3" -g "$4" /dev/null "$1"
+	chflags -h sappnd "$1"
+	trap - ERR
+	set +E
+	echo "moved $1 to $old"
+}
+
 rotate_audit() {
 	[ -z "$version$sha256$identity$keychain" ] || usage
 	check_label
@@ -456,39 +812,28 @@ rotate_audit() {
 	need_root chown chflags launchctl
 	root_only_dir "$log_dir"
 	[ -f "$audit" ] && [ ! -L "$audit" ] || die "$audit is not a file"
-	local old
-	old="$log_dir/audit-$(date -u +%Y%m%dT%H%M%SZ).log"
-	[ ! -e "$old" ] && [ ! -L "$old" ] || die "$old already exists"
-	# The service user owns the live log, so it must not own the file once the flag is off.
-	# macOS refuses chown and chmod on an append-only file, so the flag comes off first.
-	# A failure from here on puts the flag back on whichever file is left.
-	set -E
-	trap 'reflag "$audit" "$old"' ERR
-	chflags -h nosappnd "$audit"
-	chown root:wheel "$audit"
-	chmod 0600 "$audit"
-	mv "$audit" "$old"
-	chflags -h sappnd "$old"
-	install -m 0600 -o "$uid" -g wheel /dev/null "$audit"
-	chflags -h sappnd "$audit"
-	trap - ERR
-	set +E
+	move_log "$audit" audit "$uid" wheel
 	# The program holds the old file open until it restarts.
 	launchctl kickstart -k "gui/$uid/$label" 2>/dev/null ||
 		echo "the service is not running; it writes to the new log when it starts"
-	echo "moved the audit log to $old"
-	trim_stderr
+	trim_log "$stderr_log"
+	# Only where Find My was turned on. The keeper is not resident: its next start takes the new file.
+	if [ -e "$keeper_requests" ] || [ -L "$keeper_requests" ]; then
+		[ -f "$keeper_requests" ] && [ ! -L "$keeper_requests" ] || die "$keeper_requests is not a file"
+		move_log "$keeper_requests" find-my-requests "$keeper_user" "$keeper_user"
+	fi
+	trim_log "$keeper_log"
 }
 
-# launchd keeps stderr.log open for appending, so a renamed file would go on growing: past this
-# size it is emptied in place instead, and the service goes on writing at the start.
-stderr_max=$((10 * 1024 * 1024))
-trim_stderr() {
-	[ -e "$stderr_log" ] || [ -L "$stderr_log" ] || return 0
-	[ -f "$stderr_log" ] && [ ! -L "$stderr_log" ] || die "$stderr_log is not a file"
-	if [ "$(stat -f %z "$stderr_log")" -gt "$stderr_max" ]; then
-		: >"$stderr_log"
-		echo "emptied $stderr_log"
+# launchd keeps a program's error log open for appending, so a renamed file would go on growing: past
+# this size it is emptied in place instead, and the writing goes on at the start.
+log_max=$((10 * 1024 * 1024))
+trim_log() { # path
+	[ -e "$1" ] || [ -L "$1" ] || return 0
+	[ -f "$1" ] && [ ! -L "$1" ] || die "$1 is not a file"
+	if [ "$(stat -f %z "$1")" -gt "$log_max" ]; then
+		: >"$1"
+		echo "emptied $1"
 	fi
 }
 
@@ -503,12 +848,13 @@ install_release() {
 	resolve_user
 	[ -f "$entitlements" ] || die "$entitlements not found: run from a checkout of the repository"
 	[ -f "$helper_entitlements" ] || die "$helper_entitlements not found: run from a checkout of the repository"
-	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo
+	need_root curl cosign codesign security openssl plutil launchctl chflags dscl ditto sudo shasum tmutil
 	check_keychain
 	[ -z "$pw_file" ] || read_password_file
 	check_cosign
 	no_link "$app" "$config_dir" "$config" "$secret" "$log_dir" "$audit" "$stderr_log" \
-		"$config_dir/install.sh" "$rotate_plist" "$aside"
+		"$config_dir/install.sh" "$rotate_plist" "$aside" "$(dirname "$keeper")" "$keeper" \
+		"$keeper_plist" "$keeper_req" "$keeper_data" "$keeper_log" "$keeper_requests"
 
 	local arch=amd64
 	if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -547,6 +893,9 @@ install_release() {
 		die "the release is missing the photo helper or its entitlements"
 	same_plist "$src/photo-helper.entitlements.plist" "$helper_entitlements" ||
 		die "the release asks for other entitlements than $helper_entitlements"
+	local new_keeper="$src/find-my-keeper"
+	[ -f "$new_keeper" ] && [ ! -L "$new_keeper" ] && [ -x "$new_keeper" ] ||
+		die "the release is missing the Find My keeper"
 
 	# 3. Re-sign with this checkout's entitlements, the helper first since the app's signature
 	# seals it; the keychain is unlocked only for this step.
@@ -555,6 +904,9 @@ install_release() {
 		--entitlements "$helper_entitlements" -s "$identity" --keychain "$keychain" "$helper"
 	codesign --force --options runtime --timestamp=none \
 		--entitlements "$entitlements" -s "$identity" --keychain "$keychain" "$src/$app_name"
+	# The keeper takes no entitlement at all.
+	codesign --force --options runtime --timestamp=none --identifier "$keeper_label" \
+		-s "$identity" --keychain "$keychain" "$new_keeper"
 	security lock-keychain "$keychain"
 	keychain_unlocked=0
 	codesign --verify --strict --deep "$src/$app_name"
@@ -562,6 +914,12 @@ install_release() {
 		die "the helper's signed entitlements differ from $helper_entitlements"
 	signed_with "$src/$app_name" "$entitlements" ||
 		die "the signed entitlements differ from $entitlements"
+	codesign --verify --strict "$new_keeper"
+	local keeper_entitlements
+	keeper_entitlements="$(codesign -d --entitlements - --xml "$new_keeper" 2>/dev/null)" &&
+		[ -z "$keeper_entitlements" ] || die "the signed Find My keeper has entitlements, and it takes none"
+	app_requirement="$(requirement_of "$src/$app_name")"
+	keeper_requirement="$(requirement_of "$new_keeper")"
 
 	# 4. Stage the new app in the root-only work folder, root-owned, so nothing is ever written
 	# under a name in /Applications that another user could have taken.
@@ -570,11 +928,23 @@ install_release() {
 	ditto "$src/$app_name" "$staged"
 	chown -R root:wheel "$staged"
 	chmod -R go-w "$staged"
+	install -m 0755 -o root -g wheel "$new_keeper" "$work/stage/find-my-keeper"
+	printf '%s\n' "$keeper_requirement" >"$work/find-my-keeper.req"
+	# launchd starts the keeper from a folder only root can write, like every folder above it.
+	local keeper_dir
+	keeper_dir="$(dirname "$keeper")"
+	if [ ! -d "$keeper_dir" ]; then
+		mkdir -p "$keeper_dir"
+		chown root:wheel "$keeper_dir"
+		chmod 0755 "$keeper_dir"
+	fi
+	root_only_dir "$keeper_dir"
 	# An earlier install that died with the app set aside leaves it in $aside and no app: put it
 	# back first. If that fails the service is down, and the copy stays.
 	if [ -e "$aside/$app_name" ] && [ ! -e "$app" ]; then
 		if mv -h "$aside/$app_name" "$app"; then
 			[ ! -f "$aside/agent.plist" ] || mv "$aside/agent.plist" "$work/agent.plist.old"
+			put_back_keeper || die "the old Find My keeper could not be put back; it is in $aside"
 		else
 			echo "install.sh: the old app from an earlier failed install could not be put back: the service is DOWN" >&2
 			echo "install.sh: the old app is in $aside" >&2
@@ -586,6 +956,7 @@ install_release() {
 	# then puts back what is left and never deletes it. Only a Mac with none of it gets the undo.
 	if [ -e "$app" ] || [ -e "$home/Library/LaunchAgents/$label.plist" ] || [ -L "$home/Library/LaunchAgents/$label.plist" ] ||
 		[ -e "$prefix/Library/LaunchAgents/$label.plist" ] || [ -e "$rotate_plist" ] || [ -L "$rotate_plist" ] ||
+		[ -e "$keeper" ] || [ -e "$keeper_plist" ] ||
 		launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
 		stopped=1
 	else
@@ -594,6 +965,13 @@ install_release() {
 	old_pid="$(pid_of "$(launchctl print "gui/$uid/$label" 2>/dev/null || true)")"
 	launchctl bootout "gui/$uid/$label" 2>/dev/null || true
 	wait_unloaded
+	if [ -e "$keeper_plist" ]; then
+		had_daemon=1 keeper_stopped=1
+		stop_keeper || {
+			slow_stop=1
+			die "the Find My keeper did not stop within 50 seconds: run the install again"
+		}
+	fi
 	no_link "$app"
 	# The old app waits in a root-only folder until the new one runs; a failure puts it back.
 	mkdir -p "$config_dir"
@@ -614,6 +992,13 @@ install_release() {
 	if [ -e "$app" ]; then
 		mv -h "$app" "$aside/$app_name"
 	fi
+	[ ! -e "$keeper" ] || mv -h "$keeper" "$aside/find-my-keeper"
+	[ ! -e "$keeper_plist" ] || mv -h "$keeper_plist" "$aside/find-my.plist"
+	[ ! -e "$keeper_req" ] || mv -h "$keeper_req" "$aside/find-my-keeper.req"
+	keeper_placed=1
+	mv -h "$work/stage/find-my-keeper" "$keeper"
+	req_placed=1
+	install -m 0644 -o root -g wheel "$work/find-my-keeper.req" "$keeper_req"
 	# -h: a link planted at the app's path is not followed; a planted folder fails the check after.
 	placed=1
 	mv -h "$staged" "$app"
@@ -658,13 +1043,9 @@ install_release() {
 
 	# 8. The new agent must stay up; if it does not, the failure puts the old app back. The rotation
 	# job comes only after it has.
-	sleep 10
-	local state
-	state="$(launchctl print "gui/$uid/$label" 2>/dev/null || true)"
-	case "$state" in
-	*"pid = "*) ;;
-	*) die "the new app is not running 10 seconds after it started" ;;
-	esac
+	app_up || die "the new app is not running 10 seconds after it started"
+	# Find My's keeper, where it was ever turned on: a failure here is a failure of the install.
+	set_up_find_my "$had_daemon"
 	# 9. Weekly rotation of the audit log and stderr.log, run by a root LaunchDaemon from a copy of
 	# this script in the root-owned configuration folder, so nothing a user can write is run as root.
 	# The old job and script are kept in $aside until the new ones run, so a failure here puts them back.
@@ -689,6 +1070,54 @@ install_release() {
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
+}
+
+apply_find_my() {
+	[ -z "$version$sha256$identity$keychain$pw_file" ] || usage
+	check_label
+	resolve_user
+	need_root codesign launchctl plutil dscl shasum sudo chflags chown tmutil perl
+	no_link "$app" "$config_dir" "$config" "$log_dir" "$keeper" "$keeper_plist" "$keeper_req" \
+		"$keeper_data" "$keeper_log" "$keeper_requests"
+	[ -d "$app" ] && [ -f "$keeper" ] || die "the app and its Find My keeper are not installed: update first"
+	root_only_dir "$(dirname "$keeper")"
+	root_only_file "$keeper"
+	check_config
+	local had=0
+	[ ! -f "$keeper_plist" ] || had=1
+	find_my_on || [ "$had" = 1 ] ||
+		die "Find My is off: put \"find_my\": { \"on\": true } in $config first"
+	app_requirement="$(requirement_of "$app")"
+	keeper_requirement="$(requirement_of "$keeper")"
+	check_installed_app
+	printf '%s\n' "$keeper_requirement" >"$work/find-my-keeper.req"
+	[ "$had" = 0 ] || cp -p "$keeper_plist" "$work/before.plist"
+	[ ! -f "$keeper_req" ] || cp -p "$keeper_req" "$work/before.req"
+	had_daemon="$had" find_my_pending=1
+	req_placed=1
+	install -m 0644 -o root -g wheel "$work/find-my-keeper.req" "$keeper_req"
+	set_up_find_my "$had"
+	find_my_pending=0
+	# The app reads the setting and the requirement when it starts.
+	launchctl kickstart -k "gui/$uid/$label" ||
+		echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
+	app_up || {
+		final_status=4
+		die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
+	}
+	if ! find_my_on; then
+		echo "Find My is off: nothing is recorded and Apple is not asked. Status, --remove-login and delete-history still work."
+		return 0
+	fi
+	cat <<EOF
+Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
+release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
+step 3 of docs/find-my.md checks and renames:
+
+  ./find-my-sign-in $user@HOST --key $keeper_public_key
+
+HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
+EOF
 }
 
 check_checkout
