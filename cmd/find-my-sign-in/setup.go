@@ -73,13 +73,23 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 			}
 		}
 	}
+	// A key is one server's, so its other names are this server's too.
+	var renamed []string
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		if name != host && keys[name] == key {
+			renamed = append(renamed, name)
+		}
+	}
 	path, err := a.install(ctx, bundle)
 	if err != nil {
 		return err
 	}
 	a.say("The app is in %s.", filepath.Dir(path))
-	if a.keepKey(host, key, replaced...) != nil {
+	if a.keepKey(host, key, slices.Concat(replaced, renamed)...) != nil {
 		return fmt.Errorf("the app is installed, but the key could not be kept in %s: run the setup again", a.keyFile())
+	}
+	if len(renamed) > 0 {
+		a.say("%s replaces %s, which has the same key.", host, strings.Join(renamed, ", "))
 	}
 	switch err := a.tryServer(ctx, host, key); {
 	case errors.Is(err, errStopped):

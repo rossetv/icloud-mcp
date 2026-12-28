@@ -280,6 +280,7 @@ func TestAYesLeavesNoReplacedKeyUnderAnotherSpelling(t *testing.T) {
 			if typed == "yes\n" {
 				delete(want, "sam@server.example.com")
 				delete(want, "SERVER.example.com.")
+				delete(want, "root@server.example.com")
 				want[server] = l.public
 			}
 			l.tty = func() (io.ReadWriteCloser, error) { return terminal{strings.NewReader(typed), io.Discard}, nil }
@@ -328,5 +329,26 @@ func TestSetUpSaysWhereTheAppWillNotGetInWithoutAQuestion(t *testing.T) {
 				t.Error("kept", l.kept(), "opened", l.launched)
 			}
 		})
+	}
+}
+
+func TestSetUpUnderANewNameTakesThePlaceOfTheNamesWithThatKey(t *testing.T) {
+	t.Parallel()
+	l := newLaptop(t)
+	other := strings.Repeat("A", 43)
+	for name, key := range map[string]string{"sam@server.local": l.public, "other.example.net": other} {
+		if err := l.keepKey(name, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.setUpRun(l.public); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{server: l.public, "other.example.net": other}
+	if got, err := l.keys(); err != nil || !maps.Equal(got, want) {
+		t.Error("kept", got, err)
+	}
+	if !strings.Contains(l.stdout.String(), "replaces sam@server.local") {
+		t.Error("not said:", l.stdout.String())
 	}
 }

@@ -96,7 +96,7 @@ It downloads Find My Sign-In from this project's release on GitHub, checks its s
 downloads for the occasion), puts it in Applications and opens it. ssh may first ask you about the server.
 
 - The name step 2 prints works at home. For your VPN, change it at the end of the code, or run step 2 with
-  `--host NAME`.
+  `--host NAME`. The new name takes the old one's place in the app.
 - For a newer version, use the same line with the new code, or with the old code and the new version in front.
 - If it says that another key is kept for the server, press Return unless you set Find My up again yourself:
   [Another key](#another-key).
