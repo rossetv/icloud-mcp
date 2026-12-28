@@ -286,7 +286,7 @@ aside="$config_dir/previous"
 work="" keychain_unlocked=0 new_keychain=0 trusted=0 pw=""
 stopped=0 final_status="" slow_stop=0 old_pid="" first_added=0 rotation_touched=0 placed=0 agent_written=0
 had_daemon=0 keeper_stopped=0 keeper_placed=0 plist_placed=0 req_placed=0 find_my_pending=0
-app_requirement="" keeper_requirement="" keeper_public_key=""
+app_requirement="" keeper_requirement="" keeper_public_key="" keeper_login=""
 find_my_on() {
 	[ "$(plutil -extract find_my.on raw -o - "$config" 2>/dev/null)" = true ]
 }
@@ -518,6 +518,7 @@ prove_keeper() {
 		keeper_public_key="$(plutil -extract publicKey raw -o - - <<<"$line" 2>/dev/null)" &&
 		[[ "$keeper_public_key" =~ ^[A-Za-z0-9_-]{43}$ ]] ||
 		die "the Find My keeper gave no status of this version with its public key"
+	keeper_login="$(plutil -extract login raw -o - - <<<"$line" 2>/dev/null || true)"
 }
 
 # Makes what is missing for find_my.on as config.json has it, loads the keeper and proves that it
@@ -557,7 +558,9 @@ put_back_keeper() {
 }
 start_old_keeper() {
 	[ "$had_daemon" = 1 ] || return 0
-	launchctl bootstrap system "$keeper_plist" 2>/dev/null || keeper_loaded
+	launchctl bootstrap system "$keeper_plist" 2>/dev/null && return 0
+	# Refused while the job from before is still ending, and that one is about to go.
+	stop_keeper && launchctl bootstrap system "$keeper_plist" 2>/dev/null
 }
 restore_keeper() {
 	local ok=1
@@ -1070,6 +1073,23 @@ install_release() {
 	# Earlier versions installed the agent here, for every user who logs in.
 	rm -f "$prefix/Library/LaunchAgents/$label.plist"
 	echo "installed $app_name $version for $user"
+	# Turned on in config.json and never signed in: the update made the keeper, and this is the next step.
+	if find_my_on && [ "$keeper_login" = none ]; then
+		print_sign_in
+	fi
+}
+
+# How to sign in, with the key the keeper's status gave.
+print_sign_in() {
+	cat <<EOF
+Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
+release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
+step 3 of docs/find-my.md checks and renames:
+
+  ./find-my-sign-in $user@HOST --key $keeper_public_key
+
+HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
+EOF
 }
 
 apply_find_my() {
@@ -1082,6 +1102,11 @@ apply_find_my() {
 	[ -d "$app" ] && [ -f "$keeper" ] || die "the app and its Find My keeper are not installed: update first"
 	root_only_dir "$(dirname "$keeper")"
 	root_only_file "$keeper"
+	# Loaded, or with its plist in place for a user who is not logged in: either shows the label.
+	local agent="Library/LaunchAgents/$label.plist"
+	[ -e "$home/$agent" ] || [ -L "$home/$agent" ] || [ -e "$prefix/$agent" ] ||
+		launchctl print "gui/$uid/$label" >/dev/null 2>&1 ||
+		die "no service $label for $user: pass the --label you installed with"
 	check_config
 	local had=0
 	[ ! -f "$keeper_plist" ] || had=1
@@ -1098,26 +1123,23 @@ apply_find_my() {
 	install -m 0644 -o root -g wheel "$work/find-my-keeper.req" "$keeper_req"
 	set_up_find_my "$had"
 	find_my_pending=0
-	# The app reads the setting and the requirement when it starts.
-	launchctl kickstart -k "gui/$uid/$label" ||
-		echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
-	app_up || {
-		final_status=4
-		die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
-	}
+	# The app reads the setting and the requirement when it starts. A user who is not logged in has no
+	# gui domain, so there is nothing to restart, and nothing wrong with what was set up.
+	if launchctl print "gui/$uid" >/dev/null 2>&1; then
+		launchctl kickstart -k "gui/$uid/$label" ||
+			echo "install.sh: the app could not be restarted: it takes up the change at its next start" >&2
+		app_up || {
+			final_status=4
+			die "the app is not running after the restart: see $stderr_log, correct $config and run this again"
+		}
+	else
+		echo "install.sh: $user is not logged in, so the app is not running: it takes up the change when they log in" >&2
+	fi
 	if ! find_my_on; then
 		echo "Find My is off: nothing is recorded and Apple is not asked. Status, --remove-login and delete-history still work."
 		return 0
 	fi
-	cat <<EOF
-Find My is set up. On the computer you sign in on, which needs Chrome, fetch the sign-in program from the
-release and check it, as docs/find-my.md says. Then run this in the folder it is in. It runs the program that
-step 3 of docs/find-my.md checks and renames:
-
-  ./find-my-sign-in $user@HOST --key $keeper_public_key
-
-HOST is the name or address of this Mac there; to sign in on this Mac itself, leave out $user@HOST.
-EOF
+	print_sign_in
 }
 
 check_checkout

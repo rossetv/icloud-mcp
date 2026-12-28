@@ -231,12 +231,26 @@ EOF2
 # that it does not stop.
 stub launchctl <<'EOF'
 case "$*" in
-"bootstrap system "*find-my.plist) : >"$T/keeper-loaded"; exit ;;
-"bootout system/io.github.rossetv.icloud-mcp.find-my")
-	[ -e "$T/ctl/keeper-stuck" ] || rm -f "$T/keeper-loaded"
+"bootstrap system "*find-my.plist)
+	[ ! -e "$T/ctl/keeper-ending" ] || [ ! -e "$T/keeper-loaded" ] || exit 37
+	: >"$T/keeper-loaded"
 	exit
 	;;
-"print system/io.github.rossetv.icloud-mcp.find-my") [ -e "$T/keeper-loaded" ]; exit ;;
+"bootout system/io.github.rossetv.icloud-mcp.find-my")
+	[ -e "$T/ctl/keeper-stuck" ] || [ -e "$T/ctl/keeper-ending" ] || rm -f "$T/keeper-loaded"
+	exit
+	;;
+"print system/io.github.rossetv.icloud-mcp.find-my")
+	if [ -e "$T/ctl/keeper-ending" ] && [ -e "$T/keeper-loaded" ]; then
+		n="$(cat "$T/ctl/keeper-ending")"
+		[ "$n" -gt 0 ] || { rm -f "$T/keeper-loaded" "$T/ctl/keeper-ending"; exit 1; }
+		echo $((n - 1)) >"$T/ctl/keeper-ending"
+	fi
+	[ -e "$T/keeper-loaded" ]
+	exit
+	;;
+"print gui/4242/com.example.wrong") exit 1 ;;
+"print gui/4242") [ ! -e "$T/ctl/logged-out" ]; exit ;;
 "bootstrap system "*)
 	# $T/ctl/rotate-fails: the first start of the rotation job fails; the rollback's own works.
 	[ ! -e "$T/ctl/rotate-fails" ] || [ "$(grep -c '^launchctl bootstrap system .*rotate' "$T/calls")" -gt 1 ] || exit 1
@@ -288,6 +302,7 @@ exits) echo "the keeper is not there" >&2; exit 4 ;;
 hangs) exec /bin/sleep 60 ;;
 silent) echo "Find My is on." ;;
 newer) echo 'find-my-status: {"wire":2,"publicKey":"$key"}' ;;
+signed-in) echo 'find-my-status: {"wire":1,"on":true,"publicKey":"$key","login":"good","history":"none"}' ;;
 *) echo "Find My is on."; echo 'find-my-status: {"wire":1,"on":true,"publicKey":"$key","login":"none","history":"none"}'; echo "from the shell" ;;
 esac
 EOF
@@ -1264,6 +1279,13 @@ touch "$T/ctl/keeper-stuck"
 run install.sh "${install_args[@]}"
 [ "$status" = 5 ] && [ "$(cat "$keeper")" = old-keeper ] && [ "$(cat "$app/Contents/marker")" = old ] ||
 	fail "keeper that does not stop: exit $status, or something changed: $out"
+# A keeper still ending after the wait does not count as started: it is started once it has gone.
+fresh
+old_find_my
+echo 60 >"$T/ctl/keeper-ending"
+run install.sh "${install_args[@]}"
+[ "$status" = 5 ] && [ -e "$T/keeper-loaded" ] && [ ! -e "$T/ctl/keeper-ending" ] ||
+	fail "keeper that is slow to end: exit $status, or it was left to end: $out"
 # A keeper that cannot be put back is down, and the exit says so.
 fresh
 old_find_my
@@ -1408,6 +1430,68 @@ status=$?
 [ "$status" = 2 ] || fail "attack with sudo, without --root: exit $status, not 2: $out"
 case "$out" in *"run it without sudo"*) ;; *) fail "attack with sudo, without --root: not said: $out" ;; esac
 called '^launchctl ' && fail "attack with sudo, without --root: steered a job"
+
+# --- the attack script's verdicts, each on a keeper that answers as told: only the functions of the
+# attempts are run, since the whole script would knock on this Mac's real doors and debug a program.
+attack() { # the function, the keeper; output in $out
+	# shellcheck disable=SC2016 # the inner shell expands its arguments
+	out="$(T="$T" PATH="$stubs:$PATH" /bin/bash -c 'set -uo pipefail
+		eval "$(sed -n "/^held_n=0/,/^tmp=/p; /^turned_away()/,/^}/p; /^$2()/,/^}/p" "$1")"
+		keeper="$3" label=io.github.rossetv.icloud-mcp.find-my keeper_user=_icloudmcp data_dir="$T/none" request_log="$T/none"
+		"$2"' sh "$deploy/test/find-my-attack.sh" "$1" "$2" 2>&1)"
+}
+# A keeper that is not there saw nothing of the unreadable login, so nothing got through.
+fresh
+echo exits >"$T/ctl/keeper"
+fake_keeper "$T/keeper" A
+attack attack_commands "$T/keeper"
+case "$out" in *OPEN*) fail "attack, keeper down: said a way in is open: $out" ;; esac
+case "$out" in *"not tried  [L1] an unreadable sealed login"*"gave no answer"*) ;; *) fail "attack, keeper down: the unreadable login not said as not tried: $out" ;; esac
+
+# An older build that ends with 1 may have reached the keeper.
+fresh
+fake_keeper "$T/keeper" A
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
+printf '#!/bin/bash\n[ "$1" != version ] || { echo old; exit; }\nexit 1\n' >"$T/old-keeper"
+chmod +x "$T/old-keeper"
+ICLOUD_MCP_OLD_KEEPER="$T/old-keeper" attack attack_root "$T/keeper"
+case "$out" in *"an older build of the keeper is refused (it ended with 1, so it may have been answered: look at"*) ;; *) fail "attack, older build ends with 1: not said to look at it: $out" ;; esac
+
+# --- --find-my with a label no service was installed under stops before it changes anything.
+installed
+set_find_my true
+out="$(T="$T" ICLOUD_MCP_TEST_PREFIX="$mac" PATH="$stubs:$PATH" "$config_dir/install.sh" --find-my --user testowner --label com.example.wrong 2>&1)"
+status=$?
+[ "$status" = 1 ] || fail "--find-my, wrong label: exit $status, not 1: $out"
+case "$out" in *"no service com.example.wrong for testowner: pass the --label you installed with"*) ;; *) fail "--find-my, wrong label: label not named: $out" ;; esac
+no_find_my_made "--find-my, wrong label"
+called '^(launchctl (bootout|kickstart|bootstrap)|install|chown|chflags) ' && fail "--find-my, wrong label: changed something"
+# A service that is installed and not loaded is not mistaken for that.
+installed
+set_find_my true
+rm -f "$T/booted"
+enable
+case "$out" in *"no service "*) fail "--find-my, service not loaded: a right install was refused: $out" ;; esac
+
+# --- --find-my while the server's user is not logged in sets Find My up and blames nothing.
+installed
+set_find_my true
+rm -f "$T/booted"
+: >"$T/ctl/logged-out"
+enable
+[ "$status" = 0 ] || fail "--find-my, user not logged in: exit $status, not 0: $out"
+case "$out" in *"testowner is not logged in"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "--find-my, user not logged in: not said, or no sign-in command: $out" ;; esac
+case "$out" in *config.json*) fail "--find-my, user not logged in: blamed the config: $out" ;; esac
+
+# --- an update of a Mac with Find My on and no login says how to sign in, and only then.
+installed
+set_find_my true
+run install.sh "${install_args[@]}"
+case "$status $out" in "0 "*"installed iCloud MCP.app"*"./find-my-sign-in testowner@HOST --key "*) ;; *) fail "update that turns Find My on: no sign-in command: $status $out" ;; esac
+echo signed-in >"$T/ctl/keeper"
+run install.sh "${install_args[@]}"
+[ "$status" = 0 ] || fail "update, signed in: exit $status: $out"
+case "$out" in *find-my-sign-in*) fail "update, signed in: asked to sign in: $out" ;; esac
 
 # --- --find-my refuses a link at any path it writes, and leaves its target alone.
 for rel in "private/var/db/icloud-mcp-find-my" "Library/Logs/icloud-mcp/find-my.log" \

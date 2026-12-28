@@ -191,7 +191,7 @@ func (a *app) signInTo(ctx context.Context, c command) error {
 		_, err = login.Parse(b) // what the keeper would refuse is not sent
 	}
 	if err != nil {
-		return errors.New("the login from Apple's page is not one that Find My can use")
+		return errors.New("the login from Apple's page is not one that Find My can use: run the command again and sign in once more")
 	}
 	sealed, err := seal.To(key, b, time.Now())
 	if err != nil {
@@ -221,6 +221,15 @@ func (a *app) ask(ctx context.Context, host, key string, given bool) error {
 		return errors.New("the keeper there and this program are of different versions: update the older one")
 	case !s.On:
 		return errors.New("the server's Find My is off: set find_my.on in config.json there and run the installer's --find-my step")
+	// No key: the keeper opened nothing. Another's key is told as such, further down.
+	case s.PublicKey == "":
+		return errors.New("the keeper there could not open its key or its folder, so nothing was looked at: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
+	case s.Login == findmy.LoginUnreadable && s.PublicKey == key:
+		where := ""
+		if host != "" {
+			where = host + " "
+		}
+		return fmt.Errorf("the keeper cannot read the login it keeps (damaged, or of another version): remove the login first, with find-my-sign-in %s--remove-login, then sign in", where)
 	case s.PublicKey == key:
 		return nil
 	case given:
@@ -243,7 +252,7 @@ func (a *app) send(ctx context.Context, host string, sealed []byte) error {
 			_, _ = io.WriteString(a.stdout, printable(string(out)))
 			return nil
 		case code == keeperNotTaken:
-			return errors.New("that login was not taken, and the one before stays: sign in again")
+			return errors.New("that login was not taken: sign in again, and if it is refused again, check that the clocks of this computer and of the server's Mac are right")
 		case code == keeperFindMyOff:
 			return errors.New("the login was not saved: Find My is off there")
 		case code != keeperFailed && (code != sshFailed || host == ""):

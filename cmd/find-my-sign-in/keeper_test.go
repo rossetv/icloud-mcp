@@ -128,6 +128,12 @@ func TestNobodySignsInWhenTheOtherEndCannotTakeTheLogin(t *testing.T) {
 		{"too old to say", func(r *rig) { r.file("status.out", "hello\n") }, nil, "older version"},
 		{"another version", func(r *rig) { r.status(findmy.Status{Wire: findmy.Wire + 1, On: true, PublicKey: r.public}) }, nil, "different versions"},
 		{"off", func(r *rig) { r.status(findmy.Status{Wire: findmy.Wire, PublicKey: r.public}) }, nil, "Find My is off"},
+		{"a login the keeper cannot read", func(r *rig) {
+			r.status(findmy.Status{Wire: findmy.Wire, On: true, PublicKey: r.public, Login: findmy.LoginUnreadable})
+		}, nil, "remove the login first, with find-my-sign-in " + server + " --remove-login"},
+		{"nor the key it is under", func(r *rig) {
+			r.status(findmy.Status{Wire: findmy.Wire, On: true, Login: findmy.LoginUnreadable})
+		}, nil, "could not open its key or its folder"},
 		{"not the key given", func(r *rig) { r.status(findmy.Status{Wire: findmy.Wire, On: true, PublicKey: other}) }, nil, "not the one you gave"},
 		{"not the key kept", func(r *rig) {
 			if err := r.keepKey(server, other); err != nil {

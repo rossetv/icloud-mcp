@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -116,6 +117,10 @@ func TestStatusFollowsTheLoginAndTheHistory(t *testing.T) {
 	if s := c.status(); s.Login != findmy.LoginUnreadable || s.History != findmy.HistoryDamaged || s.PublicKey != "" {
 		t.Errorf("with a damaged key file: %+v", s)
 	}
+	// Nothing was looked at, so nothing is to be deleted.
+	if _, out, _ = c.run("", "status"); strings.Contains(out, "delete-history") || strings.Contains(out, "remove-login") || !strings.Contains(out, "--find-my") {
+		t.Errorf("with a damaged key file it says:\n%s", out)
+	}
 }
 
 func TestARemovalThatFailsSaysTheLoginIsStillThere(t *testing.T) {
@@ -218,6 +223,18 @@ func TestDeletingHistoryIsForRootAndWithoutADeviceOnlyLists(t *testing.T) {
 	}
 }
 
+func TestAHistoryNobodyLookedAtIsNotToBeDeleted(t *testing.T) {
+	c := newCommander(t)
+	c.uid = 0
+	if err := os.WriteFile(filepath.Join(c.dir, "keys"), []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exit, _, errs := c.run("", "delete-history")
+	if exit != exitFailed || strings.Contains(errs, "--all") || !strings.Contains(errs, "find-my status") {
+		t.Errorf("exit %d, %q", exit, errs)
+	}
+}
+
 func TestAKeeperThatCannotBeAsked(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -229,6 +246,7 @@ func TestAKeeperThatCannotBeAsked(t *testing.T) {
 		{"not there", []string{"status"}, door.ErrNotThere, 0, exitNoKeeper, 1},
 		{"another program", []string{"status"}, door.ErrRefused, 0, exitNoKeeper, 1},
 		{"too slow", []string{"status"}, context.DeadlineExceeded, 0, exitFailed, 1},
+		{"a removal too slow", []string{"remove-login"}, context.DeadlineExceeded, 0, exitFailed, 1},
 		{"cut once", []string{"status"}, nil, 1, exitDone, 2},
 		{"turned away", []string{"status"}, nil, 2, exitNoKeeper, 2},
 		{"a save is not repeated", []string{"save-login"}, nil, 1, exitFailed, 1},
@@ -241,8 +259,15 @@ func TestAKeeperThatCannotBeAsked(t *testing.T) {
 		if exit != tc.exit || c.calls != tc.calls || (exit != exitDone && (out != "" || errs == "")) {
 			t.Errorf("%s: exit %d after %d calls, %q, %q", tc.name, exit, c.calls, out, errs)
 		}
-		if exit == exitFailed && !strings.Contains(errs, "status") {
-			t.Errorf("%s: does not point to the status: %q", tc.name, errs)
+		want := "status"
+		switch {
+		case errors.Is(tc.err, context.DeadlineExceeded) && tc.args[0] == "remove-login":
+			want = "may not have been removed: the keeper did not answer in time"
+		case errors.Is(tc.err, context.DeadlineExceeded):
+			want = "did not answer in time: see its log"
+		}
+		if exit == exitFailed && !strings.Contains(errs, want) {
+			t.Errorf("%s: does not say %q: %q", tc.name, want, errs)
 		}
 	}
 }

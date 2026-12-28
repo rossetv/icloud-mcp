@@ -1,7 +1,9 @@
 package keeper
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rossetv/icloud-mcp/internal/findmy"
 )
@@ -69,5 +71,52 @@ func TestAnAskRefusedAsALapseLeavesTheLogin(t *testing.T) {
 				t.Error("the login did not stay:", a.Fault)
 			}
 		})
+	}
+}
+
+// Apple may still be fetching the family's devices at any check.
+func TestAPartialListIsReadOnceMoreAlsoWhenNoPhoneIsAsked(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	before, asks := w.apple.count("list"), w.apple.count("ask:")
+	w.apple.set(func(a *fakeApple) { a.loading = 3 })
+	w.pass(5 * time.Minute)
+	w.check()
+	if n := w.apple.count("list") - before; n != 2 || w.apple.count("ask:") != asks {
+		t.Error(n, "lists,", w.apple.count("ask:")-asks, "asks")
+	}
+}
+
+// A check that failed while the clock ran ahead leaves a wait until that date.
+func TestAWaitLongerThanAnyBackOffDoesNotStopTheChecks(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	w.pass(24 * time.Hour)
+	w.apple.set(func(a *fakeApple) { a.find = trouble })
+	w.check()
+	w.pass(-24 * time.Hour)
+	w.apple.set(func(a *fakeApple) { a.find = ok })
+	before := w.apple.count("list")
+	w.starts(5 * time.Minute)
+	if w.apple.count("list") == before {
+		t.Error("no check after the clock was set right")
+	}
+}
+
+func TestARoundWithRefusedPhonesIsLoggedOnceWithTheirNumber(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.check()
+	if strings.Contains(w.log.String(), "refused") {
+		t.Error("logged though none refused:", w.log.String())
+	}
+	w.apple.set(func(a *fakeApple) { a.asks = map[string]outcome{"own": {status: 400}, "sam": {status: 400}} })
+	w.pass(30 * time.Minute)
+	w.check()
+	log := w.log.String()
+	if strings.Count(log, "refused") != 1 || !strings.Contains(log, "phones=2") || strings.Contains(log, "iPhone") {
+		t.Error("log:", log)
 	}
 }

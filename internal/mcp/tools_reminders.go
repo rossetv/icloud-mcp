@@ -63,6 +63,8 @@ type placeIn struct {
 	Longitude *float64 `json:"longitude,omitempty"`
 	Title     string   `json:"title,omitempty" jsonschema:"like Home; default the name found, or the address"`
 	Radius    float64  `json:"radius,omitempty" jsonschema:"metres; default the size of the place found, or Apple's own"`
+	// radiusCap is the largest radius the asking tool takes, so that a list never advises more; 0 for any.
+	radiusCap float64
 }
 
 type reminderPlaceIn struct {
@@ -332,6 +334,11 @@ func (p *placeIn) look(ctx context.Context, find PlaceFinder, opening string) (*
 	}
 	at, sure := places.Sure(p.Address, found)
 	if !sure {
+		if p.radiusCap > 0 {
+			for i := range found {
+				found[i].Radius = min(found[i].Radius, p.radiusCap)
+			}
+		}
 		return nil, nil, whichPlace(opening, found)
 	}
 	out.Latitude, out.Longitude = &at.Latitude, &at.Longitude

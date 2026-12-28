@@ -147,3 +147,35 @@ func TestAPeriodAfterTheNewestPointIsNoRecord(t *testing.T) {
 	s := track(t, fix(at(8, 0), home, 20), fix(at(8, 30), home, 20))
 	wantShape(t, timeline(t, s, at(9, 0), at(9, 30)), "noRecord 09:00-09:30")
 }
+
+func TestAPastPeriodSaysThatNothingWasRecordedAfterTheLastPoint(t *testing.T) {
+	s := track(t, fix(at(21, 0), home, 20), fix(at(22, 0), home, 20))
+	tl, err := s.Timeline(ctx, samRef, at(21, 0), at(23, 25), at(23, 25).AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantShape(t, tl, "stay 21:00-22:00, noRecord 22:00-23:25")
+	// Asked while the recording may still be going on, the period ends at the last point.
+	wantShape(t, timeline(t, s, at(21, 0), at(22, 45)), "stay 21:00-22:00")
+}
+
+func TestOneVaguePointNearThePlaceIsNotTheLastVisit(t *testing.T) {
+	vaguely := func(p *Point) *Point { p.Accuracy = 800; return p }
+	s := track(t,
+		fix(at(8, 0), home, 20), fix(at(8, 30), home, 20),
+		fix(at(9, 0), away, 20),
+		vaguely(fix(at(11, 0), home+0.003, 20)),
+		fix(at(14, 0), away, 20))
+	v, err := s.LastVisit(ctx, samRef, home, 20, 150)
+	if err != nil || !v.Found || v.Latest || !v.From.Equal(at(8, 0)) || !v.To.Equal(at(8, 30)) {
+		t.Fatalf("the earlier visit: %+v %v", v, err)
+	}
+	s = track(t, vaguely(fix(at(11, 0), home, 20)))
+	if v, err = s.LastVisit(ctx, samRef, home, 20, 150); err != nil || v.Found || !v.To.IsZero() || v.Since.IsZero() {
+		t.Fatalf("alone: %+v %v", v, err)
+	}
+	s = track(t, fix(at(10, 30), home, 20), vaguely(fix(at(11, 0), home, 20)))
+	if v, err = s.LastVisit(ctx, samRef, home, 20, 150); err != nil || !v.Latest || !v.From.Equal(at(10, 30)) || !v.To.Equal(at(11, 0)) {
+		t.Fatalf("with an accurate one: %+v %v", v, err)
+	}
+}

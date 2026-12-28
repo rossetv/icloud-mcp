@@ -34,10 +34,10 @@ Once, on the server's Mac, after [installing or updating](../README.md#install):
    sudo "/Library/Application Support/icloud-mcp/install.sh" --find-my --user "$(id -un)"
    ```
 
-   If you installed with `--label`, pass the same `--label` here, or the app is not restarted.
+   If you installed with `--label`, pass the same `--label` here, or it stops before changing anything.
 
    Exit status 6 means Find My could not be set up and the app runs as before. Exit status 4 means the app did not come
-   up after the restart, as also happens with a wrong or forgotten `--label`.
+   up after the restart.
 
 Once, on your laptop, which must be a Mac with Google Chrome and cosign 3 (`brew install cosign`). The server's Mac
 needs Remote Login turned on, for the user the server runs as:
@@ -92,6 +92,14 @@ from getting at your login. An update needs none of this again.
 | Login: cannot be read | `--remove-login`, then sign in |
 | History: damaged, or sealed with another key | delete all history, below |
 | History: written by a newer version | update the server |
+
+If the login and history could not be looked at and step 2 fails too, read the log, below. Where it says
+`permission denied` for `keys`, the file is good, so do not delete it: put its owner and mode right with
+`sudo chown _icloudmcp:_icloudmcp /private/var/db/icloud-mcp-find-my/keys` and
+`sudo chmod 600 /private/var/db/icloud-mcp-find-my/keys`. Only where it says `the Find My key file is damaged` is the old
+history past reading. Then delete only the key file, with
+`sudo rm /private/var/db/icloud-mcp-find-my/keys`, run step 2 again for the new key, then `--remove-login` and sign in
+with the command it printed; [delete all history](#delete) to start a new record.
 
 If the keeper does not answer at all, run step 2 again. Read its log with
 `sudo cat /Library/Logs/icloud-mcp/find-my.log`.
@@ -153,6 +161,7 @@ Locations and history:
 - A fresh location can take 90 seconds, longer than one question lasts, so Claude may have to look again.
 - That only the named device is woken is not confirmed.
 - Times in history are right to within about half an hour, more if a phone did not answer.
+- A gap of under 90 minutes in the record with the same place before and after is shown as one stay.
 - Visits under about 30 minutes can be missed, and a house number may be a neighbour's.
 - About 50 places a minute can be put into words.
 - Asking the iPhones for locations uses their battery.

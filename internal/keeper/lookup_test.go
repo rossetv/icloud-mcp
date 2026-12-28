@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,5 +122,50 @@ func TestWithFamilyOffARecordThatCannotBeReadCountsAsFamily(t *testing.T) {
 	}
 	if a := w.app(findmy.Request{Ask: findmy.AskLastVisit, Device: own, Latitude: 10, Longitude: 20}); a.Fault != findmy.FaultNoDevice {
 		t.Error("last visit:", a.Fault)
+	}
+	// The answer is as for no device, so only the log tells the two apart.
+	if n := strings.Count(w.log.String(), "mark could not be read"); n != 2 {
+		t.Error("the failed reads are logged", n, "times")
+	}
+	w.app(findmy.Request{Ask: findmy.AskLastVisit, Device: "000000000000", Latitude: 10, Longitude: 20})
+	if n := strings.Count(w.log.String(), "mark could not be read"); n != 2 {
+		t.Error("a device that is not recorded is logged as a failed read")
+	}
+}
+
+// The server gives a call 60 seconds, so a slow list leaves less to wait in.
+func TestTheWaitForALocationCountsTheTimeTheListTook(t *testing.T) {
+	for name, c := range map[string]struct {
+		list  time.Duration
+		asked int
+	}{"slow": {30 * time.Second, 1}, "all the time": {50 * time.Second, 0}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.signIn()
+			w.apple.set(func(a *fakeApple) { a.fixAt = start.Add(-time.Hour) })
+			id := w.deviceID("My iPhone")
+			w.pass(time.Minute)
+			slow := true
+			w.apple.set(func(a *fakeApple) {
+				a.onCall = func(call string) {
+					if call == "list" && slow {
+						slow = false
+						w.pass(c.list)
+					}
+				}
+			})
+			began := w.now()
+			w.app(findmy.Request{Ask: findmy.AskLocate, Device: id})
+			if took := w.now().Sub(began); took > max(c.list, locateFor) {
+				t.Error("took", took)
+			}
+			if n := w.apple.count("ask:"); n != c.asked {
+				t.Fatal(n, "asks")
+			}
+			// One that was never asked may be asked again at once.
+			if a := w.app(findmy.Request{Ask: findmy.AskLocate, Device: id}); (a.Fault == findmy.FaultLimit) != (c.asked == 1) {
+				t.Error("the next one:", a.Fault)
+			}
+		})
 	}
 }

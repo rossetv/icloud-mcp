@@ -39,7 +39,10 @@ func (k *Keeper) Check(ctx context.Context) {
 	now := k.now()
 	var last, asked time.Time
 	err := k.store.Update(func(s *state.State) error {
-		if standing(*s, now, forCheck) != findmy.FaultNone || s.NotBefore.After(now) || !due(s.LastCheck, now, checkEvery) {
+		// A wait longer than any back-off is from a clock that ran ahead; a
+		// pause is what standing says.
+		waiting := s.NotBefore.After(now) && s.NotBefore.Sub(now) <= backoff[len(backoff)-1]
+		if standing(*s, now, forCheck) != findmy.FaultNone || waiting || !due(s.LastCheck, now, checkEvery) {
 			return errNotDue
 		}
 		last, asked, s.LastCheck = s.LastCheck, s.LastAsk, now
@@ -61,7 +64,7 @@ func (k *Keeper) Check(ctx context.Context) {
 	}
 	ask := due(asked, now, askEvery)
 	// Apple may still be fetching the family's iPhones.
-	if ask && list.Partial && k.o.Sleep(ctx, 2*time.Second) == nil {
+	if list.Partial && k.o.Sleep(ctx, 2*time.Second) == nil {
 		if again, f := k.fetch(ctx, forCheck); f == findmy.FaultNone {
 			list = again
 		}
@@ -101,6 +104,7 @@ func (k *Keeper) askPhones(ctx context.Context, list apple.List) {
 		k.o.Log.Error("the state could not be written", "error", err)
 		return
 	}
+	refused := 0
 	for _, d := range list.Devices {
 		if d.Kind != "iPhone" {
 			continue
@@ -110,10 +114,15 @@ func (k *Keeper) askPhones(ctx context.Context, list apple.List) {
 			asked = c.Ask(ctx, d.ID)
 			return asked
 		})
-		// Anything but a refusal of this one device would meet the next too.
-		if f != findmy.FaultNone && !errors.Is(asked, apple.ErrDenied) {
-			return
+		if errors.Is(asked, apple.ErrDenied) {
+			refused++
+		} else if f != findmy.FaultNone {
+			// Anything but a refusal of this one device would meet the next too.
+			break
 		}
+	}
+	if refused > 0 {
+		k.o.Log.Warn("Apple refused to wake phones", "phones", refused)
 	}
 }
 

@@ -93,6 +93,9 @@ func (k *Keeper) devices(ctx context.Context) findmy.Answer {
 // shows says whether the app may have anything of a recorded device: with family
 // off none of the family's, and a mark that could not be read counts as theirs.
 func (k *Keeper) shows(family bool, err error) bool {
+	if !k.o.Settings.Family && err != nil && !errors.Is(err, history.ErrNoDevice) {
+		k.o.Log.Error("a device's mark could not be read", "error", err)
+	}
 	return k.o.Settings.Family || !family && err == nil
 }
 
@@ -128,6 +131,10 @@ func owner(d apple.Device) string {
 
 // locate asks one device for a fresh location and waits a while for it.
 func (k *Keeper) locate(ctx context.Context, ref string) findmy.Answer {
+	// The whole call has this long: the list reads count against it too.
+	deadline := k.now().Add(locateFor)
+	ctx, cancel := context.WithTimeout(ctx, locateFor)
+	defer cancel()
 	list, f := k.lookUp(ctx)
 	if f != findmy.FaultNone {
 		return fault(f)
@@ -138,21 +145,27 @@ func (k *Keeper) locate(ctx context.Context, ref string) findmy.Answer {
 		return findmy.Answer{Fault: findmy.FaultNoDevice, Partial: list.Partial}
 	}
 	found := list.Devices[i]
+	// With no time left to read an answer the device is not asked, nor counted.
+	if deadline.Sub(k.now()) <= locateAfter[0]*time.Second {
+		return findmy.Answer{Fault: findmy.FaultTrouble, Devices: []findmy.Device{k.device(found)}}
+	}
 	if a, full := k.limitedLocate(ref); full {
 		return a
 	}
-	ctx, cancel := context.WithTimeout(ctx, locateFor)
-	defer cancel()
 	asked := k.now()
 	if f := k.exchange(ctx, forLookup, func(ctx context.Context, c *apple.Client) error { return c.Ask(ctx, found.ID) }); f != findmy.FaultNone {
 		return findmy.Answer{Fault: f, Devices: []findmy.Device{k.device(found)}}
 	}
 	fresh := false
 	for _, after := range locateAfter {
-		if wait := asked.Add(after * time.Second).Sub(k.now()); wait > 0 && k.o.Sleep(ctx, wait) != nil {
+		next := asked.Add(after * time.Second)
+		if !next.Before(deadline) {
 			break
 		}
-		if k.now().Sub(asked) >= locateFor {
+		if wait := next.Sub(k.now()); wait > 0 && k.o.Sleep(ctx, wait) != nil {
+			break
+		}
+		if !k.now().Before(deadline) {
 			break
 		}
 		list, f := k.fetch(ctx, forLookup)
@@ -222,7 +235,7 @@ func (k *Keeper) history(ctx context.Context, r findmy.Request) findmy.Answer {
 	if !k.shows(store.Family(ctx, r.Device)) {
 		return fault(findmy.FaultNoDevice)
 	}
-	t, err := store.Timeline(ctx, r.Device, r.From, to)
+	t, err := store.Timeline(ctx, r.Device, r.From, to, k.now())
 	if err != nil {
 		return fault(historyFault(err))
 	}

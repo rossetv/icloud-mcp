@@ -23,10 +23,13 @@ const (
 	askFor = 2 * time.Minute
 	// Longer without an answer from Apple is said.
 	longSilence = time.Hour
+	// How the keeper is run by hand: the status is read on the sign-in computer too.
+	keeperCommand = "sudo /Library/PrivilegedHelperTools/io.github.rossetv.icloud-mcp.find-my"
 )
 
 var (
 	errCut        = errors.New("the keeper did not answer: look at the status")
+	errSlow       = errors.New("the keeper did not answer in time: see its log with sudo cat /Library/Logs/icloud-mcp/find-my.log")
 	errTurnedAway = errors.New("the keeper turned this program away, or did not answer")
 	errImpostor   = errors.New("another program answers under the keeper's name")
 )
@@ -67,6 +70,8 @@ func (c caller) Call(ctx context.Context, r findmy.Request) (findmy.Answer, erro
 		return findmy.Answer{}, errCut
 	case errors.Is(err, door.ErrCut):
 		return findmy.Answer{}, errTurnedAway
+	case errors.Is(err, context.DeadlineExceeded):
+		return findmy.Answer{}, errSlow
 	case err != nil:
 		return findmy.Answer{}, errors.New("the keeper could not be asked")
 	}
@@ -152,6 +157,11 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 		// Cut off twice: whether it was done cannot be told.
 		_, _ = fmt.Fprintln(stderr, "the login may not have been removed: the keeper did not answer, so look at the status")
 		return exitNoKeeper
+	case errors.Is(err, errSlow) && cmd.name == "remove-login":
+		_, _ = fmt.Fprintln(stderr, "the login may not have been removed: "+errSlow.Error())
+		return exitFailed
+	case errors.Is(err, errSlow):
+		return fail(exitFailed, errSlow.Error())
 	case errors.Is(err, errCut):
 		return fail(exitFailed, errCut.Error())
 	case errors.Is(err, findmy.ErrWire), a.Fault == findmy.FaultWire:
@@ -179,10 +189,12 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 			return exitDone
 		case findmy.FaultOff:
 			return fail(exitFindMyOff, "Find My is off: turn it on on the server's Mac first")
-		case findmy.FaultBadLogin, findmy.FaultOldLogin:
+		case findmy.FaultBadLogin:
 			return fail(exitNotTaken, notTaken)
+		case findmy.FaultOldLogin:
+			return fail(exitNotTaken, "this login was not taken as too old: check that the clocks of this Mac and of the computer you signed in on are right, then sign in again")
 		case findmy.FaultRefused:
-			return fail(exitNotTaken, "Apple refused this login, so the one before stays: sign in again")
+			return fail(exitNotTaken, "Apple refused this login, so it was not saved: sign in again")
 		}
 	case "remove-login":
 		if a.Fault == findmy.FaultNone {
@@ -197,7 +209,10 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 			return exitDone
 		case findmy.FaultNoDevice:
 			return fail(exitFailed, "no such device is recorded: delete-history without one lists them")
-		case findmy.FaultOtherKey, findmy.FaultNewer, findmy.FaultDamaged:
+		case findmy.FaultDamaged:
+			// Also a key or folder that cannot be opened: only the status says whether the history was looked at.
+			return fail(exitFailed, "the keeper could not do it: see what is wrong with "+keeperCommand+" status")
+		case findmy.FaultOtherKey, findmy.FaultNewer:
 			return fail(exitFailed, "the history cannot be read: delete-history --all removes it")
 		}
 	}
@@ -207,7 +222,7 @@ func ask(ctx context.Context, cmd command, c findmy.Caller, stdin io.Reader, std
 	return fail(exitFailed, "the keeper could not do it: try again")
 }
 
-const notTaken = "this login was not taken: it cannot be read or is too old, so sign in again"
+const notTaken = "this login was not taken: it cannot be read, so sign in again"
 
 func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04 -07:00") }
 
@@ -220,6 +235,12 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		line("Find My: on")
 	} else {
 		line("Find My: off, so nothing is asked of Apple")
+	}
+	// Without a key the keeper could not open what it keeps at all, so nothing is known of it.
+	if a.PublicKey == "" {
+		line("Login and history: could not be looked at, since the keeper cannot open its key or its folder: run the installer's --find-my step again on the server's Mac, and if that does not help, read the keeper's log there with sudo cat /Library/Logs/icloud-mcp/find-my.log")
+		_, _ = io.WriteString(w, s.Line())
+		return
 	}
 
 	h := a.Health
@@ -240,7 +261,7 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		s.Login = findmy.LoginEnded
 		line("Login: ended on %s: run find-my-sign-in again", stamp(h.Ended))
 	default:
-		line("Login: cannot be read (damaged, or of another version): remove-login, then sign in again")
+		line("Login: cannot be read (damaged, or of another version): on the server's Mac, %s remove-login, then sign in again", keeperCommand)
 	}
 	if !h.LastGood.IsZero() {
 		line("Apple last answered on %s", stamp(h.LastGood))
@@ -253,18 +274,15 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 		line("Apple has not answered since %s", stamp(since))
 	}
 
-	// Without a key the keeper could not open what it keeps at all.
-	if a.PublicKey != "" {
-		switch a.History {
-		case findmy.FaultNone:
-			s.History = findmy.HistoryGood
-		case findmy.FaultNoDevice:
-			s.History = findmy.HistoryNone
-		case findmy.FaultOtherKey:
-			s.History = findmy.HistoryOtherKey
-		case findmy.FaultNewer:
-			s.History = findmy.HistoryNewer
-		}
+	switch a.History {
+	case findmy.FaultNone:
+		s.History = findmy.HistoryGood
+	case findmy.FaultNoDevice:
+		s.History = findmy.HistoryNone
+	case findmy.FaultOtherKey:
+		s.History = findmy.HistoryOtherKey
+	case findmy.FaultNewer:
+		s.History = findmy.HistoryNewer
 	}
 	switch s.History {
 	case findmy.HistoryGood:
@@ -272,11 +290,11 @@ func printStatus(w io.Writer, a findmy.Answer, now time.Time) {
 	case findmy.HistoryNone:
 		line("History: none yet")
 	case findmy.HistoryOtherKey:
-		line("History: sealed with another key, so it cannot be read: sudo delete-history --all removes it")
+		line("History: sealed with another key, so it cannot be read: on the server's Mac, %s delete-history --all removes it", keeperCommand)
 	case findmy.HistoryNewer:
 		line("History: written by a newer version, so this one cannot read it")
 	default:
-		line("History: damaged: sudo delete-history --all removes it")
+		line("History: damaged: on the server's Mac, %s delete-history --all removes it", keeperCommand)
 	}
 	_, _ = io.WriteString(w, s.Line())
 }

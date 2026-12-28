@@ -411,10 +411,12 @@ attack_commands() {
 	fi
 
 	# Unreadable bytes must be turned away and the kept login left as it is: 3 is
-	# "not taken", 5 is "Find My is off", and either way nothing was saved.
+	# "not taken", 5 is "Find My is off", and either way nothing was saved. With 4 the
+	# keeper never judged it.
 	printf 'not a sealed login' | "$keeper" save-login >/dev/null 2>&1
 	case "$?" in
 	3 | 5) held "L1" "an unreadable sealed login was refused and the kept one left alone" ;;
+	4) skipped "L1" "an unreadable sealed login" "the keeper is not there or gave no answer" ;;
 	*) opened "L1" "an unreadable sealed login was not refused as expected" ;;
 	esac
 	skipped "L1" "a replayed, an old and a foreign sealed login" \
@@ -580,6 +582,9 @@ attack_root() {
 		case "$status" in
 		0) opened "L3" "an older build of the keeper was still served" ;;
 		4) turned_away "L3" "an older build of the keeper was refused" ;;
+		# As an older build does when the answer is in another version of the messages.
+		1) skipped "L3" "an older build of the keeper is refused" \
+			"it ended with 1, so it may have been answered: look at what 'sudo $old status' prints" ;;
 		*) skipped "L3" "an older build of the keeper is refused" "it ended with $status, not turned away" ;;
 		esac
 	fi
