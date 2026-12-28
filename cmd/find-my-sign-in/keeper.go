@@ -122,6 +122,7 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 	args = append(args, "--", host, a.keeperPath+" "+verb)
 	run := func(ctx context.Context) { out, code, err = execute(ctx, a.sshPath, args, stdin, stderr) }
 	if a.around != nil {
+		err = errStopped // until run has said otherwise: what never ran did not work
 		a.around(ctx, run)
 	} else {
 		run(ctx)

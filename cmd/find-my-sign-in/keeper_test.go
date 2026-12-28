@@ -377,6 +377,10 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	if err := r.run(command{name: "status", host: server}); !errors.Is(err, errStopped) {
 		t.Error("ended by the wrapper:", err)
 	}
+	r.around = func(context.Context, func(context.Context)) {}
+	if err := r.run(command{name: "remove-login", host: server}); !errors.Is(err, errStopped) {
+		t.Error("a command that never ran passes for done:", err)
+	}
 	local := newRig(t, "")
 	local.around = func(context.Context, func(context.Context)) { t.Error("this Mac was wrapped") }
 	if err := local.run(command{name: "status"}); err != nil {
