@@ -28,6 +28,10 @@ var style string
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
 
+// Clock is what a new page reads the time from. Only tests replace it, so that a
+// server they run need not wait for a kept answer to get old.
+var Clock = time.Now
+
 var policy = func() string {
 	sum := sha256.Sum256([]byte(style))
 	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
@@ -79,7 +83,7 @@ func New(keeper findmy.Caller, publicHost string, email func(context.Context) st
 }
 
 func newPage(keeper findmy.Caller, host string, email func(context.Context) string) *page {
-	return &page{keeper: keeper, host: host, email: email, now: time.Now, limit: askLimit}
+	return &page{keeper: keeper, host: host, email: email, now: Clock, limit: askLimit}
 }
 
 func (p *page) ServeHTTP(w http.ResponseWriter, r *http.Request) {

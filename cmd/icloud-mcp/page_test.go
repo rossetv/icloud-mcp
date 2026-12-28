@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/rossetv/icloud-mcp/internal/access"
 	"github.com/rossetv/icloud-mcp/internal/config"
 	"github.com/rossetv/icloud-mcp/internal/findmy"
+	"github.com/rossetv/icloud-mcp/internal/page"
 )
 
 const (
@@ -236,7 +238,7 @@ func TestThePageWorksWithFindMyOff(t *testing.T) {
 	}
 }
 
-// The page keeps one answer for 10 seconds, so this waits that long for the next.
+// The page keeps one answer for 10 seconds, so this moves its clock past that.
 func TestThePageFollowsTheKeeperFromNotSignedInToWorking(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -244,21 +246,21 @@ func TestThePageFollowsTheKeeperFromNotSignedInToWorking(t *testing.T) {
 	}
 	w := &findWorld{t: t, dir: dir, renew: 200}
 	w.restart()
+	// Put back only after the server has stopped, which is registered later.
+	var ahead atomic.Int64
+	clock := page.Clock
+	t.Cleanup(func() { page.Clock = clock })
+	page.Clock = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
 	listen, _, _, pages := startPage(t, true, true, w)
-	if code, body := get(t, listen, pages, proxied); code != http.StatusOK || !strings.Contains(body, "<title>Find My: Not signed in</title>") {
-		t.Fatalf("before the sign-in: %d %s", code, body)
+	shows := func(when, title string) {
+		t.Helper()
+		if code, body := get(t, listen, pages, proxied); code != http.StatusOK || !strings.Contains(body, "<title>Find My: "+title+"</title>") {
+			t.Fatalf("%s: %d %s", when, code, body)
+		}
 	}
+	shows("before the sign-in", "Not signed in")
 	w.signIn()
-	signedIn := time.Now()
-	for {
-		// Once a second, to stay within the page's own rate.
-		time.Sleep(time.Second)
-		code, body := get(t, listen, pages, proxied)
-		if strings.Contains(body, "<title>Find My: Working</title>") {
-			return
-		}
-		if time.Since(signedIn) > 12*time.Second {
-			t.Fatalf("still not working %v after the sign-in: %d %s", time.Since(signedIn), code, body)
-		}
-	}
+	shows("with the answer still kept", "Not signed in")
+	ahead.Store(int64(11 * time.Second))
+	shows("after it is old", "Working")
 }
