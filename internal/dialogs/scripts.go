@@ -67,6 +67,9 @@ var messages = [...]dialog{
 	NotSetUp: note(120, "", "This Mac is not set up yet.\n\nThe project's docs/find-my.md says how."),
 	NoChrome: note(120, "", "Google Chrome is not on this Mac.\n\nInstall it in Applications. Then try again."),
 	Failed:   note(120, "", "It did not work.\n\nThe project's docs/find-my.md says what to do."),
+	MayBeDone: note(120, "", "Cancelled, but it may have gone through.\n\n"+
+		"Look at the page to see. Where the server has no page, look with --status; "+
+		"the project's docs/find-my.md says how."),
 }
 
 // limit is when the process is ended, should the window not end by itself.

@@ -128,7 +128,7 @@ func (a *app) keeper(ctx context.Context, host, verb string, stdin []byte) (out 
 	run := func(ctx context.Context) { out, code, err = execute(ctx, a.sshEnv, a.sshPath, args, stdin, stderr) }
 	if a.around != nil {
 		err = errStopped // until run has said otherwise: what never ran did not work
-		a.around(ctx, run)
+		a.around(ctx, verb, run)
 	} else {
 		run(ctx)
 	}

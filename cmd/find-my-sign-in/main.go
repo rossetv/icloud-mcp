@@ -108,9 +108,9 @@ type app struct {
 
 	quiet  bool     // ssh may ask nothing and says nothing
 	sshEnv []string // nil for this program's own
-	// around, where set, stands around each ssh command: it has to call run, once,
-	// and may end it through the context.
-	around func(ctx context.Context, run func(context.Context))
+	// around, where set, stands around the ssh command for verb: it has to call
+	// run, once, and may end it through the context.
+	around func(ctx context.Context, verb string, run func(context.Context))
 
 	keeperOwner uint32 // of this Mac's keeper and of its folders, up to keeperTop
 	keeperTop   string

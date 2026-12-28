@@ -51,6 +51,7 @@ const (
 	NotSetUp
 	NoChrome
 	Failed
+	MayBeDone
 )
 
 // Which asks which of the servers is meant, with none chosen beforehand, and

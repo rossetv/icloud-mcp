@@ -130,6 +130,8 @@ func TestEveryWindowIsAsDesigned(t *testing.T) {
 			"Google Chrome is not on this Mac.\n\nInstall it in Applications. Then try again.", ok("120"), nil},
 		"failed": {say(Failed),
 			"It did not work.\n\nThe project's docs/find-my.md says what to do.", ok("120"), nil},
+		"may be done": {say(MayBeDone),
+			"Cancelled, but it may have gone through.\n\nLook at the page to see. Where the server has no page, look with --status; the project's docs/find-my.md says how.", ok("120"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -339,9 +341,9 @@ func TestShow(t *testing.T) {
 	servers := []string{server, "home.example.com"}
 	var w Windows
 	ctx := context.Background()
-	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j"}
+	windows := []string{"a", "b", "removed", "c", "d", "d-page", "e-server", "e-ssh", "e-slow", "f", "g", "h", "i", "j", "k"}
 	said := map[string]Message{"removed": Removed, "d": SignedIn, "d-page": SignedInPage, "e-server": NoServer,
-		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed}
+		"e-ssh": SSHAsks, "e-slow": TooSlow, "f": OtherKey, "h": NotSetUp, "i": NoChrome, "j": Failed, "k": MayBeDone}
 	if which != "1" {
 		start := time.Now()
 		switch m, ok := said[which]; {

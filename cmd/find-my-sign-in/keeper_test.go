@@ -59,7 +59,7 @@ if [ "$verb" = save-login ]; then
 	cat >"$d/stdin.$n"
 fi
 i=0
-while [ -e "$d/hold" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
+while { [ -e "$d/hold" ] || [ -e "$d/hold.$verb" ]; } && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
 cat "$d/$verb.out" 2>/dev/null
 cat "$d/$verb.err" >&2 2>/dev/null
 code=$(sed -n "${n}p" "$d/$verb.exit" 2>/dev/null)
@@ -73,6 +73,7 @@ type rig struct {
 	private        *ecdh.PrivateKey
 	stdout, stderr strings.Builder
 	signIns        int
+	held           string // the command whose ssh a test holds up
 }
 
 // newRig is the program with a stub for ssh and a sign-in that needs no Chrome.
@@ -365,7 +366,7 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	t.Parallel()
 	r := newRig(t, server)
 	var around int
-	r.around = func(ctx context.Context, run func(context.Context)) { around++; run(ctx) }
+	r.around = func(ctx context.Context, _ string, run func(context.Context)) { around++; run(ctx) }
 	for _, quiet := range []bool{false, true} {
 		r.quiet = quiet
 		r.file("args", "")
@@ -379,7 +380,7 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	if around != 4 {
 		t.Error("around ran", around, "times")
 	}
-	r.around = func(ctx context.Context, run func(context.Context)) {
+	r.around = func(ctx context.Context, _ string, run func(context.Context)) {
 		ctx, cancel := context.WithCancel(ctx)
 		cancel()
 		run(ctx)
@@ -387,12 +388,12 @@ func TestSSHAsksNothingOnlyWhenQuietAndEachCommandGoesThroughTheWrapper(t *testi
 	if err := r.run(command{name: "status", host: server}); !errors.Is(err, errStopped) {
 		t.Error("ended by the wrapper:", err)
 	}
-	r.around = func(context.Context, func(context.Context)) {}
+	r.around = func(context.Context, string, func(context.Context)) {}
 	if err := r.run(command{name: "remove-login", host: server}); !errors.Is(err, errStopped) {
 		t.Error("a command that never ran passes for done:", err)
 	}
 	local := newRig(t, "")
-	local.around = func(context.Context, func(context.Context)) { t.Error("this Mac was wrapped") }
+	local.around = func(context.Context, string, func(context.Context)) { t.Error("this Mac was wrapped") }
 	if err := local.run(command{name: "status"}); err != nil {
 		t.Error(err)
 	}
