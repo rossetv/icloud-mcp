@@ -18,19 +18,25 @@ export PATH LC_ALL=C
 umask 077
 
 app_name="Find My Sign-In.app"
-work="" tty=""
+work="" tty_was=""
 
-# Throws away what was typed or pasted and not yet read, so that no line reaches the shell.
+# Throws away what was typed or pasted and not yet read, so that no line reaches the shell. A long
+# paste is still arriving, so it reads until the terminal has been quiet for 0.3 s.
 flush() {
-	[ -z "$tty" ] || perl -MPOSIX -e 'tcflush(0, TCIFLUSH)' </dev/tty 2>/dev/null || true
+	[ -n "$tty_was" ] || return 0
+	stty -icanon -echo min 0 time 3 </dev/tty 2>/dev/null && cat </dev/tty >/dev/null 2>&1 || true
+	stty "$tty_was" </dev/tty 2>/dev/null || true
 }
 
+# On the way out no further signal may cut the emptying short.
 cleanup() {
+	trap '' INT TERM HUP
 	flush
 	[ -z "$work" ] || rm -rf "$work"
 }
 
 stop() {
+	trap '' INT TERM HUP
 	echo "Stopped: $1. Nothing was installed or opened." >&2
 	exit 1
 }
@@ -62,10 +68,11 @@ find_cosign() {
 main() {
 	local code="" version key server url archive app program inside
 	trap cleanup EXIT
-	trap 'echo >&2; stop "you interrupted it"' INT TERM HUP
+	trap 'trap "" INT TERM HUP; echo >&2; stop "you interrupted it"' INT TERM HUP
+	# A pasted Ctrl-Z or Ctrl-\ would hand the rest of the paste to the shell.
+	trap '' TSTP QUIT
 
-	(: </dev/tty) 2>/dev/null || stop "this needs a Terminal to ask you for the code"
-	tty=yes
+	tty_was="$( (stty -g </dev/tty) 2>/dev/null)" || stop "this needs a Terminal to ask you for the code"
 	printf 'Paste the code the installer printed, then press Return: ' >/dev/tty
 	IFS= read -r code </dev/tty || stop "no code was given"
 	flush
@@ -102,7 +109,7 @@ main() {
 	[ "$inside" = "$version" ] || stop "the app is of another version than the code says"
 
 	flush
-	trap 'echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
+	trap 'trap "" INT TERM HUP; echo >&2; echo "Stopped: you interrupted it." >&2; exit 1' INT TERM HUP
 	"$program" "$server" --key "$key" --set-up || {
 		echo "Stopped: the app did not finish the setup. What it says above tells why, and what it had done." >&2
 		exit 1

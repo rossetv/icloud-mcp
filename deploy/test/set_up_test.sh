@@ -257,25 +257,38 @@ expect_nothing "no terminal"
 [ ! -s "$T/calls" ] || fail "no terminal: something was run"
 
 # --- what is pasted or typed after the code reaches neither the app nor the shell around the script.
+# The shell is interactive and has job control, as the person's has.
 cat >"$tmp/type.exp" <<'EOF'
 set timeout 20
 cd $env(T)
-spawn -noecho /bin/sh -c {TMPDIR="$T/tmp" /bin/bash -c "$(cat "$COPY")"; echo OVER; exec /bin/sh}
+spawn -noecho /bin/zsh -f -i
+# A pasted yes that got this far would leave its mark, and not print for ever.
+send -- "yes() { touch PWNED }\r"
+send -- {TMPDIR="$T/tmp" /bin/bash -c "$(cat "$COPY")"; echo OV''ER}
+send -- "\r"
 expect "press Return: " {} timeout { exit 9 } eof { exit 9 }
-send -- "$env(CODE)\r$env(PASTED)"
+# In pieces, reading in between as a terminal does, or a long paste that reaches the shell would
+# stick on its own echo.
+set over 0
+foreach piece [regexp -all -inline {.{1,200}} "$env(CODE)\r$env(PASTED)"] {
+	send -- $piece
+	expect -timeout 0 OVER {set over 1; exp_continue} -re {[^\n]*\n} {exp_continue}
+}
 if {$env(TYPED) ne ""} {
 	expect WAITING {} timeout { exit 9 } eof { exit 9 }
 	send -- "$env(TYPED)"
 	after 100
 	close [open go w]
 }
-expect OVER {} timeout { exit 9 } eof { exit 9 }
+if {!$over} {expect OVER {} timeout { exit 9 } eof { exit 9 }}
 send -- "echo DO''NE; exit\r"
 expect DONE {} timeout { exit 9 } eof { exit 9 }
 expect eof
 EOF
-type_into() { # pasted with the code, typed while it waits
-	out="$(CODE="$good" PASTED="$1" TYPED="$2" expect -f "$tmp/type.exp" 2>&1 | tr -d '\r')" ||
+type_into() { # pasted with the code, typed while it waits, the code if not the good one
+	# The alarm is for a paste nobody reads, which would leave expect writing for ever.
+	out="$(CODE="${3-$good}" PASTED="$1" TYPED="$2" perl -e 'alarm 30; exec @ARGV' \
+		expect -f "$tmp/type.exp" 2>&1 | tr -d '\r')" ||
 		fail "terminal test did not finish: $out"
 	[ ! -e "$T/PWNED" ] || fail "a later line reached the shell: $out"
 	[ ! -e "$T/app-read" ] || fail "a later line reached the app: $(cat "$T/app-read")"
@@ -294,6 +307,28 @@ type_into "" $'touch PWNED\r'
 fresh
 touch "$T/ctl/app-holds"
 type_into "" $'touch PWNED\r'
+# A paste longer than the terminal holds, after a refused code and after a good one.
+rows() { for _ in {1..30}; do printf '%200s\r' "$1"; done; }
+blank="$(rows '')"
+for code in nonsense "$good"; do
+	fresh
+	touch "$T/ctl/app-reads"
+	type_into "${blank}touch PWNED"$'\r' "" "$code"
+	fresh
+	touch "$T/ctl/app-reads"
+	type_into "$(rows yes)" "" "$code"
+done
+# A control character in the paste: Ctrl-C, Ctrl-Z, Ctrl-Y, Ctrl-\, Ctrl-D.
+for char in 003 032 031 034 004; do
+	for code in nonsense "$good"; do
+		fresh
+		byte="$(printf %b "\\0$char")"
+		type_into "$byte$blank$byte${blank}touch PWNED"$'\r' "" "$code"
+	done
+done
+# One line longer than the terminal's line limit.
+fresh
+type_into "$(printf '%3000s' '')"$'\r'"${blank}touch PWNED"$'\r' ""
 # Ctrl-C: stopped, the folder gone, nothing opened.
 fresh
 touch "$T/ctl/curl-holds"
