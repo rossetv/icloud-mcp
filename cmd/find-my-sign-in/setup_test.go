@@ -195,6 +195,10 @@ func TestAnotherKeptKeyIsOnlyReplacedAfterATypedYes(t *testing.T) {
 			if !strings.Contains(l.stdout.String(), "broken into") {
 				t.Error("no warning:", l.stdout.String())
 			}
+			// The server has not been asked yet: nothing may be said of what it showed.
+			if strings.Contains(l.stdout.String(), "server showed") {
+				t.Error("speaks for the server:", l.stdout.String())
+			}
 			if tc.taken {
 				if err != nil || !strings.Contains(l.kept(), l.public) || len(l.launched) != 1 {
 					t.Error(err, l.kept())

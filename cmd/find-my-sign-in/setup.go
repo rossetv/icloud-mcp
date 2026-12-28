@@ -93,7 +93,7 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 // confirmNewKey asks on the terminal, and only a typed yes takes the new key.
 func (a *app) confirmNewKey(ctx context.Context) error {
 	refused := saidAs{errOtherKey, "the key kept for this server stays, and nothing was changed"}
-	a.say("This server showed another key than the one you set up. If you did not set the server up again yourself, someone may have broken into it.")
+	a.say("The key you gave is not the one kept for this server.If you did not set the server up again yourself, someone may have broken into it.")
 	tty, err := a.tty()
 	if err != nil {
 		return refused
