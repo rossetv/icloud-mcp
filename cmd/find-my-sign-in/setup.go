@@ -62,9 +62,15 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 	if err != nil {
 		return err
 	}
+	var replaced []string // names under which the server keeps a key the person gave up
 	if other := otherKeyFor(keys, host, key); other != "" {
 		if err := a.confirmNewKey(ctx, other); err != nil {
 			return err
+		}
+		for name, kept := range keys {
+			if sameServer(name, host) && kept != key {
+				replaced = append(replaced, name)
+			}
 		}
 	}
 	path, err := a.install(ctx, bundle)
@@ -72,7 +78,7 @@ func (a *app) setUp(ctx context.Context, host, key string) error {
 		return err
 	}
 	a.say("The app is in %s.", filepath.Dir(path))
-	if a.keepKey(host, key) != nil {
+	if a.keepKey(host, key, replaced...) != nil {
 		return fmt.Errorf("the app is installed, but the key could not be kept in %s: run the setup again", a.keyFile())
 	}
 	// ssh is free to ask: its first time it asks about the host's key, which the
@@ -102,15 +108,21 @@ func otherKeyFor(keys map[string]string, host, key string) string {
 	if keys[host] != "" {
 		return host
 	}
-	server := func(name string) string {
-		return strings.ToLower(strings.TrimSuffix(name[strings.LastIndex(name, "@")+1:], "."))
-	}
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
-		if server(name) == server(host) && keys[name] != key {
+		if sameServer(name, host) && keys[name] != key {
 			return name
 		}
 	}
 	return ""
+}
+
+// sameServer says whether two kept names are one server's, whatever the user,
+// the letter case and a final dot.
+func sameServer(x, y string) bool {
+	server := func(name string) string {
+		return strings.TrimSuffix(name[strings.LastIndex(name, "@")+1:], ".")
+	}
+	return strings.EqualFold(server(x), server(y))
 }
 
 // confirmNewKey asks on the terminal, and only a typed yes takes the new key.

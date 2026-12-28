@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -253,5 +254,40 @@ func TestANewSpellingWithTheKeptKeyIsNotAskedAbout(t *testing.T) {
 	}
 	if err := l.run(command{name: "set-up", host: "SERVER.example.com.", key: l.public}); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestAYesLeavesNoReplacedKeyUnderAnotherSpelling(t *testing.T) {
+	old := strings.Repeat("A", 43)
+	for _, typed := range []string{"yes\n", "no\n"} {
+		t.Run(strings.TrimSpace(typed), func(t *testing.T) {
+			t.Parallel()
+			l := newLaptop(t)
+			for name, key := range map[string]string{
+				"sam@server.example.com": old, "SERVER.example.com.": old,
+				"root@server.example.com": l.public, "other.example.net": old,
+			} {
+				if err := l.keepKey(name, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := l.keys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if typed == "yes\n" {
+				delete(want, "sam@server.example.com")
+				delete(want, "SERVER.example.com.")
+				want[server] = l.public
+			}
+			l.tty = func() (io.ReadWriteCloser, error) { return terminal{strings.NewReader(typed), io.Discard}, nil }
+			err = l.setUpRun(l.public)
+			if (err == nil) != (typed == "yes\n") {
+				t.Error(err)
+			}
+			if got, err := l.keys(); err != nil || !maps.Equal(got, want) {
+				t.Error("kept", got, err)
+			}
+		})
 	}
 }

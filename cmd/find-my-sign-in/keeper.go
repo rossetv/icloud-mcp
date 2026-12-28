@@ -201,7 +201,7 @@ func (a *app) keys() (map[string]string, error) {
 		return keys, nil
 	}
 	if err != nil || json.Unmarshal(b, &keys) != nil || keys == nil {
-		return nil, fmt.Errorf("cannot read %s: delete it and run the command with --key again", a.keyFile())
+		return nil, fmt.Errorf("cannot read %s: delete it and run the setup again from the guide with the code the installer prints", a.keyFile())
 	}
 	maps.DeleteFunc(keys, func(host, _ string) bool { return !properName(host) })
 	return keys, nil
@@ -209,10 +209,14 @@ func (a *app) keys() (map[string]string, error) {
 
 func (a *app) keyFile() string { return filepath.Join(a.support, "servers.json") }
 
-func (a *app) keepKey(host, key string) error {
+// keepKey keeps host's key and, in the same write, forgets the replaced names.
+func (a *app) keepKey(host, key string, replaced ...string) error {
 	keys, err := a.keys()
 	if err != nil {
 		return err
+	}
+	for _, name := range replaced {
+		delete(keys, name)
 	}
 	keys[host] = key
 	b, err := json.MarshalIndent(keys, "", "  ")
