@@ -493,7 +493,7 @@ func TestThePageIsOffUntilItsAudienceIsSet(t *testing.T) {
 	}
 	token := fmt.Sprintf(`{"mode":"token","token_file":%q,"cloudflare":{"page_audience":"page456"}}`, e.tokenFile)
 	_, err := e.load(t, e.cf(map[string]string{"auth": token}))
-	if err == nil || !strings.Contains(err.Error(), "auth.cloudflare.page_audience: the page needs the Cloudflare sign-in") {
+	if err == nil || !strings.Contains(err.Error(), "auth.cloudflare: not allowed in token mode") || strings.Contains(err.Error(), "page_audience") {
 		t.Errorf("token mode: got %v", err)
 	}
 }
