@@ -1,19 +1,20 @@
 #!/bin/sh
-# Looks for secrets, IBANs and real email addresses in the commits of a git range (all history
-# when none is given): in the files they change, in their messages, and in their author and
-# committer fields, which gitleaks does not read. All of them are checked with the same rules, so
-# a personal address in a commit identity fails like one in a file; GitHub's no-reply forms pass.
+# Looks for secrets, IBANs and real email addresses in the commits of a git range (every
+# branch and tag when none is given): in the files they change, in their messages, and in their
+# author and committer fields, which gitleaks does not read. Tag messages and taggers are always
+# checked. All of them meet the same rules, so a personal address in a commit identity fails like
+# one in a file; GitHub's no-reply forms pass.
 set -eu
 set -f
 cd "$(git rev-parse --show-toplevel)"
-range="${1:-}"
+range="${1:---all}"
 flags="--redact --no-banner --log-level warn --verbose"
 config="--config .gitleaks.toml"
 
-if [ -n "$range" ]; then
-	gitleaks git $flags $config --log-opts "$range"
-else
-	gitleaks git $flags $config
-fi
-git log --format='%B' $range | gitleaks stdin $flags $config
-git log --format='%an%n%ae%n%cn%n%ce' $range | gitleaks stdin $flags $config
+# gitleaks passes when git cannot read the range, so check that first.
+git rev-list $range -- >/dev/null || { echo "cannot read the range $range; fetch first" >&2; exit 1; }
+
+# -m: a merge can add content of its own, which git log leaves out otherwise.
+gitleaks git $flags $config --log-opts "-m $range"
+git log --format='%B%n%an%n%ae%n%cn%n%ce' $range -- | gitleaks stdin $flags $config
+git for-each-ref refs/tags --format='%(contents)%0a%(taggername)%0a%(taggeremail)' | gitleaks stdin $flags $config
