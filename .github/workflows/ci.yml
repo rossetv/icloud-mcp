@@ -211,7 +211,8 @@ jobs:
   build:
     name: Build (${{ matrix.arch }})
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false') }}
+    # The steps are skipped, not the job: a skipped matrix job never reports its required names.
+    if: ${{ !cancelled() }}
     # Both builds run on the arm64 runner; the amd64 one cross-compiles with cgo.
     runs-on: macos-15
 
@@ -226,14 +227,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         with:
           go-version-file: go.mod
 
       - name: Build
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         env:
           CGO_ENABLED: "1"
           GOARCH: ${{ matrix.arch }}
