@@ -15,6 +15,8 @@ concurrency:
 permissions:
   contents: read
 
+# A check is skipped only when "changes" said 'false': if it fails, its outputs are empty and the
+# check still runs, since GitHub counts a skipped required check as passed.
 jobs:
   changes:
     name: What changed
@@ -66,7 +68,7 @@ jobs:
 
   tests:
     name: Tests
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code != 'false' }}
     needs: changes
     runs-on: macos-15
 
@@ -83,7 +85,7 @@ jobs:
 
   lint:
     name: Lint (gofmt, go vet, golangci-lint)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code != 'false' }}
     needs: changes
     runs-on: macos-15
 
@@ -115,7 +117,7 @@ jobs:
 
   deploy-test:
     name: Deploy scripts
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code != 'false' }}
     needs: changes
     runs-on: macos-15
 
@@ -141,7 +143,6 @@ jobs:
   secret-scan:
     name: Secret scan (gitleaks)
     if: github.event_name == 'pull_request'
-    needs: changes
     runs-on: ubuntu-latest
 
     steps:
@@ -165,7 +166,7 @@ jobs:
 
   vulnerability-scan:
     name: Vulnerability scan (govulncheck)
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code != 'false' }}
     needs: changes
     runs-on: macos-15
 
@@ -189,7 +190,7 @@ jobs:
     name: Dependency review
     needs: changes
     # Only a pull request that changes what is installed: go.mod or go.sum.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.deps != 'false' }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -210,7 +211,8 @@ jobs:
   build:
     name: Build (${{ matrix.arch }})
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    # The steps are skipped, not the job: a skipped matrix job never reports its required names.
+    if: ${{ !cancelled() }}
     # Both builds run on the arm64 runner; the amd64 one cross-compiles with cgo.
     runs-on: macos-15
 
@@ -225,14 +227,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         with:
           go-version-file: go.mod
 
       - name: Build
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'
         env:
           CGO_ENABLED: "1"
           GOARCH: ${{ matrix.arch }}
