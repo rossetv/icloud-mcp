@@ -13,7 +13,10 @@ import (
 // pdfSlots bounds concurrent parses; a timed-out parse keeps its slot until it ends.
 var pdfSlots = make(chan struct{}, 2)
 
-const noText = "no text found"
+const (
+	noText     = "no text found"
+	unreadText = "the PDF's text could not be read"
+)
 
 // maxPageStream bounds what one page's streams expand to, together; a few
 // hundred KB of compressed data can otherwise expand to gigabytes.
@@ -81,10 +84,11 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 		sb        strings.Builder
 		runes     int
 		truncated bool
+		failed    bool // some of the document could not be read
 	)
-	markTruncated := func() {
+	markFailed := func() {
 		mu.Lock()
-		truncated = true
+		truncated, failed = true, true
 		mu.Unlock()
 	}
 	ctx, cancel := context.WithTimeout(ctx, lim.DecodeTimeout)
@@ -99,29 +103,35 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 		// expanded past its budget or ctx has ended; what was read is kept.
 		defer func() {
 			if recover() != nil {
-				markTruncated()
+				markFailed()
 			}
 		}()
 		r, err := pdf.NewReaderContext(ctx, bytes.NewReader(data), int64(len(data)))
 		if err != nil {
-			markTruncated()
+			markFailed()
+			return
+		}
+		if r.NumPage() < 1 {
+			markFailed()
 			return
 		}
 		pages := min(r.NumPage(), lim.MaxPDFPages)
 		if r.NumPage() > pages {
-			markTruncated()
+			mu.Lock()
+			truncated = true
+			mu.Unlock()
 		}
 		for i := 1; i <= pages && ctx.Err() == nil; i++ {
 			page := r.Page(i)
-			if pageTooBig(page) {
-				markTruncated()
+			if page.V.IsNull() || pageTooBig(page) {
+				markFailed()
 				continue
 			}
 			// A page past a bound fails on its own; once the budget is spent,
 			// every page after it fails at its first read.
 			text, err := page.GetPlainText(nil)
 			if err != nil {
-				markTruncated()
+				markFailed()
 				continue
 			}
 			mu.Lock()
@@ -151,6 +161,8 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 	case timedOut:
 		res.Truncated = true
 		res.Note = "reading the PDF timed out; text may be incomplete"
+	case strings.TrimSpace(res.Text) == "" && failed:
+		res.Text, res.Note = "", unreadText
 	case strings.TrimSpace(res.Text) == "":
 		res.Text, res.Note = "", noText
 	}
