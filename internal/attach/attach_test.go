@@ -159,6 +159,35 @@ func TestMalformedPDFHasNoTextAndNoPanic(t *testing.T) {
 	}
 }
 
+// withChecksum replaces the checksum that ends a flateStream's data.
+func withChecksum(stream, sum string) string {
+	_, data, _ := strings.Cut(strings.TrimSuffix(stream, "\nendstream"), "\nstream\n")
+	data = data[:len(data)-4] + sum
+	return fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", len(data), data)
+}
+
+func TestPDFWithWrongChecksumsReads(t *testing.T) {
+	for sum, note := range map[string]string{
+		"\x00\x00\x00\x00":     "",
+		"\x00\x00\x00\x00\r\n": "", // a line end counted in /Length
+		"\x00\x00\x00\x01":     doubtText,
+	} {
+		data := onePagePDF("<< /Font << /F1 5 0 R >> >>",
+			withChecksum(flateStream("BT (Hello ) Tj /F1 12 Tf <01> Tj ET\n", " ", 0), sum),
+			type0Font(6), withChecksum(bfcharBlocks("01", "0041", 0), sum))
+		res, err := open(t, data, "a.pdf", DefaultLimits())
+		if err != nil || res.Truncated || res.Note != note || !strings.Contains(res.Text, "Hello A") {
+			t.Errorf("checksum %x: %+v %v", sum, res, err)
+		}
+	}
+}
+
+func TestTimedOutPDFStillSaysItIsDamaged(t *testing.T) {
+	if n := pdfNote(false, true, true, true); !strings.Contains(n, timedOutText) || !strings.Contains(n, doubtText) {
+		t.Error(n)
+	}
+}
+
 func TestPDFNoteTellsUnreadTextFromNoText(t *testing.T) {
 	page := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 5 0 R >>"
 	file := func(pages, content string) []byte {
@@ -180,6 +209,7 @@ func TestPDFNoteTellsUnreadTextFromNoText(t *testing.T) {
 		"not a compressed stream":  {file(twoPages, "<< /Length 4 /Filter /FlateDecode >>\nstream\njunk\nendstream"), 2, unreadText, true},
 		"compressed stream cut":    {file(twoPages, cut), 2, unreadText, true},
 		"pages that are not there": {file("/Kids [8 0 R 9 0 R] /Count 2", text), 2, unreadText, true},
+		"damaged, no text":         {file(twoPages, withChecksum(drawing, "\x00\x00\x00\x01")), 2, unreadText, false},
 		"no page count":            {file("/Kids [3 0 R 4 0 R]", text), 2, unreadText, true},
 		"damaged file":             {[]byte("%PDF-1.4\n garbage"), 2, unreadText, true},
 	} {

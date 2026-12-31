@@ -14,9 +14,29 @@ import (
 var pdfSlots = make(chan struct{}, 2)
 
 const (
-	noText     = "no text found"
-	unreadText = "the PDF's text could not be read"
+	noText       = "no text found"
+	unreadText   = "the PDF's text could not be read"
+	doubtText    = "the PDF is damaged; some of its text may be wrong"
+	timedOutText = "reading the PDF timed out; text may be incomplete"
 )
+
+// pdfNote is what to say about a PDF's text. failed means that some of the
+// document could not be read, damaged that what was read may be wrong.
+func pdfNote(empty, timedOut, failed, damaged bool) string {
+	switch {
+	case timedOut && damaged:
+		return timedOutText + "; " + doubtText
+	case timedOut:
+		return timedOutText
+	case empty && (failed || damaged):
+		return unreadText
+	case empty:
+		return noText
+	case damaged:
+		return doubtText
+	}
+	return ""
+}
 
 // maxPageStream bounds what one page's streams expand to, together; a few
 // hundred KB of compressed data can otherwise expand to gigabytes.
@@ -84,7 +104,8 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 		sb        strings.Builder
 		runes     int
 		truncated bool
-		failed    bool // some of the document could not be read
+		failed    bool // see pdfNote
+		damaged   bool
 	)
 	markFailed := func() {
 		mu.Lock()
@@ -135,6 +156,7 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 				continue
 			}
 			mu.Lock()
+			damaged = r.Damaged()
 			cut, over := cutRunes(text, lim.MaxTextChars-runes)
 			if over {
 				truncated = true
@@ -156,15 +178,10 @@ func openPDF(ctx context.Context, data []byte, res Result, lim Limits) (Result, 
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	res.Text, res.Truncated = sb.String(), truncated
-	switch {
-	case timedOut:
-		res.Truncated = true
-		res.Note = "reading the PDF timed out; text may be incomplete"
-	case strings.TrimSpace(res.Text) == "" && failed:
-		res.Text, res.Note = "", unreadText
-	case strings.TrimSpace(res.Text) == "":
-		res.Text, res.Note = "", noText
+	res.Text, res.Truncated = sb.String(), truncated || timedOut
+	if strings.TrimSpace(res.Text) == "" {
+		res.Text = ""
 	}
+	res.Note = pdfNote(res.Text == "", timedOut, failed, damaged)
 	return res, nil
 }

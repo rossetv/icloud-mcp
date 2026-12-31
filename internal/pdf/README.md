@@ -13,6 +13,9 @@ Every change is marked `icloud-mcp:` in the code. Past these limits, reading fai
 | Text of one page | 1 MiB |
 | Entries in an xref stream | one per 16 bytes of the file |
 
+A compressed stream whose checksum is wrong is still read. Some producers write zeros in its place; after any other
+wrong checksum, `Reader.Damaged` says that what was read may be wrong.
+
 `Value.Measure` counts the same way against its own budget. A reader from `NewReaderContext` stops when its context
 ends. Object streams and ToUnicode maps are expanded once per document, and a page's streams are opened as they are
 reached. `name.go` was only run through `gofmt`.
