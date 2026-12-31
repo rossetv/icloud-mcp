@@ -60,6 +60,7 @@ package pdf
 // set an error reporting callback in Reader, but that code has not been implemented.
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"context"
@@ -97,7 +98,12 @@ type Reader struct {
 	ctx        context.Context // icloud-mcp: reads fail once it ends
 	cmapMu     sync.Mutex      // icloud-mcp: guards cmaps
 	cmaps      map[cmapKey]*cmap
+	damaged    atomic.Bool // icloud-mcp: see Damaged
 }
+
+// icloud-mcp: Damaged reports whether a stream read so far had a checksum that
+// was wrong and not zero, so that what it held may be wrong too.
+func (r *Reader) Damaged() bool { return r.damaged.Load() }
 
 type xref struct {
 	ptr      objptr
@@ -1253,24 +1259,26 @@ func (v Value) reader(x stream, used *atomic.Int64, limit int64) io.ReadCloser {
 	case Null:
 		// ok
 	case Name:
-		rd = charge(applyFilter(rd, filter.Name(), param))
+		rd = charge(v.r.applyFilter(rd, filter.Name(), param))
 	case Array:
 		for i := 0; i < filter.Len(); i++ {
-			rd = charge(applyFilter(rd, filter.Index(i).Name(), param.Index(i)))
+			rd = charge(v.r.applyFilter(rd, filter.Index(i).Name(), param.Index(i)))
 		}
 	}
 	return io.NopCloser(rd)
 }
 
-func applyFilter(rd io.Reader, name string, param Value) io.Reader {
+func (r *Reader) applyFilter(rd io.Reader, name string, param Value) io.Reader {
 	switch name {
 	default:
 		panic("unknown filter " + name)
 	case "FlateDecode":
-		zr, err := zlib.NewReader(rd)
+		in := &lastFour{rd: bufio.NewReader(rd)}
+		z, err := zlib.NewReader(in)
 		if err != nil {
 			panic(err)
 		}
+		zr := &checksumReader{rd: z, in: in, r: r}
 		pred := param.Key("Predictor")
 		if pred.Kind() == Null {
 			return zr
@@ -1306,6 +1314,49 @@ func applyFilter(rd io.Reader, name string, param Value) io.Reader {
 			return decoder
 		}
 	}
+}
+
+// icloud-mcp: checksumReader reads a zlib stream whose checksum is wrong to its
+// end, as other PDF readers do. Some producers write zeros in place of the
+// checksum; any other wrong one marks the document as damaged.
+type checksumReader struct {
+	rd io.Reader
+	in *lastFour
+	r  *Reader
+}
+
+func (c *checksumReader) Read(p []byte) (int, error) {
+	n, err := c.rd.Read(p)
+	if err == zlib.ErrChecksum {
+		if c.in.last != 0 {
+			c.r.damaged.Store(true)
+		}
+		err = io.EOF
+	}
+	return n, err
+}
+
+// icloud-mcp: lastFour keeps the last four bytes read, which are the checksum
+// once a zlib stream has ended. It has ReadByte so that zlib reads no further.
+type lastFour struct {
+	rd   *bufio.Reader
+	last uint32
+}
+
+func (l *lastFour) ReadByte() (byte, error) {
+	b, err := l.rd.ReadByte()
+	if err == nil {
+		l.last = l.last<<8 | uint32(b)
+	}
+	return b, err
+}
+
+func (l *lastFour) Read(p []byte) (int, error) {
+	n, err := l.rd.Read(p)
+	for _, b := range p[max(0, n-4):n] {
+		l.last = l.last<<8 | uint32(b)
+	}
+	return n, err
 }
 
 type pngUpReader struct {
